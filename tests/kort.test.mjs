@@ -82,6 +82,8 @@ test('wat niet in het nieuws past, is met vanaf terug te lezen zonder gaten', as
   }
   assert.equal(gezien.size, 30);
   assert.equal(await doe(ben, 'lees', { vanaf: 999 }), 'Geen berichten vanaf 999.');
+  await doe(sanne, 'vraag', { tekst: 'mag <div> in de tekst?', van: 'ai' });
+  assert.match(await doe(ben, 'lees', { vanaf: 34 }), /mag <div> in de tekst\?/, 'in lees blijft code zoals hij is');
   const alles = await doe(ben, 'lees', { vanaf: 1 });
   assert.match(alles, /\| \[1\] doel #1 van sanne@voorbeeld\.nl/);
   assert.doesNotMatch(alles, /eva@|elders/);
@@ -237,12 +239,13 @@ test('een database van versie 1 werkt door, met wat erin stond', (t) => {
   oud.exec(`ALTER TABLE gebeurtenissen DROP COLUMN ingekort; ALTER TABLE regels DROP COLUMN vervangt; PRAGMA user_version = 1;
     INSERT INTO lobbys VALUES ('aaaaaaaa', 'oud', 'ben@voorbeeld.nl', 'open', 2, 1);
     INSERT INTO gebeurtenissen (lobby_id, soort, nummer, tekst, van, door, computer_id, op) VALUES
-      ('aaaaaaaa', 'doel', 1, 'heel', 'ai', 'ben@voorbeeld.nl', 'x', 1), ('aaaaaaaa', 'vraag', 2, 'afgekapt…', 'ai', 'ben@voorbeeld.nl', 'x', 1)`);
+      ('aaaaaaaa', 'doel', 1, 'heel', 'ai', 'ben@voorbeeld.nl', 'x', 1), ('aaaaaaaa', 'vraag', 2, 'afgekapt…', 'ai', 'ben@voorbeeld.nl', 'x', 1),
+      ('aaaaaaaa', 'vraag', 3, 'heel… met puntjes', 'ai', 'ben@voorbeeld.nl', 'x', 1), ('aaaaaaaa', 'besluit', 4, 'af… (bij #2)', 'persoon', 'ben@voorbeeld.nl', 'x', 1)`);
   oud.close();
   for (let i = 0; i < 2; i++) {
     const db = openOpslag(map);
     assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
-    assert.deepEqual(db.prepare('SELECT ingekort FROM gebeurtenissen ORDER BY id').all().map((r) => r.ingekort), [0, 1]);
+    assert.deepEqual(db.prepare('SELECT ingekort FROM gebeurtenissen ORDER BY id').all().map((r) => r.ingekort), [0, 1, 0, 1]);
     assert.doesNotThrow(() => db.prepare('SELECT vervangt FROM regels').all());
     db.close();
   }

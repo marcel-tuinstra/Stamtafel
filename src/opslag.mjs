@@ -108,7 +108,7 @@ export function openOpslag(map) {
     if (db.prepare('PRAGMA user_version').get().user_version === 1) {
       db.exec(`ALTER TABLE gebeurtenissen ADD COLUMN ingekort INTEGER NOT NULL DEFAULT 0 CHECK (ingekort IN (0, 1));
         ALTER TABLE regels ADD COLUMN vervangt INTEGER;
-        UPDATE gebeurtenissen SET ingekort = 1 WHERE tekst LIKE '%…%'`);
+        UPDATE gebeurtenissen SET ingekort = 1 WHERE tekst LIKE '%…' OR tekst LIKE '%… (%)'`);
     }
     db.exec(`${SCHEMA}; PRAGMA user_version = ${VERSIE}`);
   });

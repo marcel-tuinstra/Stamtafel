@@ -121,7 +121,7 @@ export function berichtenVanaf({ db, email }, lobby, vanaf) {
   if (!getoond.length) return `Geen berichten vanaf ${vanaf}.`;
   const rest = rijen.length - getoond.length;
   return [
-    afbakenen(getoond, { nieuws: true }),
+    afbakenen(getoond),
     rijen.slice(0, getoond.length).some((g) => g.ingekort) && INGEKORT,
     rest > 0 && `Nog ${rest} ${rest === 1 ? 'bericht' : 'berichten'}. Verder: lees met vanaf ${vanaf + getoond.length}.`,
   ].filter(Boolean).join('\n');

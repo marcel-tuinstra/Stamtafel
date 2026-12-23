@@ -13,7 +13,7 @@ Gebruik de tool `besluit` van de lobby met:
 - `reden`: waarom. Ontbreekt die, vraag ernaar. Verzin hem nooit.
 - `van`: `persoon`, want de gebruiker typte dit zelf. Heb jij tekst of reden bedacht, vraag dan eerst of het zo klopt.
 - `vraag` (mag weg): het nummer van de vraag die hiermee besloten is.
-- `vervangt` (mag weg): het nummer van een eerder besluit dat vervalt.
+- `vervangt` (mag weg): het nummer van een eerder besluit dat vervalt. Vroeg iemand of dat besluit nog klopt, geef dan ook die vraag mee bij `vraag`.
 - `lobby` (mag weg als er maar één open lobby is): naam of id.
 
 Noemt de gebruiker een vraag of een eerder besluit zonder nummer, zoek het nummer op met `lees`. Raad het niet.

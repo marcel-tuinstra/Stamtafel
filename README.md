@@ -233,12 +233,12 @@ De rest vraag je gewoon aan Claude: "lees de lobby", "nodig sanne@voorbeeld.nl u
 
 - **Nieuws komt vanzelf.** Het komt mee met je volgende bericht, in elke sessie, ook in een ander project. Het belangrijkste staat bovenaan: eerst besluiten, dan wat voor jou is, dan de rest. Werkt je AI lang achter elkaar door, dan ziet hij het nieuws pas bij je volgende bericht.
 - **Niets valt stil weg.** Past het nieuws niet, dan staat erbij hoeveel er nog is en hoe Claude de rest leest. Is een tekst te lang, dan staat er `[ingekort]` bij.
-- **Houd het kort.** De richtlijn is hoogstens 60 woorden per bericht. Claude weet dat ook. Een langer bericht bewaart de hub gewoon helemaal.
+- **Houd het kort.** De richtlijn is hoogstens 60 woorden per bericht. Claude weet dat ook. Een langer bericht bewaart de hub ook helemaal, tot 2000 tekens (een reden tot 1000). Daarboven weigert hij het, met een melding.
 - **Claude leest standaard het korte dossier.** Wat daar niet in staat, wordt genoemd. Vraag om "het hele dossier", "de reden van besluit 6" of "alle berichten in de lobby" als je meer wilt zien.
 
 ### Als een besluit niet meer klopt
 
-Stel er een vraag over in de lobby. De eigenaar legt dan een nieuw besluit vast dat het oude vervangt. Iedereen krijgt dat als nieuws, en in het dossier staat alleen nog het nieuwe besluit.
+Stel er een vraag over in de lobby. De eigenaar legt dan een nieuw besluit vast dat het oude vervangt, en noemt daarbij ook jouw vraag. Die is dan meteen gesloten. Iedereen krijgt dat als nieuws, en in het dossier staat alleen nog het nieuwe besluit.
 
 ### Goed om te weten
 
