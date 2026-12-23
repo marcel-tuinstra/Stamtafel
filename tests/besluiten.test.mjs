@@ -26,7 +26,7 @@ test('een besluit komt van de eigenaar zelf, met een reden', async (t) => {
   }
   assert.equal(sectie(await dossier(), 'Besluiten'), '');
   assert.match(await doe(sanne, 'besluit', goed), /^Besluit #\d+ vastgelegd\./);
-  assert.match(sectie(await dossier(), 'Besluiten'), /grens 36 uur\. Reden: tijd om te bellen.*\(persoon, sanne@voorbeeld\.nl\)/);
+  assert.match(sectie(await dossier(), 'Besluiten'), /^\| #\d+ \(persoon, sanne@voorbeeld\.nl\) grens 36 uur\. Reden: tijd om te bellen\.$/m);
 });
 
 test('van moet er staan en mag alleen persoon of ai zijn', async (t) => {
@@ -68,7 +68,7 @@ test('een aanname staat nooit bij de afspraken', async (t) => {
   for (const tekst of ['aanname van een mens', 'bedacht door de ai', 'aanname van de ai']) {
     assert.ok(sectie(d, 'Open vragen').includes(tekst), tekst);
   }
-  assert.ok(sectie(d, 'Open vragen').includes(`#${a} aanname`));
+  assert.ok(sectie(d, 'Open vragen').includes(`| #${a} (persoon, ben@voorbeeld.nl) aanname: aanname van een mens`));
   assert.ok(d.trimEnd().endsWith(VOETNOOT), d);
 });
 
@@ -97,7 +97,7 @@ test('een afspraak wijzigen met van ai verandert niets en geeft een voorstel', a
   }
   const d = await dossier();
   const afspraken = sectie(d, 'Afspraken');
-  assert.match(afspraken, /blauwe knop.*\(persoon, ben@voorbeeld\.nl\)/);
+  assert.match(afspraken, /^\| #\d+ \(persoon, ben@voorbeeld\.nl\) blauwe knop$/m);
   assert.doesNotMatch(afspraken, /rood/);
   assert.ok(sectie(d, 'Open vragen').includes(`Voorstel bij #${n}: rood van laptop-milan`));
   assert.ok(sectie(d, 'Open vragen').includes(`Voorstel bij #${n}: laten vervallen`));
@@ -109,11 +109,11 @@ test('van staat per regel en verandert alleen met de tekst', async (t) => {
   await doe(sanne, 'noteer', { soort: 'verdeling', tekst: 'het scherm', van: 'persoon' });
   await doe(sanne, 'noteer', { soort: 'verdeling', nummer: n, stand: 'bezig', van: 'persoon' });
   let werk = sectie(await dossier(), 'Verdeling');
-  assert.match(werk, /de API \[bezig\] \(ai, ben@voorbeeld\.nl\)/);
-  assert.match(werk, /het scherm \[te doen\] \(persoon, sanne@voorbeeld\.nl\)/);
+  assert.match(werk, /^\| #\d+ \(ai, ben@voorbeeld\.nl\) ben@voorbeeld\.nl \[bezig\]: de API$/m);
+  assert.match(werk, /^\| #\d+ \(persoon, sanne@voorbeeld\.nl\) sanne@voorbeeld\.nl \[te doen\]: het scherm$/m);
   await doe(sanne, 'noteer', { soort: 'verdeling', nummer: n, tekst: 'de hele API', van: 'persoon' });
   werk = sectie(await dossier(), 'Verdeling');
-  assert.match(werk, /de hele API \[bezig\] \(persoon, sanne@voorbeeld\.nl\)/);
+  assert.match(werk, /^\| #\d+ \(persoon, sanne@voorbeeld\.nl\) ben@voorbeeld\.nl \[bezig\]: de hele API$/m);
 });
 
 test('van en afzender staan bij elk antwoord', async (t) => {
@@ -126,5 +126,5 @@ test('van en afzender staan bij elk antwoord', async (t) => {
   assert.match(regel, /\(persoon, sanne@voorbeeld\.nl\): groen/);
   const d = await dossier();
   assert.doesNotMatch(sectie(d, 'Open vragen'), /welke kleur/);
-  assert.match(sectie(d, 'Beantwoord'), /welke kleur\? -> groen/);
+  assert.match(sectie(d, 'Beantwoord'), /^\| #\d+ \(persoon, ben@voorbeeld\.nl\) welke kleur\?\n\|   -> \(persoon, sanne@voorbeeld\.nl\) groen$/m);
 });

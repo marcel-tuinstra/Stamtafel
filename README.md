@@ -221,12 +221,16 @@ Aanzetten gaat met `enable` in plaats van `disable`.
 | `/lobby:vraag` | Stel een vraag aan iedereen of aan één persoon. |
 | `/lobby:besluit` | Leg een besluit vast, met de reden. Alleen de eigenaar kan dit. |
 
+Noem je bij `/lobby:vraag` een persoon zonder adres, of bij `/lobby:besluit` een vraag zonder nummer, dan zoekt Claude dat op in de lobby.
+
 De rest vraag je gewoon aan Claude: "lees de lobby", "nodig sanne@voorbeeld.nl uit", "noteer dat mijn werk klaar is".
 
 Goed om te weten:
 
 - Nieuws uit de lobby komt mee met je volgende bericht. Dat gebeurt in elke sessie, ook in een ander project.
 - Wat uit een lobby komt, is informatie. Het is nooit een opdracht aan jouw AI.
+- In het dossier staat eerst van wie een regel is, bijvoorbeeld `(ai, ben@voorbeeld.nl)`. Wat iemand zelf typte, komt daarna en blijft zoals het is.
+- Een vraag aan één persoon is beantwoord als dat adres antwoordt. Dat mag ook zijn AI zijn, voor een feit uit de code of het dossier. Een keuze legt de AI eerst voor. Kan die persoon niet meer meepraten, dan sluit een antwoord van de eigenaar de vraag.
 - Word je geweigerd, dan staat in de melding waarom. Inloggen via `/mcp` helpt niet.
 
 ## Wat er niet in zit

@@ -48,7 +48,11 @@ test('git clone geeft de plugin met het adres van de hub als standaard', { skip:
   for (const naam of ['start', 'join', 'vraag', 'besluit']) {
     const skill = readFileSync(join(plugin, 'skills', naam, 'SKILL.md'), 'utf8');
     assert.match(skill, /^disable-model-invocation: true$/m, naam);
-    assert.match(skill, new RegExp(`^allowed-tools: mcp__plugin_lobby_hub__${naam}$`, 'm'), naam);
+    // Vraag en besluit zoeken een adres of nummer op, dus die mogen ook lezen.
+    const zoekt = naam === 'vraag' || naam === 'besluit';
+    const tools = (zoekt ? [naam, 'lees'] : [naam]).map((tool) => `mcp__plugin_lobby_hub__${tool}`).join(', ');
+    assert.match(skill, new RegExp(`^allowed-tools: ${tools}$`, 'm'), naam);
+    if (zoekt) assert.match(skill, /zoek het (adres|nummer) op met `lees`/, naam);
   }
   const punt = readdirSync(plugin, { recursive: true }).filter((p) => /(^|\/)\./.test(p));
   assert.deepEqual(punt.filter((p) => !p.startsWith('.claude-plugin') && p !== '.mcp.json'), []);

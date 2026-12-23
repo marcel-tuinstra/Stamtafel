@@ -1,6 +1,6 @@
 // De MCP-tools: wat ze vragen, de invoer keuren en de tekst maken die terugkomt.
 import { normaalEmail } from './codes.mjs';
-import { afbakenen, claudeHook, kort, nieuws, schoneNaam, schoneTekst, standRegels } from './nieuws.mjs';
+import { afbakenen, claudeHook, jijBent, kort, nieuws, schoneNaam, schoneTekst, standRegels } from './nieuws.mjs';
 import * as opslag from './opslag.mjs';
 
 const { LobbyFout } = opslag;
@@ -12,6 +12,8 @@ const VAN_UITLEG = 'Zet "persoon" alleen als je gebruiker dit zelf zei of er dui
 const lobby = { soort: 'verwijzing', max: 200, uitleg: 'Id of naam. Weglaten mag als je precies één open lobby hebt.' };
 const van = { soort: 'keuze', keuzes: ['persoon', 'ai'], uitleg: VAN_UITLEG };
 const nummer = { soort: 'getal' };
+const zoekNummer = (wat) => `Noemt je gebruiker ${wat} zonder nummer, zoek het nummer dan op met lees. Raad het niet.`;
+const zoekAdres = 'Noemt je gebruiker een persoon zonder adres, zoek het adres dan op met lees. Verzin geen adres.';
 const tekst = { soort: 'tekst', max: 2000 };
 const email = { soort: 'email' };
 const rol = { soort: 'keuze', keuzes: ['meepraten', 'meekijken'] };
@@ -21,23 +23,23 @@ const dossierUitleg = '"persoon" en "ai" geeft de afzender zelf op. De hub kan d
 
 const punt = (zin) => (/[.!?…]$/.test(zin) ? zin : `${zin}.`);
 const herkomst = (r) => `(${r.van}, ${r.door})`;
-// "(persoon, …)" en "(ai, …)" schrijft alleen de hub. In vrije tekst wordt het haakje een ander haakje.
-const vrij = (inhoud) => inhoud.replace(/\((?=\s*(?:persoon|ai)\s*,)/giu, '[');
 
-function regelTekst(regel) {
-  const r = { ...regel, tekst: vrij(regel.tekst), reden: regel.reden && vrij(regel.reden) };
-  if (r.soort === 'verdeling') return `#${r.nummer} ${r.wie}: ${r.tekst} [${r.stand}] ${herkomst(r)}`;
+// Wat de hub zegt (herkomst, stand, vervallen) staat vóór de vrije tekst. Die tekst blijft zoals hij is:
+// wat iemand daarin namaakt, staat zo altijd na de echte herkomst.
+function regelTekst(r) {
+  const kop = `#${r.nummer} ${herkomst(r)}${r.vervallen ? ' [vervallen]' : ''}`;
+  if (r.soort === 'verdeling') return `${kop} ${r.wie} [${r.stand}]: ${r.tekst}`;
   if (r.soort === 'vraag') {
-    return `#${r.nummer} ${r.aanname ? 'aanname: ' : ''}${r.voor ? `voor ${r.voor}: ` : ''}${r.tekst} ${herkomst(r)}`;
+    return `${kop} ${r.aanname ? 'aanname: ' : ''}${r.voor ? `voor ${r.voor}: ` : ''}${r.tekst}`;
   }
   if (r.soort === 'besluit') {
-    const bij = r.vraag_nummer === null ? '' : ` bij #${r.vraag_nummer}`;
-    return `#${r.nummer}${bij}: ${punt(r.tekst)} Reden: ${punt(r.reden)} ${herkomst(r)}`;
+    const bij = r.vraag_nummer === null ? '' : ` bij #${r.vraag_nummer}:`;
+    return `${kop}${bij} ${punt(r.tekst)} Reden: ${punt(r.reden)}`;
   }
-  return `#${r.nummer} ${r.tekst} ${herkomst(r)}`;
+  return `${kop} ${r.tekst}`;
 }
 
-const antwoordTekst = (a) => `  antwoord ${herkomst(a)}: ${vrij(a.tekst)}`;
+const antwoordTekst = (a) => `  antwoord ${herkomst(a)}: ${a.tekst}`;
 
 function dossier(ctx, l) {
   const { regels, antwoorden, deelnemers } = opslag.leesDossier(ctx, l);
@@ -45,13 +47,24 @@ function dossier(ctx, l) {
   const bij = (r) => antwoorden.filter((a) => a.vraag_nummer === r.nummer);
   const vragen = per('vraag');
 
+  // Bij een vraag voor één persoon telt zijn antwoord, niet wat een ander er later onder zet.
+  const telt = (r) => {
+    const alle = bij(r);
+    const van = (wie) => alle.findLast((a) => a.door === wie);
+    return (r.voor && (van(r.voor) ?? van(l.eigenaar))) || alle.at(-1);
+  };
+
   // Van een beantwoorde vraag alleen het korte antwoord; de rest is op te vragen.
   const afgehandeld = vragen.filter((r) => r.status === 'beantwoord')
-    .map((r) => ({ r, laatste: bij(r).at(-1) }))
+    .map((r) => ({ r, laatste: telt(r) }))
     .sort((a, b) => b.laatste.id - a.laatste.id);
   const beantwoord = afgehandeld.slice(0, 10)
     .sort((a, b) => a.r.nummer - b.r.nummer)
-    .map(({ r, laatste }) => `#${r.nummer} ${vrij(kort(r.tekst, 80))} -> ${vrij(kort(laatste.tekst, 160))} ${herkomst(laatste)}`);
+    // Het antwoord op een eigen regel: zo kan een vraag geen antwoord namaken.
+    .flatMap(({ r, laatste }) => [
+      `#${r.nummer} ${herkomst(r)} ${kort(r.tekst, 80)}`,
+      `  -> ${herkomst(laatste)} ${kort(laatste.tekst, 160)}`,
+    ]);
   const ouder = afgehandeld.slice(10).map(({ r }) => r.nummer).sort((a, b) => a - b);
   if (ouder.length) beantwoord.push(`Ouder: ${ouder.map((n) => `#${n}`).join(', ')}. Lees met nummer.`);
 
@@ -65,6 +78,7 @@ function dossier(ctx, l) {
     ['Deelnemers', deelnemers.map((d) => `${d.email}: ${d.rol}${d.status === 'actief' ? '' : ' (uitgenodigd)'}`)],
   ];
   const items = [
+    jijBent(ctx.email),
     `Lobby "${l.naam}" (${l.id}), ${l.status}. Eigenaar: ${l.eigenaar}. Jouw rol: ${l.rol}.`,
     ...kopjes.flatMap(([kop, lijst]) => (lijst.length ? [kop, ...lijst] : [])),
   ];
@@ -79,7 +93,7 @@ function lees(ctx, a) {
   if (a.nummer === undefined) return dossier(ctx, l);
   const { regel, antwoorden, besluiten } = opslag.leesRegel(ctx, l, a.nummer);
   const items = [
-    `${regelTekst(regel)}${regel.vervallen ? ' [vervallen]' : ''}`,
+    regelTekst(regel),
     ...antwoorden.map(antwoordTekst),
     ...besluiten.map((r) => `  besluit ${regelTekst(r)}`),
   ];
@@ -122,7 +136,11 @@ const TOOLS = [
   {
     name: 'nodig_uit',
     description: 'Nodig iemand uit, verander een rol of haal iemand weg (rol geen). Alleen de eigenaar.',
-    velden: { lobby, email: nodig(email), rol: { soort: 'keuze', keuzes: ['meepraten', 'meekijken', 'geen'] } },
+    velden: {
+      lobby,
+      email: nodig({ ...email, uitleg: zoekAdres }),
+      rol: { soort: 'keuze', keuzes: ['meepraten', 'meekijken', 'geen'] },
+    },
     doe(ctx, a) {
       const uit = opslag.nodigUit(ctx, a);
       if (uit.was === 'weg') return `${uit.email} heeft geen toegang meer.`;
@@ -137,8 +155,8 @@ const TOOLS = [
       soort: nodig({ soort: 'keuze', keuzes: ['doel', 'verdeling', 'afspraak', 'aanname'] }),
       tekst,
       van: nodig(van),
-      nummer,
-      wie: { ...email, uitleg: 'Bij verdeling: wie het doet. Standaard jijzelf.' },
+      nummer: { ...nummer, uitleg: `Nummer van de regel die je wijzigt. ${zoekNummer('een regel')}` },
+      wie: { ...email, uitleg: `Bij verdeling: wie het doet. Standaard jijzelf. ${zoekAdres}` },
       stand: { soort: 'keuze', keuzes: ['te doen', 'bezig', 'klaar'] },
       vervallen: { soort: 'jaNee' },
     },
@@ -146,8 +164,10 @@ const TOOLS = [
       const uit = opslag.noteer(ctx, a);
       if (uit.uitkomst === 'voorstel') {
         const dan = uit.bij === undefined ? 'Noteer de afspraak dan zonder nummer' : `Wijzig dan #${uit.bij}`;
-        return `Een afspraak moet van een persoon komen. Bewaard als open vraag #${uit.nummer}.\n`
-          + `Zegt je gebruiker ja? ${dan} met van "persoon" en laat #${uit.nummer} vervallen (soort aanname).`;
+        const verder = uit.vanAnder
+          ? `#${uit.bij} is van ${uit.vanAnder}. Alleen die persoon of de eigenaar kan hem wijzigen.`
+          : `Zegt je gebruiker ja? ${dan} met van "persoon" en laat #${uit.nummer} vervallen (soort aanname).`;
+        return `Een afspraak moet van een persoon komen. Bewaard als open vraag #${uit.nummer}.\n${verder}`;
       }
       if (uit.uitkomst === 'niets') return `Niets veranderd: #${uit.nummer}.`;
       if (uit.uitkomst === 'aanname') return `Bewaard als open vraag #${uit.nummer} (aanname).`;
@@ -158,17 +178,27 @@ const TOOLS = [
   {
     name: 'vraag',
     description: 'Stel een vraag aan iedereen in de lobby, of aan één deelnemer met voor.',
-    velden: { lobby, tekst: nodig(tekst), van: nodig(van), voor: email },
+    velden: {
+      lobby,
+      tekst: nodig(tekst),
+      van: nodig(van),
+      voor: { ...email, uitleg: `E-mailadres van één deelnemer. Weglaten is iedereen. ${zoekAdres}` },
+    },
     doe: (ctx, a) => `Vraag #${opslag.vraag(ctx, a)} staat open.`,
   },
   {
     name: 'antwoord',
-    description: 'Beantwoord een vraag uit de lobby.',
-    velden: { lobby, nummer: nodig(nummer), tekst: nodig(tekst), van: nodig(van) },
+    description: 'Beantwoord een vraag uit de lobby. Een feit uit code of dossier mag je zelf beantwoorden, met van "ai". Een keuze leg je eerst voor aan je gebruiker.',
+    velden: {
+      lobby,
+      nummer: nodig({ ...nummer, uitleg: `Nummer van de vraag. ${zoekNummer('een vraag')}` }),
+      tekst: nodig(tekst),
+      van: nodig(van),
+    },
     doe(ctx, a) {
       const uit = opslag.antwoord(ctx, a);
       const open = uit.aanname ? '\nDe aanname blijft open tot de eigenaar besluit.'
-        : uit.wachtOp ? `\nDe vraag blijft open tot ${uit.wachtOp} zelf antwoordt, met van "persoon".` : '';
+        : uit.wachtOp ? `\nDe vraag blijft open tot ${uit.wachtOp} antwoordt.` : '';
       return `Antwoord bij #${uit.nummer} bewaard.${open}`;
     },
   },
@@ -180,8 +210,8 @@ const TOOLS = [
       tekst: nodig(tekst),
       reden: nodig({ soort: 'tekst', max: 1000 }),
       van: nodig(van),
-      vraag: { ...nummer, uitleg: 'Nummer van de vraag die dit besluit afsluit.' },
-      vervangt: { ...nummer, uitleg: 'Nummer van een eerder besluit dat vervalt.' },
+      vraag: { ...nummer, uitleg: `Nummer van de vraag die dit besluit afsluit. ${zoekNummer('een vraag')}` },
+      vervangt: { ...nummer, uitleg: `Nummer van een eerder besluit dat vervalt. ${zoekNummer('een besluit')}` },
     },
     doe: (ctx, a) => `Besluit #${opslag.besluit(ctx, a)} vastgelegd.`,
   },

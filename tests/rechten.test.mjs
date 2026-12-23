@@ -121,7 +121,7 @@ test('een regel van een ander wijzigen mag niet', async (t) => {
   await noteer(ben, { soort: 'verdeling', nummer: werk, stand: 'klaar', van: 'ai' });
   dossier = await h.goed(sanne, 'lees', { lobby });
   assert.match(sectie(dossier, 'Afspraken'), /groene knop/);
-  assert.match(sectie(dossier, 'Verdeling'), /milan@voorbeeld\.nl: de API \[klaar\]/);
+  assert.match(sectie(dossier, 'Verdeling'), /milan@voorbeeld\.nl \[klaar\]: de API/);
 });
 
 test('een gesloten lobby kun je alleen lezen', async (t) => {

@@ -62,7 +62,10 @@ function overzicht(db, email, { max = Infinity } = {}) {
   return [...stand, ...gevraagd].map((item, i) => ({ ...item, volg: -i }));
 }
 
-export const standRegels = (db, email) => overzicht(db, email).map((item) => item.tekst);
+// Een AI weet niet vanzelf welk adres zijn gebruiker hier heeft.
+export const jijBent = (email) => `Jij bent ${email}.`;
+
+export const standRegels = (db, email) => [jijBent(email), ...overzicht(db, email).map((item) => item.tekst)];
 
 function berichtenSinds({ db, email, computerId }, sinds) {
   const rijen = db.prepare(`SELECT g.id AS volg, g.soort, g.nummer, g.tekst, g.van, g.door, g.voor_email, l.id, l.naam, l.eigenaar, d.rol
@@ -89,8 +92,13 @@ function berichtenSinds({ db, email, computerId }, sinds) {
 // Boven de grens vallen eerst uitnodigingen en oude gewone berichten af, nooit zomaar het nieuwste besluit.
 // Van één afzender tonen we hooguit 3 uitnodigingen. Wat overblijft, staat in de oude volgorde.
 function begrens(items) {
-  // Twee keer uitgenodigd voor dezelfde lobby is één bericht.
-  const uniek = [...new Map(items.map((item) => [item.tekst, item])).values()];
+  // Dezelfde tekst telt één keer, op de plek van de laatste: anders lijkt een oude stand de nieuwste.
+  const perTekst = new Map();
+  for (const item of items) {
+    perTekst.delete(item.tekst);
+    perTekst.set(item.tekst, item);
+  }
+  const uniek = [...perTekst.values()];
   const gekozen = new Set();
   const perAfzender = new Map();
   let tekens = 0;
@@ -122,7 +130,8 @@ export function nieuws(ctx, sessie) {
   // Een nieuwe sessie krijgt de stand, plus wat na je laatste nieuws op deze computer kwam.
   const tot = vorige?.laatste_id
     ?? db.prepare('SELECT max(laatste_id) AS id FROM gelezen WHERE email = ? AND computer_id = ?').get(email, computerId).id;
-  const items = [...(vorige ? [] : overzicht(db, email, { max: 5 })), ...(tot === null ? [] : berichtenSinds(ctx, tot))];
+  const stand = vorige ? [] : overzicht(db, email, { max: 5 });
+  const items = [...stand, ...(tot === null ? [] : berichtenSinds(ctx, tot))];
   const herinner = heeftWerk(db, email) && (!vorige?.herinnerd_op || nu - vorige.herinnerd_op >= 60 * MINUUT);
   db.prepare('INSERT OR REPLACE INTO gelezen (email, computer_id, sessie, laatste_id, gezien_op, herinnerd_op) VALUES (?, ?, ?, ?, ?, ?)')
     .run(email, computerId, id, laatste, nu, herinner ? nu : vorige?.herinnerd_op ?? null);
@@ -130,7 +139,7 @@ export function nieuws(ctx, sessie) {
   const delen = [];
   if (items.length) {
     const { getoond, rest } = begrens(items);
-    delen.push(afbakenen(getoond, { nieuws: true }));
+    delen.push(afbakenen(stand.length ? [jijBent(email), ...getoond] : getoond, { nieuws: true }));
     if (rest) delen.push(`En nog ${rest} berichten. Lees het dossier met lees.`);
   }
   if (herinner) delen.push('Is werk van jou klaar? Werk de stand bij met noteer.');

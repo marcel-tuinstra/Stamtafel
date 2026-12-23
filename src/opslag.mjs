@@ -202,9 +202,8 @@ function nieuweRegel(ctx, lobby, { soort, tekst, van, melding, ...rest }) {
   };
   const kolommen = Object.keys(rij);
   db.prepare(`INSERT INTO regels (${kolommen.join(', ')}) VALUES (${kolommen.map((k) => `:${k}`).join(', ')})`).run(rij);
-  gebeurtenis(ctx, lobby.id, {
-    soort, nummer, van, voorEmail: rij.wie ?? rij.voor, tekst: melding ?? (rij.aanname ? `aanname: ${tekst}` : tekst),
-  });
+  const voorop = rij.aanname ? 'aanname: ' : rij.stand ? `[${rij.stand}] ` : '';
+  gebeurtenis(ctx, lobby.id, { soort, nummer, van, voorEmail: rij.wie ?? rij.voor, tekst: melding ?? `${voorop}${tekst}` });
   return nummer;
 }
 
@@ -298,14 +297,17 @@ export function noteer(ctx, velden) {
   if (!zelfdeSoort) fout(`Nummer #${nummer} is geen ${soort}.`);
   if (tekst === undefined && wie === undefined && stand === undefined && vervallen === undefined) fout('Veld "tekst" ontbreekt.');
 
+  const eigen = regel.gemaakt_door === ctx.email || (regel.soort === 'verdeling' && regel.wie === ctx.email);
+  const magWijzigen = eigen || lobby.rol === 'eigenaar';
+
   if (voorstel) {
     if (tekst === undefined && !vervallen) fout('Veld "tekst" ontbreekt.');
     const wat = vervallen ? ['laten vervallen', tekst].filter(Boolean).join(': ') : tekst;
-    return { uitkomst: 'voorstel', bij: nummer, nummer: openVraag(ctx, lobby, { tekst: `Voorstel bij #${nummer}: ${wat}`, van, aanname: 1 }) };
+    const vanAnder = magWijzigen ? null : regel.gemaakt_door;
+    return { uitkomst: 'voorstel', bij: nummer, vanAnder, nummer: openVraag(ctx, lobby, { tekst: `Voorstel bij #${nummer}: ${wat}`, van, aanname: 1 }) };
   }
 
-  const eigen = regel.gemaakt_door === ctx.email || (regel.soort === 'verdeling' && regel.wie === ctx.email);
-  if (!eigen && lobby.rol !== 'eigenaar') {
+  if (!magWijzigen) {
     fout(`Deze regel is van ${regel.gemaakt_door}. Alleen die persoon of de eigenaar kan hem wijzigen.`);
   }
   if (regel.status === 'besloten') fout(`Vraag #${nummer} is al besloten.`);
@@ -333,7 +335,8 @@ export function noteer(ctx, velden) {
   ctx.db.prepare(`UPDATE regels SET tekst = :tekst, van = :van, door = :door, wie = :wie, stand = :stand,
     vervallen = :vervallen, gewijzigd_op = :nu WHERE lobby_id = :lobby AND nummer = :nummer`)
     .run({ ...nieuw, nu: ctx.nu, lobby: lobby.id, nummer });
-  const melding = `${nieuw.vervallen ? 'vervallen: ' : ''}${kort(nieuw.tekst, 250)}${nieuw.stand ? ` [${nieuw.stand}]` : ''}`;
+  // De stand vóór de vrije tekst, anders is die na te maken.
+  const melding = `${nieuw.vervallen ? 'vervallen: ' : ''}${nieuw.stand ? `[${nieuw.stand}] ` : ''}${kort(nieuw.tekst, 250)}`;
   gebeurtenis(ctx, lobby.id, { soort: regel.soort, nummer, van, voorEmail: nieuw.wie, tekst: melding });
   return { uitkomst: 'bijgewerkt', nummer };
 }
@@ -350,18 +353,23 @@ export function antwoord(ctx, { lobby: verwijzing, nummer, tekst, van }) {
   const regel = zoekSoort(ctx, lobby, nummer, 'vraag');
   if (regel.vervallen) fout(`Nummer #${nummer} bestaat niet.`);
   if (regel.status === 'besloten') fout(`Vraag #${nummer} is al besloten.`);
+  // Een aanname blijft open tot de eigenaar besluit. Een vraag voor één persoon sluit alleen een antwoord van dat adres,
+  // ook van zijn AI: een feit mag die zelf beantwoorden. Is die persoon weg of kijkt hij alleen mee, dan de eigenaar.
+  const kan = regel.voor
+    && db.prepare("SELECT 1 FROM deelnemers WHERE lobby_id = ? AND email = ? AND rol <> 'meekijken'").get(lobby.id, regel.voor);
+  const wacht = regel.voor && (kan ? regel.voor : lobby.eigenaar);
   const aantal = db.prepare(`SELECT count(*) AS alle, count(*) FILTER (WHERE door = ?) AS eigen FROM antwoorden
     WHERE lobby_id = ? AND vraag_nummer = ?`).get(email, lobby.id, nummer);
   // Eén persoon mag een vraag niet voor de rest op slot zetten.
   if (aantal.eigen >= 20) fout(`Je hebt al 20 keer geantwoord op #${nummer}.`);
-  if (aantal.alle >= 50) fout('Deze lobby zit vol.');
+  // Op wie de vraag wacht, kan er altijd nog bij: anders houden anderen hem voorgoed open.
+  if (aantal.alle >= 50 && email !== wacht) fout('Deze lobby zit vol.');
   db.prepare('INSERT INTO antwoorden (lobby_id, vraag_nummer, tekst, van, door, gemaakt_op) VALUES (?, ?, ?, ?, ?, ?)')
     .run(lobby.id, nummer, tekst, van, email, nu);
-  // Een aanname blijft open tot de eigenaar besluit. Een vraag voor één persoon sluit alleen die persoon zelf.
-  const sluit = !regel.aanname && (!regel.voor || (regel.voor === email && van === 'persoon'));
+  const sluit = !regel.aanname && (!wacht || wacht === email);
   if (sluit) db.prepare("UPDATE regels SET status = 'beantwoord', gewijzigd_op = ? WHERE lobby_id = ? AND nummer = ?").run(nu, lobby.id, nummer);
   gebeurtenis(ctx, lobby.id, { soort: 'antwoord', nummer, tekst, van });
-  return { nummer, aanname: regel.aanname === 1, wachtOp: !sluit && regel.status === 'open' ? regel.voor : null };
+  return { nummer, aanname: regel.aanname === 1, wachtOp: !sluit && regel.status === 'open' ? wacht : null };
 }
 
 export function besluit(ctx, { lobby: verwijzing, tekst, reden, van, vraag: vraagNummer, vervangt }) {
