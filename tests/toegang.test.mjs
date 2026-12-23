@@ -13,10 +13,10 @@ const T = {
   ip: 'je IP-adres mag niet in deze hub.',
   computer: 'de plugin stuurt geen goed computerkenmerk mee. Kijk of node is geïnstalleerd en werk de plugin bij.',
   te_veel: 'er waren te veel foute codes vanaf je netwerk. Probeer het over 15 minuten opnieuw.',
-  fout: 'je uitnodigingscode klopt niet. Vraag de beheerder om een nieuwe.',
-  ingetrokken: 'je uitnodigingscode is ingetrokken. Vraag de beheerder om een nieuwe.',
-  verlopen: 'je uitnodigingscode is verlopen. Vraag de beheerder om een nieuwe.',
-  andere_computer: 'je uitnodigingscode hoort bij een andere computer. Vraag de beheerder om een nieuwe.',
+  fout: 'je uitnodigingscode klopt niet. {nieuweCode}',
+  ingetrokken: 'je uitnodigingscode is ingetrokken. {nieuweCode}',
+  verlopen: 'je uitnodigingscode is verlopen. {nieuweCode}',
+  andere_computer: 'je uitnodigingscode hoort bij een andere computer. {nieuweCode}',
   ander_adres: 'je uitnodigingscode hoort bij een ander e-mailadres dan je account.',
   email: 'je e-mailadres ontbreekt of klopt niet.',
   domein: (d) => `het e-maildomein "${d}" mag niet in deze hub. Vraag de beheerder om toegang.`,
@@ -120,7 +120,7 @@ describe('beslistabel', () => {
     const uitkomsten = await Promise.all(['a', 'b', 'c', 'd'].map((x) =>
       h.probeer(metCode('ben', code, { kenmerk: `computer-${x}-0000000000` }))));
     assert.equal(uitkomsten.filter((u) => !u.isFout).length, 1);
-    for (const u of uitkomsten.filter((u) => u.isFout)) assert.equal(u.tekst, weiger(T.andere_computer));
+    for (const u of uitkomsten.filter((u) => u.isFout)) assert.equal(u.tekst, weiger(T.andere_computer, h.instellingen.adres));
   });
 
   test('regel 9 en 11: de identiteit komt uit de code, niet uit de kop', async (t) => {
@@ -185,7 +185,7 @@ describe('beslistabel', () => {
     await h.lobby(sanne);
     h.hub.codes.trekIn(id);
     for (const [tool, args] of [['lees', {}], ['vraag', { tekst: 'x', van: 'ai' }], ['sluit', {}]]) {
-      assert.equal(await h.mis(sanne, tool, args), weiger(T.ingetrokken));
+      assert.equal(await h.mis(sanne, tool, args), weiger(T.ingetrokken, h.instellingen.adres));
     }
     assert.equal((await h.status()).lobbysOpen, 1);
   });

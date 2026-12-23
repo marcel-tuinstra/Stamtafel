@@ -102,7 +102,7 @@ test('codecommando\'s werken terwijl de hub draait', async (t) => {
 
   const ingetrokken = await lobby('code', 'intrek', id);
   assert.equal(ingetrokken.stdout.trim(), `Code ${id} is ingetrokken.`);
-  await h.geweigerd(ben, 'je uitnodigingscode is ingetrokken. Vraag de beheerder om een nieuwe.');
+  await h.geweigerd(ben, 'je uitnodigingscode is ingetrokken. {nieuweCode}');
 
   mislukt(await lobby('code', 'intrek', id), `Er is geen actieve code met id ${id}.`);
   mislukt(await lobby('code', 'maak', 'ben@elders.test'), 'Het domein van dit adres staat niet in LOBBY_DOMEINEN.');

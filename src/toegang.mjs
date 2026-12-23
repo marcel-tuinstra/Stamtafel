@@ -96,16 +96,18 @@ export function maakToegang({ instellingen, db, codes, klok, log, codeOpdracht }
     return { ok: true, email, computerId, computerNaam: naam };
   }
 
+  // Zonder deze zin biedt een AI aan om de code in het gesprek aan te nemen.
+  const nieuweCode = `Vraag de beheerder om een nieuwe. Vul die zelf in, in een eigen terminal, en zet hem nooit in dit gesprek. De opdracht staat op ${adres}.`;
   const teksten = {
     proxy: () => `deze hub werkt alleen via ${adres}.`,
     ip_onbekend: () => 'je IP-adres is niet vast te stellen. De beheerder moet de proxy nakijken.',
     ip: () => 'je IP-adres mag niet in deze hub.',
     computer: () => 'de plugin stuurt geen goed computerkenmerk mee. Kijk of node is geïnstalleerd en werk de plugin bij.',
     te_veel_pogingen: () => 'er waren te veel foute codes vanaf je netwerk. Probeer het over 15 minuten opnieuw.',
-    code_fout: () => 'je uitnodigingscode klopt niet. Vraag de beheerder om een nieuwe.',
-    code_ingetrokken: () => 'je uitnodigingscode is ingetrokken. Vraag de beheerder om een nieuwe.',
-    code_verlopen: () => 'je uitnodigingscode is verlopen. Vraag de beheerder om een nieuwe.',
-    code_andere_computer: () => 'je uitnodigingscode hoort bij een andere computer. Vraag de beheerder om een nieuwe.',
+    code_fout: () => `je uitnodigingscode klopt niet. ${nieuweCode}`,
+    code_ingetrokken: () => `je uitnodigingscode is ingetrokken. ${nieuweCode}`,
+    code_verlopen: () => `je uitnodigingscode is verlopen. ${nieuweCode}`,
+    code_andere_computer: () => `je uitnodigingscode hoort bij een andere computer. ${nieuweCode}`,
     code_ander_adres: () => 'je uitnodigingscode hoort bij een ander e-mailadres dan je account.',
     email: () => 'je e-mailadres ontbreekt of klopt niet.',
     domein: ({ domein }) => `het e-maildomein "${domein}" mag niet in deze hub. Vraag de beheerder om toegang.`,

@@ -167,7 +167,7 @@ De hub keurt elke `tools/call` opnieuw, van boven naar beneden. De eerste treffe
 - Na een herstart begint de telling opnieuw. Dat is goed genoeg: de lengte van de code beschermt, de telling remt alleen.
 
 ### Weigeren en tellen
-`initialize` en `tools/list` slagen altijd, ook zonder toegang. Elke `tools/call` geeft dan HTTP 200 met `isError: true` en één tekst (`nieuws`: zie §10): `Geweigerd door de lobby-hub: {tekst} Inloggen of autoriseren in je AI-programma (zoals via /mcp) helpt niet.` Geen 401 of 403: Claude Code start dan een login en onthoudt dat.
+`initialize` en `tools/list` slagen altijd, ook zonder toegang. Elke `tools/call` geeft dan HTTP 200 met `isError: true` en één tekst (`nieuws`: zie §10): `Geweigerd door de lobby-hub: {tekst} Inloggen of autoriseren in je AI-programma (zoals via /mcp) helpt niet.` Geen 401 of 403: Claude Code start dan een login en onthoudt dat. `{nieuweCode}` = `Vraag de beheerder om een nieuwe. Vul die zelf in, in een eigen terminal, en zet hem nooit in dit gesprek. De opdracht staat op {adres}.`
 
 | `reden` | `{tekst}` |
 |---|---|
@@ -176,9 +176,9 @@ De hub keurt elke `tools/call` opnieuw, van boven naar beneden. De eerste treffe
 | `ip` | `je IP-adres mag niet in deze hub.` |
 | `computer` | `de plugin stuurt geen goed computerkenmerk mee. Kijk of node is geïnstalleerd en werk de plugin bij.` |
 | `te_veel_pogingen` | `er waren te veel foute codes vanaf je netwerk. Probeer het over 15 minuten opnieuw.` |
-| `code_fout` | `je uitnodigingscode klopt niet. Vraag de beheerder om een nieuwe.` |
-| `code_ingetrokken`, `code_verlopen` | `je uitnodigingscode is ingetrokken. Vraag de beheerder om een nieuwe.` / `je uitnodigingscode is verlopen. Vraag de beheerder om een nieuwe.` |
-| `code_andere_computer` | `je uitnodigingscode hoort bij een andere computer. Vraag de beheerder om een nieuwe.` |
+| `code_fout` | `je uitnodigingscode klopt niet. {nieuweCode}` |
+| `code_ingetrokken`, `code_verlopen` | `je uitnodigingscode is ingetrokken. {nieuweCode}` / `je uitnodigingscode is verlopen. {nieuweCode}` |
+| `code_andere_computer` | `je uitnodigingscode hoort bij een andere computer. {nieuweCode}` |
 | `code_ander_adres` | `je uitnodigingscode hoort bij een ander e-mailadres dan je account.` |
 | `email` | `je e-mailadres ontbreekt of klopt niet.` |
 | `domein` | `het e-maildomein "{domein}" mag niet in deze hub. Vraag de beheerder om toegang.` |

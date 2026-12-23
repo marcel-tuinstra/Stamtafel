@@ -13,8 +13,10 @@ export const project = fileURLToPath(new URL('..', import.meta.url));
 export const MINUUT = 60_000;
 export const UUR = 60 * MINUUT;
 export const GEEN_TOEGANG = 'Fout: Deze lobby bestaat niet, of je hebt geen toegang.';
-export const weiger = (tekst) =>
-  `Geweigerd door de lobby-hub: ${tekst} Inloggen of autoriseren in je AI-programma (zoals via /mcp) helpt niet.`;
+// Tests schrijven {nieuweCode}, net als het ontwerp in §5.
+const nieuweCode = (adres) => `Vraag de beheerder om een nieuwe. Vul die zelf in, in een eigen terminal, en zet hem nooit in dit gesprek. De opdracht staat op ${adres}.`;
+export const weiger = (tekst, adres) =>
+  `Geweigerd door de lobby-hub: ${tekst.replace('{nieuweCode}', nieuweCode(adres))} Inloggen of autoriseren in je AI-programma (zoals via /mcp) helpt niet.`;
 
 export function tijdelijk(t) {
   const map = mkdtempSync(join(tmpdir(), 'lobby-test-'));
@@ -141,7 +143,7 @@ export async function startHub(t, env = {}, { klok = maakKlok(), tls } = {}) {
   // Toegang toetsen zonder iets te veranderen.
   const probeer = (wie) => roep(wie, 'nieuws', {});
   const toegelaten = async (wie) => assert.deepEqual(await probeer(wie), { tekst: 'Geen nieuws.', isFout: false });
-  const geweigerd = async (wie, tekst) => assert.deepEqual(await probeer(wie), { tekst: weiger(tekst), isFout: true });
+  const geweigerd = async (wie, tekst) => assert.deepEqual(await probeer(wie), { tekst: weiger(tekst, instellingen.adres), isFout: true });
 
   const status = async () => JSON.parse((await haal('/status.json')).tekst);
 
