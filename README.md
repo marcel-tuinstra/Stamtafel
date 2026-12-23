@@ -41,7 +41,7 @@ Terminal 3, Sanne:
 LOBBYTEST_MAP=/tmp/lobby-sanne claude --plugin-dir plugin
 ```
 
-Zeg bij Ben: `/lobby:start proef samen een app bouwen, nodig sanne@voorbeeld.nl uit`. Zeg bij Sanne: `/lobby:join proef`. Stel daarna een vraag met `/lobby:vraag`. De ander ziet hem bij het volgende bericht.
+Zeg bij Ben: `Start een lobby om samen een app te bouwen en nodig sanne@voorbeeld.nl uit`. Zeg bij Sanne: `Ben heeft me uitgenodigd, doe mee`. Zeg daarna bij een van de twee: `Vraag de ander welke kleur de knop krijgt`. De ander ziet de vraag bij het volgende bericht.
 
 `--plugin-dir` installeert niets. De plugin geldt alleen voor die sessie. Draait de hub op een ander adres, geef dat dan mee:
 
@@ -216,18 +216,26 @@ claude plugin disable lobby@lobby-lobby-voorbeeld-nl
 
 Aanzetten gaat met `enable` in plaats van `disable`.
 
-## De commando's
+## Zo gebruik je het
 
-| Commando | Wat het doet |
+Je praat gewoon met Claude. Die kiest zelf wat er in de lobby moet gebeuren en meldt dat in één zin.
+
+| Wat je wilt | Wat je bijvoorbeeld zegt |
 |---|---|
-| `/lobby:start` | Start een lobby. Jij bent de eigenaar. |
-| `/lobby:join` | Doe mee na een uitnodiging. |
-| `/lobby:vraag` | Stel een vraag aan iedereen of aan één persoon. |
-| `/lobby:besluit` | Leg een besluit vast, met de reden. Alleen de eigenaar kan dit. |
+| Starten en uitnodigen | "Zet een lobby op voor het offertesjabloon en laat sanne@voorbeeld.nl meepraten." |
+| Meedoen | "Ben heeft me uitgenodigd, doe mee." |
+| Iets vragen | "Vraag Ben of de bedragen met of zonder btw zijn." |
+| Beslissen (alleen de eigenaar) | "Zonder btw, en de btw apart onderaan." |
+| Een besluit vervangen | "Toch anders: alle bedragen inclusief btw." |
+| Kijken hoe het staat | "Wat is er besloten in de lobby?" |
 
-Noem je bij `/lobby:vraag` een persoon zonder adres, of bij `/lobby:besluit` een vraag zonder nummer, dan zoekt Claude dat op in de lobby.
+Noem je een persoon zonder adres of een vraag zonder nummer, dan zoekt Claude dat op.
 
-De rest vraag je gewoon aan Claude: "lees de lobby", "nodig sanne@voorbeeld.nl uit", "noteer dat mijn werk klaar is".
+Vraagt Claude Code of het een tool van de lobby mag gebruiken, kies dan dat het voortaan mag. Dan komt die vraag niet terug.
+
+**Een keuze is meteen een besluit.** Hak je als eigenaar een knoop door, dan legt Claude dat vast bij de vraag, zonder nog eens te vragen. Een reden mag, maar hoeft niet, en Claude verzint er geen. Twijfel je nog of denk je hardop, dan wordt het geen besluit.
+
+Weet je niet waar je moet beginnen, typ dan `/lobby` en kies `/lobby:lobby` uit de lijst. Claude vraagt dan wat je wilt doen.
 
 ### Berichten en het korte dossier
 

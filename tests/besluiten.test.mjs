@@ -15,16 +15,18 @@ async function opzet(t) {
   return { h, lobby, doe, mis, dossier };
 }
 
-test('een besluit komt van de eigenaar zelf, met een reden', async (t) => {
+test('een besluit komt van de eigenaar zelf, een reden mag', async (t) => {
   const { doe, mis, dossier } = await opzet(t);
   const goed = { tekst: 'grens 36 uur', reden: 'tijd om te bellen', van: 'persoon' };
   assert.equal(await mis(ben, 'besluit', goed), 'Fout: Alleen de eigenaar van de lobby kan dit.');
   assert.equal(await mis(sanne, 'besluit', { ...goed, van: 'ai' }), 'Fout: Een besluit komt van de eigenaar zelf. Stel het voor met vraag.');
-  assert.equal(await mis(sanne, 'besluit', { tekst: 'x', van: 'persoon' }), 'Fout: Veld "reden" ontbreekt.');
-  for (const reden of ['', '   ', '\u200b\u200b', '\u202e']) {
-    assert.match(await mis(sanne, 'besluit', { ...goed, reden }), /^Fout: Veld "reden" /);
-  }
   assert.equal(sectie(await dossier(), 'Besluiten'), '');
+  for (const reden of [undefined, '', '   ', '\u200b\u200b']) {
+    const n = nummer(await doe(sanne, 'besluit', { tekst: 'zonder btw', van: 'persoon', reden }));
+    assert.match(await doe(ben, 'lees', { nummer: n }), /zonder btw/);
+  }
+  assert.match(sectie(await dossier(), 'Besluiten'), /^\| #\d+ \(persoon, sanne@voorbeeld\.nl\) zonder btw$/m);
+  assert.doesNotMatch(await dossier(), /Reden|null|undefined/);
   assert.match(await doe(sanne, 'besluit', goed), /^Besluit #\d+ vastgelegd\./);
   assert.match(sectie(await dossier(), 'Besluiten'), /^\| #\d+ \(persoon, sanne@voorbeeld\.nl\) grens 36 uur\. Reden: tijd om te bellen\.$/m);
 });

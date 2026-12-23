@@ -232,6 +232,49 @@ test('een gewijzigde tekst is in het nieuws te herkennen', async (t) => {
   assert.match(await nieuws(milan), /afspraak #\d+ van ben@voorbeeld\.nl \(persoon\): gewijzigd: groene knop/);
 });
 
+// De tabel zoals versie 2 hem maakte: elk besluit moest een reden hebben.
+const REGELS_VERSIE_2 = `CREATE TABLE regels (
+  lobby_id TEXT NOT NULL REFERENCES lobbys, nummer INTEGER NOT NULL,
+  soort TEXT NOT NULL CHECK (soort IN ('doel', 'verdeling', 'afspraak', 'vraag', 'besluit')),
+  tekst TEXT NOT NULL, van TEXT NOT NULL CHECK (van IN ('persoon', 'ai')),
+  door TEXT NOT NULL, gemaakt_door TEXT NOT NULL, gemaakt_op INTEGER NOT NULL, gewijzigd_op INTEGER NOT NULL,
+  vervallen INTEGER NOT NULL DEFAULT 0 CHECK (vervallen IN (0, 1)),
+  wie TEXT, stand TEXT CHECK (stand IN ('te doen', 'bezig', 'klaar')),
+  voor TEXT, aanname INTEGER NOT NULL DEFAULT 0 CHECK (aanname IN (0, 1)),
+  status TEXT CHECK (status IN ('open', 'beantwoord', 'besloten')),
+  reden TEXT, vraag_nummer INTEGER, vervangt INTEGER,
+  PRIMARY KEY (lobby_id, nummer),
+  CHECK (soort <> 'afspraak' OR van = 'persoon'),
+  CHECK (soort <> 'besluit' OR (van = 'persoon' AND length(coalesce(reden, '')) > 0)),
+  CHECK (aanname = 0 OR soort = 'vraag')
+) STRICT`;
+
+test('een database van versie 2 houdt elke regel en laat daarna een besluit zonder reden toe', (t) => {
+  const map = tijdelijk(t);
+  openOpslag(map).close();
+  const oud = new DatabaseSync(join(map, 'lobby.db'));
+  const zet = (nummer, reden) => `INSERT INTO regels (lobby_id, nummer, soort, tekst, van, door, gemaakt_door, gemaakt_op, gewijzigd_op, reden, vraag_nummer, vervangt, vervallen)
+    VALUES ('aaaaaaaa', ${nummer}, 'besluit', 'besluit ${nummer}', 'persoon', 'x', 'x', 1, 2, ${reden}, 1, ${nummer - 1}, ${nummer % 2})`;
+  oud.exec(`DROP TABLE regels; ${REGELS_VERSIE_2}; PRAGMA user_version = 2;
+    INSERT INTO lobbys VALUES ('aaaaaaaa', 'oud', 'ben@voorbeeld.nl', 'open', 9, 1);
+    INSERT INTO regels (lobby_id, nummer, soort, tekst, van, door, gemaakt_door, gemaakt_op, gewijzigd_op, wie, stand)
+      VALUES ('aaaaaaaa', 2, 'verdeling', 'de knop', 'ai', 'x', 'x', 1, 1, 'ben@voorbeeld.nl', 'bezig');
+    ${zet(3, "'tijd'")}; ${zet(4, "'geld'")}`);
+  assert.throws(() => oud.exec(zet(5, 'NULL')), /CHECK/);
+  const alles = (db) => db.prepare('SELECT * FROM regels ORDER BY nummer').all();
+  const eerst = alles(oud);
+  oud.close();
+  for (let i = 0; i < 2; i++) {
+    const db = openOpslag(map);
+    assert.deepEqual(alles(db).slice(0, 3), eerst);
+    if (!i) db.exec(zet(5, 'NULL'));
+    assert.equal(alles(db).length, 4);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'regels_oud'").get().n, 0);
+    assert.throws(() => db.exec(zet(6, 'NULL').replace("'persoon'", "'ai'")), /CHECK/);
+    db.close();
+  }
+});
+
 test('een database van versie 1 werkt door, met wat erin stond', (t) => {
   const map = tijdelijk(t);
   openOpslag(map).close();
@@ -244,7 +287,7 @@ test('een database van versie 1 werkt door, met wat erin stond', (t) => {
   oud.close();
   for (let i = 0; i < 2; i++) {
     const db = openOpslag(map);
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
     assert.deepEqual(db.prepare('SELECT ingekort FROM gebeurtenissen ORDER BY id').all().map((r) => r.ingekort), [0, 1, 0, 1]);
     assert.doesNotThrow(() => db.prepare('SELECT vervangt FROM regels').all());
     db.close();

@@ -49,15 +49,9 @@ test('git clone geeft de plugin met het adres van de hub als standaard', { skip:
   assert.deepEqual(haak.input, { sessie: '${session_id}', vorm: 'claude-hook' });
 
   assert.ok(existsSync(join(plugin, 'wie.mjs')));
-  for (const naam of ['start', 'join', 'vraag', 'besluit']) {
-    const skill = readFileSync(join(plugin, 'skills', naam, 'SKILL.md'), 'utf8');
-    assert.match(skill, /^disable-model-invocation: true$/m, naam);
-    // Vraag en besluit zoeken een adres of nummer op, dus die mogen ook lezen.
-    const zoekt = naam === 'vraag' || naam === 'besluit';
-    const tools = (zoekt ? [naam, 'lees'] : [naam]).map((tool) => `mcp__plugin_lobby_hub__${tool}`).join(', ');
-    assert.match(skill, new RegExp(`^allowed-tools: ${tools}$`, 'm'), naam);
-    if (zoekt) assert.match(skill, /zoek het (adres|nummer) op met `lees`/, naam);
-  }
+  // Eén ingang; de rest gaat in gewone taal, dus de regels staan bij de tools.
+  assert.deepEqual(readdirSync(join(plugin, 'skills')), ['lobby']);
+  assert.match(readFileSync(join(plugin, 'skills', 'lobby', 'SKILL.md'), 'utf8'), /^disable-model-invocation: true$/m);
   const punt = readdirSync(plugin, { recursive: true }).filter((p) => /(^|\/)\./.test(p));
   assert.deepEqual(punt.filter((p) => !p.startsWith('.claude-plugin') && p !== '.mcp.json'), []);
   // Het adres staat alleen in de kloon, niet in de bron.

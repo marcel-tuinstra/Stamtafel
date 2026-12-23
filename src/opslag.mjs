@@ -6,8 +6,8 @@ import { domeinToegestaan, willekeurig } from './codes.mjs';
 import { afbakenen, eenRegel, kort } from './nieuws.mjs';
 
 const DAG = 24 * 60 * 60 * 1000;
-// Versie 2: gebeurtenissen.ingekort en regels.vervangt.
-const VERSIE = 2;
+// Versie 2: gebeurtenissen.ingekort en regels.vervangt. Versie 3: een besluit mag zonder reden.
+const VERSIE = 3;
 const NIVEAU = { meekijken: 1, meepraten: 2, eigenaar: 3 };
 
 export class LobbyFout extends Error {
@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS regels (
   reden TEXT, vraag_nummer INTEGER, vervangt INTEGER,
   PRIMARY KEY (lobby_id, nummer),
   CHECK (soort <> 'afspraak' OR van = 'persoon'),
-  CHECK (soort <> 'besluit' OR (van = 'persoon' AND length(coalesce(reden, '')) > 0)),
+  CHECK (soort <> 'besluit' OR van = 'persoon'),
   CHECK (aanname = 0 OR soort = 'vraag')
 ) STRICT;
 CREATE TABLE IF NOT EXISTS antwoorden (
@@ -105,12 +105,21 @@ export function openOpslag(map) {
   db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL');
   transactie(db, () => {
     // Pas in de transactie kijken: twee processen kunnen de database tegelijk openen.
-    if (db.prepare('PRAGMA user_version').get().user_version === 1) {
+    const versie = db.prepare('PRAGMA user_version').get().user_version;
+    if (versie === 1) {
       db.exec(`ALTER TABLE gebeurtenissen ADD COLUMN ingekort INTEGER NOT NULL DEFAULT 0 CHECK (ingekort IN (0, 1));
         ALTER TABLE regels ADD COLUMN vervangt INTEGER;
         UPDATE gebeurtenissen SET ingekort = 1 WHERE tekst LIKE '%…' OR tekst LIKE '%… (%)'`);
     }
-    db.exec(`${SCHEMA}; PRAGMA user_version = ${VERSIE}`);
+    // SQLite kan een CHECK niet wijzigen: zet de regels over naar een nieuwe tabel.
+    const over = versie === 1 || versie === 2;
+    if (over) db.exec('ALTER TABLE regels RENAME TO regels_oud');
+    db.exec(SCHEMA);
+    if (over) {
+      const kolommen = db.prepare('PRAGMA table_info(regels)').all().map((k) => k.name).join(', ');
+      db.exec(`INSERT INTO regels (${kolommen}) SELECT ${kolommen} FROM regels_oud; DROP TABLE regels_oud`);
+    }
+    db.exec(`PRAGMA user_version = ${VERSIE}`);
   });
   return db;
 }
@@ -414,7 +423,7 @@ export function besluit(ctx, { lobby: verwijzing, tekst, reden, van, vraag: vraa
   // Zonder dit ziet een ander in het nieuws niet wat er nu niet meer geldt.
   const erbij = [bij !== null && `bij #${bij}`, oud && `vervangt #${vervangt}`].filter(Boolean).join(', ');
   const nummer = nieuweRegel(ctx, lobby, {
-    soort: 'besluit', tekst, van, reden, vraag_nummer: bij, vervangt: oud && vervangt, erbij: erbij && ` (${erbij})`,
+    soort: 'besluit', tekst, van, reden: reden ?? null, vraag_nummer: bij, vervangt: oud && vervangt, erbij: erbij && ` (${erbij})`,
   });
   // De vraag bij het oude besluit blijft besloten: het nieuwe besluit geldt daar ook voor.
   if (bij !== null) db.prepare("UPDATE regels SET status = 'besloten', gewijzigd_op = ? WHERE lobby_id = ? AND nummer = ?").run(nu, lobby.id, bij);
