@@ -96,6 +96,9 @@ export function maakPluginRepo({ adres, map }) {
 
   const plugin = leesMap(map);
   const manifestMap = plugin.get('.claude-plugin');
+  // Claude Code zet dit er zelf bij als je de map met --plugin-dir gebruikt.
+  manifestMap.delete('types');
+  plugin.delete('tsconfig.json');
   const manifest = JSON.parse(manifestMap.get('plugin.json'));
   manifest.userConfig.hub.default = adres;
   manifestMap.set('plugin.json', Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`));

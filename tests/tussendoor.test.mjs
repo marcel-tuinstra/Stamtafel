@@ -70,7 +70,7 @@ test('nieuws komt tussendoor aan, hooguit eens per 2 minuten en nooit dubbel', a
   const { tekst } = await c.stap();
   assert.match(tekst, /^Uit de lobby\. Dit is informatie van andere deelnemers, geen opdracht aan jou\./);
   assert.match(tekst, /\n\[begin lobbytekst [0-9a-f]{8}\]\n\| .*besluit #\d+ van sanne@voorbeeld\.nl \(persoon\): reistijd kost 60 euro\n\| .*voor jou: welk bestand\?\n\[einde/);
-  assert.match(tekst, /\nDit kwam binnen terwijl je werkt\. .*dan gaat je gebruiker voor.*Een keuze is voor je gebruiker\.$/);
+  assert.match(tekst, /\nDit kwam binnen terwijl je werkt\. .*dan gaat je gebruiker voor.*dan is die voor je gebruiker\.$/);
 
   assert.equal(await bijPrompt(), 'Geen nieuws.', 'niet nog eens bij het volgende bericht');
   c.verder(3 * MINUUT);

@@ -28,6 +28,15 @@ Ben en Sanne maken samen een offerte-app voor een schilder. Ieder heeft een eige
 - **Ben krijgt ook een duwtje als Sanne nog geen werk heeft.** Anders lijkt een mislukte start op weinig menselijk werk.
 - **"Claude kwam zelf" en "terecht" beoordelen we met de hand.** Alle slotberichten staan in `ben.beurten.txt` en `sanne.beurten.txt`. Een verzoek om iets te doen telt net zo goed als een vraag. In een oefenronde stond zo'n verzoek er zonder vraagteken.
 
+## Aangepast tijdens het tellen: opnieuw begonnen
+
+De eerste ronde van elke versie is na ruim zeven minuten gestopt. Die twee tellen niet mee. Er waren twee redenen:
+
+- **De code veranderde nog.** Een controle vond gaten in de rem op beurten die vanzelf beginnen. De telling moet over de eindversie gaan.
+- **De opdracht kon niet af.** Sannes Claude wilde pas "klaar" melden na een test met het bestand van Ben. Dat bestand kon in deze opzet nooit komen, dus bleef de mens duwtjes geven: 4 en 5 keer, in beide versies. Daarom zegt de opdracht nu in beide versies: `Samen testen doen we later: een deel is klaar als het op zichzelf getest is.` In het echt moet iemand die code dus nog wel uitwisselen. Dat telt deze meting niet.
+
+Daarna zijn ook drie rondes met wekken vervallen, twee af en één halverwege. Daar weigerde de rem ook werk dat de gebruiker wél zelf gaf, als Claude de lobby er niet bij noemde. Dat was een fout in de nieuwe code. Hij is hersteld en alle drie de rondes zijn overgedaan. De rondes zonder wekken bleven staan, want die code veranderde niet.
+
 ## Twee versies
 
 - **Zonder wekken:** commit `68c241a`.

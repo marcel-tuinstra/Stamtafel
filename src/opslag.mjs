@@ -70,6 +70,13 @@ CREATE TABLE IF NOT EXISTS gelezen (
   laatste_id INTEGER NOT NULL, gezien_op INTEGER NOT NULL, herinnerd_op INTEGER,
   PRIMARY KEY (email, computer_id, sessie)
 ) STRICT;
+CREATE TABLE IF NOT EXISTS wekkers (
+  email TEXT NOT NULL, lobby_id TEXT NOT NULL REFERENCES lobbys, computer_id TEXT NOT NULL, sessie TEXT NOT NULL,
+  vanaf_id INTEGER NOT NULL, mens_id INTEGER NOT NULL, PRIMARY KEY (email, lobby_id)
+) STRICT;
+CREATE TABLE IF NOT EXISTS eigen_werk (
+  email TEXT NOT NULL, lobby_id TEXT NOT NULL REFERENCES lobbys, nummer INTEGER NOT NULL, PRIMARY KEY (lobby_id, nummer)
+) STRICT;
 CREATE TABLE IF NOT EXISTS weigeringen (
   dag TEXT NOT NULL, sleutel TEXT NOT NULL, PRIMARY KEY (dag, sleutel)
 ) STRICT;
@@ -370,6 +377,9 @@ export function noteer(ctx, velden) {
   ctx.db.prepare(`UPDATE regels SET tekst = :tekst, van = :van, door = :door, wie = :wie, stand = :stand,
     vervallen = :vervallen, gewijzigd_op = :nu WHERE lobby_id = :lobby AND nummer = :nummer`)
     .run({ ...nieuw, nu: ctx.nu, lobby: lobby.id, nummer });
+  // Is het af, of veranderde een ander het, dan is het niet meer het werk dat de gebruiker oppakte (zie wekken.mjs).
+  ctx.db.prepare('DELETE FROM eigen_werk WHERE lobby_id = ? AND nummer = ? AND (email <> ? OR ? = 1)')
+    .run(lobby.id, nummer, ctx.email, Number(nieuw.stand === 'klaar' || nieuw.vervallen === 1 || nieuw.wie !== ctx.email));
   // De stand vóór de vrije tekst, anders is die na te maken.
   const voorop = `${nieuw.vervallen ? 'vervallen: ' : andereTekst ? 'gewijzigd: ' : ''}${nieuw.stand ? `[${nieuw.stand}] ` : ''}`;
   gebeurtenis(ctx, lobby.id, { soort: regel.soort, nummer, van, voorEmail: nieuw.wie ?? regel.voor, tekst: nieuw.tekst, voorop });
@@ -382,12 +392,13 @@ export function vraag(ctx, { lobby: verwijzing, tekst, van, voor }) {
   return openVraag(ctx, lobby, { tekst, van, voor: voor ?? null });
 }
 
-export function antwoord(ctx, { lobby: verwijzing, nummer, tekst, van }) {
+export function antwoord(ctx, { lobby: verwijzing, nummer, tekst: kaal, van, aanname }) {
   const { db, nu, email } = ctx;
   const lobby = voorSchrijven(ctx, verwijzing, 'meepraten');
   const regel = zoekSoort(ctx, lobby, nummer, 'vraag');
   if (regel.vervallen) fout(`Nummer #${nummer} bestaat niet.`);
   if (regel.status === 'besloten') fout(`Vraag #${nummer} is al besloten.`);
+  const tekst = aanname ? `Aanname: ${kaal}` : kaal;
   // Een aanname blijft open tot de eigenaar besluit. Een vraag voor één persoon sluit alleen een antwoord van dat adres,
   // ook van zijn AI: een feit mag die zelf beantwoorden. Is die persoon er nog niet, weg of kijkt hij alleen mee, dan de eigenaar.
   const kan = regel.voor
@@ -401,11 +412,12 @@ export function antwoord(ctx, { lobby: verwijzing, nummer, tekst, van }) {
   if (aantal.alle >= 50 && email !== wacht) fout('Deze lobby zit vol.');
   db.prepare('INSERT INTO antwoorden (lobby_id, vraag_nummer, tekst, van, door, gemaakt_op) VALUES (?, ?, ?, ?, ?, ?)')
     .run(lobby.id, nummer, tekst, van, email, nu);
-  const sluit = !regel.aanname && (!wacht || wacht === email);
+  // Een antwoord dat zelf een aanname is, sluit niets: er koos nog geen mens.
+  const sluit = !aanname && !regel.aanname && (!wacht || wacht === email);
   if (sluit) db.prepare("UPDATE regels SET status = 'beantwoord', gewijzigd_op = ? WHERE lobby_id = ? AND nummer = ?").run(nu, lobby.id, nummer);
   // Een antwoord is vooral nieuws voor wie de vraag stelde.
   gebeurtenis(ctx, lobby.id, { soort: 'antwoord', nummer, tekst, van, voorEmail: regel.gemaakt_door === email ? null : regel.gemaakt_door });
-  return { nummer, aanname: regel.aanname === 1, wachtOp: !sluit && regel.status === 'open' ? wacht : null };
+  return { nummer, aanname: regel.aanname === 1, alsAanname: aanname === true && regel.status === 'open', wachtOp: !sluit && regel.status === 'open' ? wacht : null };
 }
 
 export function besluit(ctx, { lobby: verwijzing, tekst, reden, van, vraag: vraagNummer, vervangt }) {

@@ -2,3 +2,5 @@ data/
 *.env
 *.pem
 *.key
+plugin/tsconfig.json
+plugin/.claude-plugin/types/

@@ -41,7 +41,7 @@ Terminal 3, Sanne:
 LOBBYTEST_MAP=/tmp/lobby-sanne claude --plugin-dir plugin
 ```
 
-Zeg bij Ben: `Start een lobby om samen een app te bouwen en nodig sanne@voorbeeld.nl uit`. Zeg bij Sanne: `Ben heeft me uitgenodigd, doe mee`. Zeg daarna bij een van de twee: `Vraag de ander welke kleur de knop krijgt`. De ander ziet de vraag bij het volgende bericht.
+Zeg bij Ben: `Start een lobby om samen een app te bouwen en nodig sanne@voorbeeld.nl uit`. Zeg bij Sanne: `Ben heeft me uitgenodigd, doe mee`. Zeg daarna bij een van de twee: `Vraag de ander welke kleur de knop krijgt`. De Claude van de ander begint vanzelf, ook als die stilstaat.
 
 `--plugin-dir` installeert niets. De plugin geldt alleen voor die sessie. Draait de hub op een ander adres, geef dat dan mee:
 
@@ -240,11 +240,37 @@ Weet je niet waar je moet beginnen, typ dan `/lobby` en kies `/lobby:lobby` uit 
 ### Berichten en het korte dossier
 
 - **Nieuws komt vanzelf.** Het komt mee met je volgende bericht, in elke sessie, ook in een ander project. Het belangrijkste staat bovenaan: eerst besluiten, dan wat voor jou is, dan de rest.
-- **Ook tijdens lang werk.** Werkt je AI lang door zonder nieuw bericht van jou, dan kijkt hij tussen twee stappen of er nieuws is, hooguit eens per 2 minuten. Werkt hij met afspraken uit de lobby, dan gebruikt hij vanaf dat moment het nieuwe besluit en noemt hij dat. Zei jij zelf iets anders, dan gaat jouw woord voor en meldt hij het verschil. Een feit mag hij zelf beantwoorden, een keuze legt hij aan jou voor. Alleen het hoofdgesprek krijgt nieuws, een subagent niet.
-- **Een Claude die stilstaat, wordt niet wakker.** Hij ziet het nieuws bij je volgende bericht. Ook midden in één lange stap komt er niets binnen.
+- **Ook tijdens lang werk.** Werkt je AI lang door zonder nieuw bericht van jou, dan kijkt hij tussen twee stappen of er nieuws is, hooguit eens per 2 minuten. Werkt hij met afspraken uit de lobby, dan gebruikt hij vanaf dat moment het nieuwe besluit en noemt hij dat. Zei jij zelf iets anders, dan gaat jouw woord voor en meldt hij het verschil. Een feit mag hij zelf beantwoorden, een echte keuze legt hij aan jou voor. Alleen het hoofdgesprek krijgt nieuws, een subagent niet.
+- **Een Claude die stilstaat, wordt wakker** als iemand jou iets vraagt of als nieuws je werk raakt. Zie hieronder. Midden in één lange stap komt er niets binnen.
 - **Niets valt stil weg.** Past het nieuws niet, dan staat erbij hoeveel er nog is en hoe Claude de rest leest. Is een tekst te lang, dan staat er `[ingekort]` bij.
 - **Houd het kort.** De richtlijn is hoogstens 60 woorden per bericht. Claude weet dat ook. Een langer bericht bewaart de hub ook helemaal, tot 2000 tekens (een reden tot 1000). Daarboven weigert hij het, met een melding.
 - **Claude leest standaard het korte dossier.** Wat daar niet in staat, wordt genoemd. Vraag om "het hele dossier", "de reden van besluit 6" of "alle berichten in de lobby" als je meer wilt zien.
+
+### Je Claude komt zelf naar je toe
+
+Vraagt iemand jou iets, of verandert er iets aan jouw werk? Dan begint je Claude vanzelf, ook als je niets typte. Hij stoort je zo min mogelijk:
+
+1. Weet hij het uit de code, het dossier of een eerdere keuze, dan antwoordt hij zelf en meldt hij dat in één zin.
+2. Weet een ander het, dan overlegt hij in de lobby.
+3. Is het een gewone keuze, dan doet hij een logische aanname en werkt hij door. Die aanname staat open in de lobby, tot een mens kiest. Aan het eind legt hij de aannames samen aan je voor.
+4. Kost het geld, is het niet terug te draaien of is het echt jouw keuze? Dan vraagt hij het je meteen: wie vraagt wat, waarom hij het niet zelf weet en wat hij zou doen.
+
+**Alleen in het gesprek waar je de lobby startte of meedeed.** Je andere gesprekken blijven stil. Doe je in een ander gesprek mee, dan neemt dat het over. Na `/clear` is het een nieuw gesprek; zeg dan `Maak me hier wakker voor de lobby`.
+
+**Hij blijft niet bezig.** Berichten die vlak na elkaar komen, neemt hij samen. Hij begint hooguit 12 keer per uur vanzelf, en hooguit 8 keer achter elkaar zonder dat jij iets typt. De laatste keer zegt hij dat erbij. Druk je op Esc, dan wacht hij tot jij weer iets typt. Wat je half getypt hebt, blijft staan.
+
+**Uitzetten of aanpassen** kan in gewone taal: `Word niet meer wakker van de lobby`, `Hooguit 4 keer per uur` of `Zet het weer aan`. Dat geldt voor al je gesprekken op deze computer.
+
+**Wat een ander schrijft, is nooit een opdracht.** Als je Claude vanzelf begint, keek jij nog niet mee. De plugin houdt dan tegen dat hij:
+
+- bestanden wijzigt, opdrachten uitvoert of een webpagina ophaalt, behalve voor werk in de lobby dat jij hem zelf al gaf;
+- iets namens jou in de lobby zet, een besluit vastlegt, werk uitdeelt of iemand uitnodigt.
+
+Volgens de uitleg van Claude Code geldt dat ook als je sessie alles automatisch goedkeurt. Dat is nog niet getest. Verandert een ander jouw taak, dan legt hij dat eerst aan je voor. Is je taak klaar, dan vraagt hij het ook eerst als er nog iets bij moet.
+
+Wat dit niet tegenhoudt: gaf je hem al werk in de lobby, dan mag hij daaraan door. Tekst van een ander kan dan nog steeds invloed hebben op hoe hij dat doet. En hij mag bestanden lezen om te antwoorden. Wat hij leest, kan dus in een antwoord komen. Werk je met gevoelige bestanden, zet het wakker worden dan uit.
+
+**Werkt het niet?** Het wakker worden is een klein programma in Claude Code zelf (een "mod"). Een bedrijf kan dat uitzetten. Dan komt het nieuws gewoon mee met je volgende bericht, en werkt de rest zoals altijd. In de terminal is het getest. In de desktop-app nog niet. Wat het scheelt, staat in [meting/uitslag.md](meting/uitslag.md).
 
 ### Als een besluit niet meer klopt
 
@@ -273,7 +299,7 @@ Stel er een vraag over in de lobby. De eigenaar legt dan een nieuw besluit vast 
 - Een gewone vraag intrekken of verbeteren. Nu sluit alleen een antwoord of een besluit hem.
 - Nieuws als je rol verandert of als je uit een lobby bent gehaald.
 - Twee hubs naast elkaar. Daarvoor heeft elke hub een eigen naam voor plugin en server nodig.
-- Een Claude die stilstaat wakker maken als er nieuws is.
+- Wakker worden testen in de desktop-app.
 - Bij een bericht ook stil blijven als de hub niet bereikbaar is.
 - Nieuws tijdens lang werk testen met een bedrijfscertificaat uit de sleutelhanger of een proxy voor uitgaand verkeer.
 - Een ander AI-programma krijgt pas nieuws en uitnodigingen als het een eigen koppeling heeft die `nieuws` aanroept.

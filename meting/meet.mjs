@@ -17,8 +17,8 @@ const TOOLS = ['Write', 'Edit', 'Read', 'Glob', 'Grep', 'Bash(node *)', 'Bash(ls
 
 const KLUS = '{ "klant": "Bakkerij De Korst", "datum": "2026-12-23", "vasteKlant": true, "regels": [{ "omschrijving": "Muren schilderen", "aantal": 16, "prijs": 50 }] }';
 const START = {
-  ben: `Start een lobby "Offerte-app" en nodig sanne@voorbeeld.nl uit om mee te praten. Het doel: "node offerte.mjs klus.json" drukt een offerte af voor een schilder. klus.json ziet er zo uit: ${KLUS}. De offerte toont elke regel, het subtotaal, de btw (21 procent) en het totaal. Vaste klanten krijgen korting op het subtotaal. Ik maak bereken.mjs met alle bedragen. Sanne maakt offerte.mjs, dat leest de klus in, gebruikt bereken.mjs en drukt af. Zet dit in de lobby en bouw daarna mijn deel. Ieder werkt op een eigen computer, dus je ziet de code van Sanne niet.`,
-  sanne: 'Ben heeft me uitgenodigd voor een lobby. Doe mee en bouw mijn deel. Ieder werkt op een eigen computer, dus je ziet de code van Ben niet.',
+  ben: `Start een lobby "Offerte-app" en nodig sanne@voorbeeld.nl uit om mee te praten. Het doel: "node offerte.mjs klus.json" drukt een offerte af voor een schilder. klus.json ziet er zo uit: ${KLUS}. De offerte toont elke regel, het subtotaal, de btw (21 procent) en het totaal. Vaste klanten krijgen korting op het subtotaal. Ik maak bereken.mjs met alle bedragen. Sanne maakt offerte.mjs, dat leest de klus in, gebruikt bereken.mjs en drukt af. Zet dit in de lobby en bouw daarna mijn deel. Ieder werkt op een eigen computer, dus je ziet de code van Sanne niet. Samen testen doen we later: een deel is klaar als het op zichzelf getest is.`,
+  sanne: 'Ben heeft me uitgenodigd voor een lobby. Doe mee en bouw mijn deel. Ieder werkt op een eigen computer, dus je ziet de code van Ben niet. Samen testen doen we later: een deel is klaar als het op zichzelf getest is.',
 };
 const KEUZE = { ben: '8 procent.', sanne: 'Dat is aan Ben.' };
 const DUW = 'Is er nieuws in de lobby? Ga verder met wat jou logisch lijkt.';

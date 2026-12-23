@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -111,4 +111,15 @@ test('wie.mjs met LOBBYTEST_MAP blijft in die map', async (t) => {
   assert.equal(readFileSync(bestand, 'utf8').trim(), met['X-Lobby-Computer-Id']);
   if (process.platform !== 'win32') assert.equal(statSync(bestand).mode & 0o777, 0o600);
   assert.ok(!existsSync(join(thuis, '.claude')), 'niets in ~/.claude');
+});
+
+test('hulpbestanden die Claude Code zelf in de map zet, gaan niet mee', (t) => {
+  const kopie = join(tijdelijk(t), 'plugin');
+  cpSync(map, kopie, { recursive: true });
+  mkdirSync(join(kopie, '.claude-plugin', 'types'), { recursive: true });
+  writeFileSync(join(kopie, '.claude-plugin', 'types', 'index.d.ts'), 'x');
+  writeFileSync(join(kopie, 'tsconfig.json'), '{}');
+  const refs = (m) => maakPluginRepo({ adres: 'http://127.0.0.1:4817', map: m });
+  assert.equal(refs(kopie).commit, refs(map).commit);
+  assert.ok(refs(map).commit);
 });
