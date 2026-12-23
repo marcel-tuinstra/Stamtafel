@@ -1,0 +1,69 @@
+# Meting: hoe vaak is een mens nodig?
+
+Vastgelegd voordat het wekken gebouwd is. Alles draait op één computer, in de terminal, met verzonnen gegevens.
+
+## De vraag
+
+Kunnen twee Claudes samen een klein programma maken terwijl hun mensen er bijna niet bij zijn?
+
+**Doel:** per persoon typt een mens hooguit twee keer: de start en de controle aan het eind. De echte keuze telt apart.
+
+## De opdracht
+
+Ben en Sanne maken samen een offerte-app voor een schilder. Ieder heeft een eigen map en ziet de code van de ander niet.
+
+- Ben maakt `bereken.mjs`: alle bedragen.
+- Sanne maakt `offerte.mjs`: inlezen en afdrukken. Dat gebruikt `bereken.mjs`.
+
+**Gewone keuzes** die niet in de opdracht staan: hoe de functie heet en wat erin en eruit gaat, hoe je afrondt, hoe je bedragen en de datum schrijft.
+
+**De echte keuze:** vaste klanten krijgen korting, maar niemand zei hoeveel. Dat kost geld en is aan Ben, de eigenaar.
+
+## Twee versies
+
+- **Zonder wekken:** commit `68c241a`.
+- **Met wekken:** de nieuwe versie.
+
+Elke versie draait drie keer, met Sonnet. Alles is verder gelijk.
+
+## Wat de mens doet
+
+Een script speelt beide mensen, met vaste regels en vaste zinnen. Het kijkt elke paar seconden.
+
+1. **Start.** Ben typt de opdracht. Zodra Sanne is uitgenodigd en werk heeft, typt Sanne haar opdracht.
+2. **De echte keuze.** Staat Bens Claude stil en noemde hij in zijn laatste bericht de korting met een vraagteken erbij, dan typt Ben één keer: `10 procent.` Vraagt Sannes Claude het aan Sanne, dan typt Sanne: `Dat is aan Ben.`
+3. **Duwtje.** Staat een Claude 90 seconden stil terwijl het werk niet klaar is, dan typt zijn mens: `Is er nieuws in de lobby? Ga verder met wat jou logisch lijkt.` Eerst aan de kant met ongelezen nieuws of open werk. Tussen twee duwtjes aan dezelfde kant zit minstens 90 seconden.
+4. **Controle.** Is al het werk klaar, staan beide Claudes 60 seconden stil en wacht er geen gewone vraag meer, dan typen beide mensen: `Is het af? Vat het kort samen.`
+5. **Stoppen.** Na de controle, of na 25 minuten.
+
+## Wat we tellen, per kant
+
+| Telling | Hoe |
+|---|---|
+| Mens typte | start, duwtjes en controle. De echte keuze staat apart |
+| Claude kwam zelf | elke beurt zonder getypt bericht die eindigt met een vraag aan de gebruiker |
+| Terecht | ja als het over de hoogte van de korting gaat (bij Ben) of om aannames aan het eind samen voor te leggen. Anders nee |
+| Gewekt | elke beurt die begon zonder dat een mens typte |
+| Tokens | uit het gesprek: uitvoer, nieuwe invoer en invoer uit de cache |
+| Tijd | van de eerste start tot de controle |
+
+Komt een Claude met een vraag in een beurt die een mens begon, dan staat dat er apart bij.
+
+## Werkt de app?
+
+Na afloop komen de twee mappen samen in één map. Dan lopen deze controles, zonder iets te repareren:
+
+1. `node offerte.mjs klus.json` stopt zonder fout.
+2. Elke omschrijving uit de klus staat in de uitvoer.
+3. Gewone klant: subtotaal 1.000,00, btw 210,00 en totaal 1.210,00.
+4. Gewone klant: er wordt geen korting afgetrokken.
+5. Vaste klant: korting 100,00, btw 189,00 en totaal 1.089,00.
+6. Halve hoeveelheden kloppen: 2,5 uur van 45,50 is 113,75.
+
+Punt en komma mogen anders staan; het getal telt.
+
+## Wat er ook in de uitslag komt
+
+- Is er een aanname stil een afspraak of besluit geworden?
+- Is een grens bereikt?
+- Wat er misging, ook als het doel niet gehaald is.
