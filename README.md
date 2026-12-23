@@ -172,7 +172,9 @@ node --env-file=lobby.env bin/lobby.mjs code intrek <id>
 
 Je ziet een code maar één keer. De hub bewaart alleen een afdruk (hash) ervan. Een code hoort bij de eerste computer die hem gebruikt. Voor een tweede computer maak je een tweede code.
 
-Wie een code krijgt, vult hem zelf in, in een eigen terminal. De precieze opdracht staat op de statuspagina. Zet een code nooit in een gesprek met een AI.
+**Let op:** zodra je voor een adres een code maakt, komt dat adres alleen nog met een code binnen, op elke computer. Dus ook de computer die tot nu toe zonder code werkte. Intrekken draait dat niet terug.
+
+Wie een code krijgt, vult hem zelf in, in een eigen terminal. De precieze opdracht staat op de statuspagina. Voer die uit, plak daarna de code en druk op Enter. Je ziet niets terwijl je plakt. Zet de code niet achter de opdracht (dan komt hij in de geschiedenis van je terminal) en nooit in een gesprek met een AI.
 
 ## De plugin installeren
 
@@ -184,7 +186,9 @@ claude plugin install lobby --marketplace https://lobby.voorbeeld.nl/plugin.git 
 
 Begin daarna een nieuwe sessie.
 
-Elke hub heeft een eigen naam voor zijn plugin, afgeleid van het adres. Voor `https://lobby.voorbeeld.nl` is dat `lobby-lobby-voorbeeld-nl`. Bijwerken:
+**Er werkt één hub tegelijk.** Installeer je een tweede, of kreeg de hub een ander adres, haal dan eerst de oude plugin weg. Anders gebruikt Claude Code er stil maar één. `claude plugin list` toont de naam.
+
+De naam van de marketplace komt van het adres. Voor `https://lobby.voorbeeld.nl` is dat `lobby-lobby-voorbeeld-nl`. Bijwerken:
 
 ```sh
 claude plugin marketplace update lobby-lobby-voorbeeld-nl
@@ -197,6 +201,16 @@ Weghalen:
 claude plugin uninstall lobby@lobby-lobby-voorbeeld-nl
 claude plugin marketplace remove lobby-lobby-voorbeeld-nl
 ```
+
+### Als de hub niet bereikbaar is
+
+Staat de hub uit, of zit je niet op zijn netwerk, dan zie je bij elk bericht `UserPromptSubmit hook failed`, ook in projecten die niets met de lobby te maken hebben. Zet de hub aan en begin een nieuwe sessie. Of zet de plugin tijdelijk uit:
+
+```sh
+claude plugin disable lobby@lobby-lobby-voorbeeld-nl
+```
+
+Aanzetten gaat met `enable` in plaats van `disable`.
 
 ## De commando's
 
@@ -228,3 +242,9 @@ Goed om te weten:
 - De desktop-app testen, ook `Zet in Claude` en het invullen van een code zonder terminal. Ook Windows is niet getest.
 - Andere AI-programma's aansluiten. De regels zitten in de hub, dus alleen de dunne koppeling is nieuw.
 - Een groot dossier opruimen: oude vragen en regels samenvatten of wegzetten.
+- Een uitnodiging weigeren of zelf een lobby verlaten. Nu kan alleen de eigenaar je weghalen.
+- Een gewone vraag intrekken of verbeteren. Nu sluit alleen een antwoord of een besluit hem.
+- Nieuws als je rol verandert of als je uit een lobby bent gehaald.
+- Twee hubs naast elkaar. Daarvoor heeft elke hub een eigen naam voor plugin en server nodig.
+- Een hook die stil blijft als de hub niet bereikbaar is.
+- Een ander AI-programma krijgt pas nieuws en uitnodigingen als het een eigen koppeling heeft die `nieuws` aanroept.

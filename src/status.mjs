@@ -67,11 +67,13 @@ export function statusPagina(gegevens, repo) {
 <h2>Of zelf in een terminal</h2>
 <p>Klik op de opdracht om hem te selecteren en kopieer hem. Je hebt <code>git</code> en <code>node</code> nodig.</p>
 <pre tabindex="0">${veilig(repo.opdracht)}</pre>
+<p class="klein">Er werkt één lobby-hub tegelijk. Had je de plugin al van een andere hub? Haal die eerst weg. <code>claude plugin list</code> toont de naam.</p>
 </section>
 <section>
 <h2>Uitnodigingscode</h2>
 <p>Heb je een code gekregen? Vul hem zelf in, in een eigen terminal. Zet hem nooit in een gesprek.</p>
 <pre tabindex="0">${veilig(repo.codeOpdracht)}</pre>
+<p class="klein">Voer de opdracht uit. Plak daarna je code en druk op Enter. Je ziet niets terwijl je plakt.</p>
 </section>
 </div>
 </main>

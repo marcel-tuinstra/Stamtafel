@@ -2,7 +2,8 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { kort, schoneNaam } from './nieuws.mjs';
 
-const EMAIL = /^[^\s@<>",;]{1,64}@([a-z0-9-]+\.)+[a-z0-9-]{2,63}$/;
+// Voor de @ alleen gewone tekens: een adres komt ook in meldingen buiten de afbakening.
+const EMAIL = /^[\p{L}\p{M}\p{N}._%+'&-]{1,64}@([a-z0-9-]+\.)+[a-z0-9-]{2,63}$/u;
 const ONZICHTBAAR = /[\p{Cc}\p{Cs}\p{Default_Ignorable_Code_Point}]/u;
 const ALFABET = 'abcdefghijklmnopqrstuvwxyz234567';
 const UUR = 60 * 60 * 1000;

@@ -21,8 +21,11 @@ const dossierUitleg = '"persoon" en "ai" geeft de afzender zelf op. De hub kan d
 
 const punt = (zin) => (/[.!?…]$/.test(zin) ? zin : `${zin}.`);
 const herkomst = (r) => `(${r.van}, ${r.door})`;
+// "(persoon, …)" en "(ai, …)" schrijft alleen de hub. In vrije tekst wordt het haakje een ander haakje.
+const vrij = (inhoud) => inhoud.replace(/\((?=\s*(?:persoon|ai)\s*,)/giu, '[');
 
-function regelTekst(r) {
+function regelTekst(regel) {
+  const r = { ...regel, tekst: vrij(regel.tekst), reden: regel.reden && vrij(regel.reden) };
   if (r.soort === 'verdeling') return `#${r.nummer} ${r.wie}: ${r.tekst} [${r.stand}] ${herkomst(r)}`;
   if (r.soort === 'vraag') {
     return `#${r.nummer} ${r.aanname ? 'aanname: ' : ''}${r.voor ? `voor ${r.voor}: ` : ''}${r.tekst} ${herkomst(r)}`;
@@ -34,7 +37,7 @@ function regelTekst(r) {
   return `#${r.nummer} ${r.tekst} ${herkomst(r)}`;
 }
 
-const antwoordTekst = (a) => `  antwoord ${herkomst(a)}: ${a.tekst}`;
+const antwoordTekst = (a) => `  antwoord ${herkomst(a)}: ${vrij(a.tekst)}`;
 
 function dossier(ctx, l) {
   const { regels, antwoorden, deelnemers } = opslag.leesDossier(ctx, l);
@@ -43,12 +46,14 @@ function dossier(ctx, l) {
   const vragen = per('vraag');
 
   // Van een beantwoorde vraag alleen het korte antwoord; de rest is op te vragen.
-  const beantwoord = vragen.filter((r) => r.status === 'beantwoord')
+  const afgehandeld = vragen.filter((r) => r.status === 'beantwoord')
     .map((r) => ({ r, laatste: bij(r).at(-1) }))
-    .sort((a, b) => b.laatste.id - a.laatste.id)
-    .slice(0, 10)
+    .sort((a, b) => b.laatste.id - a.laatste.id);
+  const beantwoord = afgehandeld.slice(0, 10)
     .sort((a, b) => a.r.nummer - b.r.nummer)
-    .map(({ r, laatste }) => `#${r.nummer} ${kort(r.tekst, 80)} -> ${kort(laatste.tekst, 160)} ${herkomst(laatste)}`);
+    .map(({ r, laatste }) => `#${r.nummer} ${vrij(kort(r.tekst, 80))} -> ${vrij(kort(laatste.tekst, 160))} ${herkomst(laatste)}`);
+  const ouder = afgehandeld.slice(10).map(({ r }) => r.nummer).sort((a, b) => a - b);
+  if (ouder.length) beantwoord.push(`Ouder: ${ouder.map((n) => `#${n}`).join(', ')}. Lees met nummer.`);
 
   const kopjes = [
     ['Doel', per('doel').map(regelTekst)],
@@ -104,7 +109,8 @@ const TOOLS = [
     velden: { lobby: nodig({ ...lobby, uitleg: 'Id of naam van de lobby.' }) },
     doe(ctx, a) {
       const l = opslag.join(ctx, a);
-      return `Je doet mee in "${l.naam}" (${l.id}). Je rol: ${l.rol}.\n${dossier(ctx, l)}`;
+      // Zonder de naam: die koos een ander, en deze regel staat buiten de afbakening.
+      return `Je doet mee in lobby ${l.id}. Je rol: ${l.rol}.\n${dossier(ctx, l)}`;
     },
   },
   {
@@ -125,7 +131,7 @@ const TOOLS = [
   },
   {
     name: 'noteer',
-    description: 'Zet het doel, een taak (verdeling), een afspraak of een aanname in het dossier, of wijzig een regel met nummer. Een afspraak moet van een persoon komen.',
+    description: 'Zet het doel, een taak (verdeling), een afspraak of een aanname in het dossier, of wijzig een regel met nummer. Er is precies één doel: zonder nummer vervang je het. Een afspraak moet van een persoon komen.',
     velden: {
       lobby,
       soort: nodig({ soort: 'keuze', keuzes: ['doel', 'verdeling', 'afspraak', 'aanname'] }),
@@ -138,7 +144,12 @@ const TOOLS = [
     },
     doe(ctx, a) {
       const uit = opslag.noteer(ctx, a);
-      if (uit.uitkomst === 'voorstel') return `Een afspraak moet van een persoon komen. Bewaard als open vraag #${uit.nummer}.`;
+      if (uit.uitkomst === 'voorstel') {
+        const dan = uit.bij === undefined ? 'Noteer de afspraak dan zonder nummer' : `Wijzig dan #${uit.bij}`;
+        return `Een afspraak moet van een persoon komen. Bewaard als open vraag #${uit.nummer}.\n`
+          + `Zegt je gebruiker ja? ${dan} met van "persoon" en laat #${uit.nummer} vervallen (soort aanname).`;
+      }
+      if (uit.uitkomst === 'niets') return `Niets veranderd: #${uit.nummer}.`;
       if (uit.uitkomst === 'aanname') return `Bewaard als open vraag #${uit.nummer} (aanname).`;
       if (uit.uitkomst === 'nieuw') return `Genoteerd als #${uit.nummer} (${uit.soort}).`;
       return `Bijgewerkt: #${uit.nummer}.`;
@@ -156,7 +167,9 @@ const TOOLS = [
     velden: { lobby, nummer: nodig(nummer), tekst: nodig(tekst), van: nodig(van) },
     doe(ctx, a) {
       const uit = opslag.antwoord(ctx, a);
-      return `Antwoord bij #${uit.nummer} bewaard.${uit.aanname ? '\nDe aanname blijft open tot de eigenaar besluit.' : ''}`;
+      const open = uit.aanname ? '\nDe aanname blijft open tot de eigenaar besluit.'
+        : uit.wachtOp ? `\nDe vraag blijft open tot ${uit.wachtOp} zelf antwoordt, met van "persoon".` : '';
+      return `Antwoord bij #${uit.nummer} bewaard.${open}`;
     },
   },
   {
@@ -216,7 +229,8 @@ const klopt = (voorwaarde, naam) => {
 
 // Geeft de schone waarde, of undefined als het veld leeg is.
 function keurVeld(naam, veld, waarde) {
-  if (waarde === undefined) return undefined;
+  // Sommige programma's sturen een leeg veld als null.
+  if (waarde === undefined || waarde === null) return undefined;
   if (veld.soort === 'getal') {
     klopt(Number.isSafeInteger(waarde) && waarde > 0, naam);
     return waarde;

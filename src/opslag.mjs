@@ -3,7 +3,7 @@ import { chmodSync, closeSync, mkdirSync, openSync } from 'node:fs';
 import { join as pad } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { domeinToegestaan, willekeurig } from './codes.mjs';
-import { kort } from './nieuws.mjs';
+import { afbakenen, kort } from './nieuws.mjs';
 
 const DAG = 24 * 60 * 60 * 1000;
 const NIVEAU = { meekijken: 1, meepraten: 2, eigenaar: 3 };
@@ -128,24 +128,34 @@ const mijnLobbys = ({ db, email }) => db.prepare(`SELECT l.id, l.naam, l.eigenaa
 
 export const openLobbys = (ctx) => mijnLobbys(ctx).filter((l) => l.status === 'open' && l.deelname === 'actief');
 
-const opsomming = (lobbys) => lobbys.map((l) => `"${l.naam}" (${l.id})`).join(', ');
+// Namen komen van anderen, dus de lijst staat binnen de afbakening.
+const opsomming = (lobbys) => afbakenen(lobbys.map((l) => `"${l.naam}" (${l.id}), eigenaar ${l.eigenaar}${
+  l.deelname === 'actief' ? '' : ', uitnodiging'}${l.status === 'open' ? '' : ', gesloten'}`));
 
-export function vindLobby(ctx, verwijzing) {
+const liefst = (lijst, past) => (lijst.some(past) ? lijst.filter(past) : lijst);
+
+export function vindLobby(ctx, verwijzing, { meedoen = false } = {}) {
   const mijn = mijnLobbys(ctx);
   const gezocht = verwijzing.toLowerCase();
   const opId = mijn.find((l) => l.id === gezocht);
   if (opId) return opId;
-  const opNaam = mijn.filter((l) => l.naam.toLowerCase() === gezocht);
+  let opNaam = mijn.filter((l) => l.naam.toLowerCase() === gezocht);
+  // Een uitnodiging mag je eigen lobby niet in de weg zitten, en een gesloten lobby de open niet.
+  // Bij join niet kiezen: je mag nooit ongemerkt in de lobby van een ander stappen.
+  if (!meedoen) opNaam = liefst(liefst(opNaam, (l) => l.deelname === 'actief'), (l) => l.status === 'open');
   if (!opNaam.length) fout('Deze lobby bestaat niet, of je hebt geen toegang.');
-  if (opNaam.length > 1) fout(`Deze naam komt vaker voor. Gebruik het id: ${opsomming(opNaam)}`);
+  if (opNaam.length > 1) fout(`Deze naam komt vaker voor. Gebruik het id:\n${opsomming(opNaam)}`);
   return opNaam[0];
 }
 
 export function kiesLobby(ctx, verwijzing) {
   if (verwijzing) return vindLobby(ctx, verwijzing);
   const open = openLobbys(ctx);
-  if (!open.length) fout('Je zit nog niet in een lobby.');
-  if (open.length > 1) fout(`Kies een lobby: ${opsomming(open)}`);
+  if (!open.length) {
+    const dicht = mijnLobbys(ctx).filter((l) => l.status === 'gesloten' && l.deelname === 'actief').slice(-10);
+    fout(dicht.length ? `Je hebt geen open lobby. Gesloten lobby's lees je met het id:\n${opsomming(dicht)}` : 'Je zit nog niet in een lobby.');
+  }
+  if (open.length > 1) fout(`Kies een lobby:\n${opsomming(open)}`);
   return open[0];
 }
 
@@ -168,8 +178,9 @@ function voorSchrijven(ctx, verwijzing, rol) {
 }
 
 function eisDeelnemer({ db }, lobby, email) {
-  const rij = db.prepare("SELECT 1 FROM deelnemers WHERE lobby_id = ? AND email = ? AND status = 'actief'").get(lobby.id, email);
+  const rij = db.prepare("SELECT rol FROM deelnemers WHERE lobby_id = ? AND email = ? AND status = 'actief'").get(lobby.id, email);
   if (!rij) fout(`${email} doet niet mee in deze lobby.`);
+  if (rij.rol === 'meekijken') fout(`${email} kijkt alleen mee en kan dit niet oppakken.`);
 }
 
 function gebeurtenis(ctx, lobbyId, { soort, nummer = null, tekst = null, van = null, voorEmail = null }) {
@@ -178,9 +189,11 @@ function gebeurtenis(ctx, lobbyId, { soort, nummer = null, tekst = null, van = n
     .run(lobbyId, soort, nummer, tekst && kort(tekst, 300), van, ctx.email, ctx.computerId, voorEmail, ctx.nu);
 }
 
-function nieuweRegel(ctx, lobby, { soort, tekst, van, ...rest }) {
+function nieuweRegel(ctx, lobby, { soort, tekst, van, melding, ...rest }) {
   const { db, nu, email } = ctx;
-  if (db.prepare('SELECT count(*) AS n FROM regels WHERE lobby_id = ?').get(lobby.id).n >= 500) fout('Deze lobby zit vol.');
+  // De laatste 100 regels zijn voor de eigenaar: een ander mag de lobby niet voor hem op slot zetten.
+  const max = lobby.eigenaar === email ? 500 : 400;
+  if (db.prepare('SELECT count(*) AS n FROM regels WHERE lobby_id = ?').get(lobby.id).n >= max) fout('Deze lobby zit vol.');
   const { nummer } = db.prepare('UPDATE lobbys SET volgend_nummer = volgend_nummer + 1 WHERE id = ? RETURNING volgend_nummer - 1 AS nummer')
     .get(lobby.id);
   const rij = {
@@ -189,7 +202,9 @@ function nieuweRegel(ctx, lobby, { soort, tekst, van, ...rest }) {
   };
   const kolommen = Object.keys(rij);
   db.prepare(`INSERT INTO regels (${kolommen.join(', ')}) VALUES (${kolommen.map((k) => `:${k}`).join(', ')})`).run(rij);
-  gebeurtenis(ctx, lobby.id, { soort, nummer, van, tekst: rij.aanname ? `aanname: ${tekst}` : tekst });
+  gebeurtenis(ctx, lobby.id, {
+    soort, nummer, van, voorEmail: rij.wie ?? rij.voor, tekst: melding ?? (rij.aanname ? `aanname: ${tekst}` : tekst),
+  });
   return nummer;
 }
 
@@ -210,7 +225,8 @@ function zetDeelnemer(ctx, lobby, { email, rol }) {
   const { db, domeinen } = ctx;
   if (email === lobby.eigenaar) fout('Je bent zelf de eigenaar.');
   if (rol === 'geen') {
-    db.prepare('DELETE FROM deelnemers WHERE lobby_id = ? AND email = ?').run(lobby.id, email);
+    const { changes } = db.prepare('DELETE FROM deelnemers WHERE lobby_id = ? AND email = ?').run(lobby.id, email);
+    if (!changes) fout(`${email} staat niet in deze lobby.`);
     return { email, rol, was: 'weg' };
   }
   if (!domeinToegestaan(domeinen, email)) fout('Dit e-maildomein mag niet in deze hub.');
@@ -241,7 +257,7 @@ export function start(ctx, { naam, doel, van, uitnodigen = [] }) {
 }
 
 export function join(ctx, { lobby: verwijzing }) {
-  const lobby = vindLobby(ctx, verwijzing);
+  const lobby = vindLobby(ctx, verwijzing, { meedoen: true });
   if (lobby.deelname === 'actief') return lobby;
   eisOpen(lobby);
   ctx.db.prepare("UPDATE deelnemers SET status = 'actief' WHERE lobby_id = ? AND email = ?").run(lobby.id, ctx.email);
@@ -255,13 +271,18 @@ export function nodigUit(ctx, { lobby: verwijzing, email, rol = 'meepraten' }) {
 
 // Een afspraak van een AI is nooit een afspraak: hij wordt een aanname bij de open vragen.
 export function noteer(ctx, velden) {
-  const { soort, tekst, van, nummer, wie, stand, vervallen } = velden;
+  const { soort, tekst, van, wie, stand, vervallen } = velden;
+  let { nummer } = velden;
   const lobby = voorSchrijven(ctx, velden.lobby, soort === 'doel' ? 'eigenaar' : 'meepraten');
   if (soort !== 'verdeling' && wie !== undefined) fout('Veld "wie" klopt niet.');
   if (soort !== 'verdeling' && stand !== undefined) fout('Veld "stand" klopt niet.');
   if (soort === 'doel' && vervallen) fout('Veld "vervallen" klopt niet.');
   if (wie) eisDeelnemer(ctx, lobby, wie);
   const voorstel = soort === 'afspraak' && van === 'ai';
+  // Er is precies één doel: zonder nummer vervang je het.
+  if (soort === 'doel' && nummer === undefined && tekst) {
+    nummer = ctx.db.prepare("SELECT max(nummer) AS n FROM regels WHERE lobby_id = ? AND soort = 'doel'").get(lobby.id).n ?? undefined;
+  }
 
   if (nummer === undefined) {
     if (vervallen) fout('Veld "vervallen" klopt niet.');
@@ -279,8 +300,8 @@ export function noteer(ctx, velden) {
 
   if (voorstel) {
     if (tekst === undefined && !vervallen) fout('Veld "tekst" ontbreekt.');
-    const inhoud = `Voorstel bij #${nummer}: ${tekst ?? 'laten vervallen'}`;
-    return { uitkomst: 'voorstel', nummer: openVraag(ctx, lobby, { tekst: inhoud, van, aanname: 1 }) };
+    const wat = vervallen ? ['laten vervallen', tekst].filter(Boolean).join(': ') : tekst;
+    return { uitkomst: 'voorstel', bij: nummer, nummer: openVraag(ctx, lobby, { tekst: `Voorstel bij #${nummer}: ${wat}`, van, aanname: 1 }) };
   }
 
   const eigen = regel.gemaakt_door === ctx.email || (regel.soort === 'verdeling' && regel.wie === ctx.email);
@@ -289,23 +310,31 @@ export function noteer(ctx, velden) {
   }
   if (regel.status === 'besloten') fout(`Vraag #${nummer} is al besloten.`);
 
-  // "van" en "door" horen bij de tekst.
   const andereTekst = tekst !== undefined && tekst !== regel.tekst;
+  // Een antwoord hoort bij de tekst zoals die was. Anders staat iemands akkoord ineens onder iets anders.
+  if (andereTekst && regel.aanname
+    && ctx.db.prepare('SELECT 1 FROM antwoorden WHERE lobby_id = ? AND vraag_nummer = ?').get(lobby.id, nummer)) {
+    fout(`Op #${nummer} is al geantwoord. Zet een nieuwe aanname neer.`);
+  }
+
+  // "van" en "door" horen bij wat er staat: de tekst, en bij een taak ook wie hem doet.
+  // Dezelfde tekst met van "persoon" op een regel van een AI is het ja van de gebruiker.
+  const volgt = andereTekst || (wie !== undefined && wie !== regel.wie)
+    || (van === 'persoon' && regel.van === 'ai' && tekst === regel.tekst);
   const nieuw = {
-    tekst: andereTekst ? tekst : regel.tekst,
-    van: andereTekst ? van : regel.van,
-    door: andereTekst ? ctx.email : regel.door,
+    tekst: tekst ?? regel.tekst,
+    van: volgt ? van : regel.van,
+    door: volgt ? ctx.email : regel.door,
     wie: wie ?? regel.wie,
     stand: stand ?? regel.stand,
     vervallen: vervallen === undefined ? regel.vervallen : Number(vervallen),
   };
-  if (Object.entries(nieuw).some(([kolom, waarde]) => regel[kolom] !== waarde)) {
-    ctx.db.prepare(`UPDATE regels SET tekst = :tekst, van = :van, door = :door, wie = :wie, stand = :stand,
-      vervallen = :vervallen, gewijzigd_op = :nu WHERE lobby_id = :lobby AND nummer = :nummer`)
-      .run({ ...nieuw, nu: ctx.nu, lobby: lobby.id, nummer });
-    const melding = `${nieuw.vervallen ? 'vervallen: ' : ''}${kort(nieuw.tekst, 250)}${nieuw.stand ? ` [${nieuw.stand}]` : ''}`;
-    gebeurtenis(ctx, lobby.id, { soort: regel.soort, nummer, van, tekst: melding });
-  }
+  if (Object.entries(nieuw).every(([kolom, waarde]) => regel[kolom] === waarde)) return { uitkomst: 'niets', nummer };
+  ctx.db.prepare(`UPDATE regels SET tekst = :tekst, van = :van, door = :door, wie = :wie, stand = :stand,
+    vervallen = :vervallen, gewijzigd_op = :nu WHERE lobby_id = :lobby AND nummer = :nummer`)
+    .run({ ...nieuw, nu: ctx.nu, lobby: lobby.id, nummer });
+  const melding = `${nieuw.vervallen ? 'vervallen: ' : ''}${kort(nieuw.tekst, 250)}${nieuw.stand ? ` [${nieuw.stand}]` : ''}`;
+  gebeurtenis(ctx, lobby.id, { soort: regel.soort, nummer, van, voorEmail: nieuw.wie, tekst: melding });
   return { uitkomst: 'bijgewerkt', nummer };
 }
 
@@ -321,14 +350,18 @@ export function antwoord(ctx, { lobby: verwijzing, nummer, tekst, van }) {
   const regel = zoekSoort(ctx, lobby, nummer, 'vraag');
   if (regel.vervallen) fout(`Nummer #${nummer} bestaat niet.`);
   if (regel.status === 'besloten') fout(`Vraag #${nummer} is al besloten.`);
-  const aantal = db.prepare('SELECT count(*) AS n FROM antwoorden WHERE lobby_id = ? AND vraag_nummer = ?').get(lobby.id, nummer).n;
-  if (aantal >= 50) fout('Deze lobby zit vol.');
+  const aantal = db.prepare(`SELECT count(*) AS alle, count(*) FILTER (WHERE door = ?) AS eigen FROM antwoorden
+    WHERE lobby_id = ? AND vraag_nummer = ?`).get(email, lobby.id, nummer);
+  // Eén persoon mag een vraag niet voor de rest op slot zetten.
+  if (aantal.eigen >= 20) fout(`Je hebt al 20 keer geantwoord op #${nummer}.`);
+  if (aantal.alle >= 50) fout('Deze lobby zit vol.');
   db.prepare('INSERT INTO antwoorden (lobby_id, vraag_nummer, tekst, van, door, gemaakt_op) VALUES (?, ?, ?, ?, ?, ?)')
     .run(lobby.id, nummer, tekst, van, email, nu);
-  // Een aanname blijft open tot de eigenaar besluit.
-  if (!regel.aanname) db.prepare("UPDATE regels SET status = 'beantwoord', gewijzigd_op = ? WHERE lobby_id = ? AND nummer = ?").run(nu, lobby.id, nummer);
+  // Een aanname blijft open tot de eigenaar besluit. Een vraag voor één persoon sluit alleen die persoon zelf.
+  const sluit = !regel.aanname && (!regel.voor || (regel.voor === email && van === 'persoon'));
+  if (sluit) db.prepare("UPDATE regels SET status = 'beantwoord', gewijzigd_op = ? WHERE lobby_id = ? AND nummer = ?").run(nu, lobby.id, nummer);
   gebeurtenis(ctx, lobby.id, { soort: 'antwoord', nummer, tekst, van });
-  return { nummer, aanname: regel.aanname === 1 };
+  return { nummer, aanname: regel.aanname === 1, wachtOp: !sluit && regel.status === 'open' ? regel.voor : null };
 }
 
 export function besluit(ctx, { lobby: verwijzing, tekst, reden, van, vraag: vraagNummer, vervangt }) {
@@ -343,13 +376,19 @@ export function besluit(ctx, { lobby: verwijzing, tekst, reden, van, vraag: vraa
     if (regel.vervallen) fout('Veld "vraag" klopt niet.');
     if (regel.status === 'besloten' && vraagNummer !== oud?.vraag_nummer) fout(`Vraag #${vraagNummer} is al besloten.`);
   }
-  const nummer = nieuweRegel(ctx, lobby, { soort: 'besluit', tekst, van, reden, vraag_nummer: bij });
+  // Gaat het nieuwe besluit over een andere vraag, dan staat de oude weer open.
+  const heropend = oud && oud.vraag_nummer !== bij ? oud.vraag_nummer : null;
+  // Zonder dit ziet een ander in het nieuws niet wat er nu niet meer geldt.
+  const erbij = [bij !== null && `bij #${bij}`, oud && `vervangt #${vervangt}`, heropend !== null && `#${heropend} staat weer open`]
+    .filter(Boolean).join(', ');
+  const nummer = nieuweRegel(ctx, lobby, {
+    soort: 'besluit', tekst, van, reden, vraag_nummer: bij, melding: erbij ? `${kort(tekst, 200)} (${erbij})` : undefined,
+  });
   const zet = db.prepare('UPDATE regels SET status = ?, gewijzigd_op = ? WHERE lobby_id = ? AND nummer = ?');
   if (bij !== null) zet.run('besloten', nu, lobby.id, bij);
   if (oud) {
     db.prepare('UPDATE regels SET vervallen = 1, gewijzigd_op = ? WHERE lobby_id = ? AND nummer = ?').run(nu, lobby.id, vervangt);
-    // Gaat het nieuwe besluit over een andere vraag, dan staat de oude weer open.
-    if (oud.vraag_nummer !== null && oud.vraag_nummer !== bij) zet.run('open', nu, lobby.id, oud.vraag_nummer);
+    if (heropend !== null) zet.run('open', nu, lobby.id, heropend);
   }
   return nummer;
 }

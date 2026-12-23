@@ -120,7 +120,8 @@ export function leesInstellingen(env) {
     : bereik === 'lokaal' ? (host === '::1' ? '::1' : '127.0.0.1')
       : isIPv6(host) ? '::' : '0.0.0.0';
   const luister = w.LOBBY_LUISTER ?? standaardLuister;
-  if (!https && bereik === 'lokaal' && bereikVan(luister) !== 'lokaal') {
+  // Ook met een eigen certificaat: wie zelf "Host: localhost" stuurt, komt anders van buiten binnen.
+  if (!proxies && bereik === 'lokaal' && bereikVan(luister) !== 'lokaal') {
     stop('LOBBY_ADRES is lokaal, maar LOBBY_LUISTER staat open voor het netwerk.');
   }
 

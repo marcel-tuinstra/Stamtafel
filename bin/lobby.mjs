@@ -63,6 +63,9 @@ function codeCommando(instellingen, commando) {
       const uit = codes.maak({ email: commando.email, naam: commando.naam, uren });
       console.log(`Code ${uit.id} voor ${uit.email}: ${uit.code}`);
       console.log(`Koppelt aan de eerste computer. Ongebruikt verloopt hij op ${datumTijd(uit.verlooptOp)}.`);
+      if (!instellingen.codeVerplicht) {
+        console.log('Let op: vanaf nu komt dit adres alleen nog met een code binnen, op elke computer. Intrekken draait dat niet terug.');
+      }
     } else if (commando.doe === 'lijst') {
       const lijst = codes.lijst();
       if (!lijst.length) console.log('Nog geen codes.');

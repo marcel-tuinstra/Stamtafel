@@ -44,8 +44,9 @@ export function maakToegang({ instellingen, db, codes, klok, log, codeOpdracht }
   // Een hub voor het eigen netwerk blijft dicht, ook als de router een poort doorzet.
   const ipLijst = instellingen.ipLijst ?? (bereik === 'openbaar' ? null : maakIpLijst(THUISREEKSEN));
   const fouten = new Map();
-  const goed = new Map();
   const gemeld = new Map();
+  const perAdres = new Map();
+  let proxyGemeld = false;
 
   function venster(sleutel) {
     const v = fouten.get(sleutel);
@@ -68,12 +69,12 @@ export function maakToegang({ instellingen, db, codes, klok, log, codeOpdracht }
   const nee = (reden, extra) => ({ ok: false, reden, ...extra });
 
   function metCode(code, { sleutel, email, opgegeven, computerId, naam }) {
-    const hash = hashVan(code).toString('hex');
-    const paar = `${sleutel} ${hash}`;
-    if ((venster(sleutel)?.hashes.size ?? 0) >= 10 && !goed.has(paar)) return nee('te_veel_pogingen');
     const rij = codes.zoek(code);
+    // Na te veel foute codes gaat alleen een code door die al bij deze computer hoort. Zo sluit niemand op hetzelfde
+    // adres een ander buiten, ook niet na een herstart. Raden is bij 160 bits kansloos.
+    if ((venster(sleutel)?.hashes.size ?? 0) >= 10 && rij?.computer_id !== computerId) return nee('te_veel_pogingen');
     if (!rij) {
-      telFout(sleutel, hash);
+      telFout(sleutel, hashVan(code).toString('hex'));
       return nee('code_fout');
     }
     if (rij.ingetrokken_op !== null) return nee('code_ingetrokken');
@@ -83,7 +84,6 @@ export function maakToegang({ instellingen, db, codes, klok, log, codeOpdracht }
     if (!domeinToegestaan(domeinen, rij.email)) return nee('domein', { domein: domeinVan(rij.email) });
     if (rij.computer_id === null && !codes.koppel(rij.id, computerId, naam)) return nee('code_andere_computer');
     codes.gebruikt(rij.id);
-    bewaar(goed, paar, true, 10_000);
     return { ok: true, email: rij.email, computerId, computerNaam: naam };
   }
 
@@ -117,6 +117,10 @@ export function maakToegang({ instellingen, db, codes, klok, log, codeOpdracht }
     ipVan(req) {
       const remote = normaalIp(req.socket.remoteAddress);
       const ip = klantIp({ remote, xff: req.headers['x-forwarded-for'], proxies });
+      if (!ip && !proxyGemeld && proxies?.bevat(remote)) {
+        proxyGemeld = true;
+        log('Let op: de proxy stuurt geen bruikbare X-Forwarded-For. Alle bezoekers tellen nu als één adres.');
+      }
       let reden = null;
       if (proxies && !proxies.bevat(remote)) reden = 'proxy';
       else if (ipLijst && !ip) reden = 'ip_onbekend';
@@ -145,12 +149,20 @@ export function maakToegang({ instellingen, db, codes, klok, log, codeOpdracht }
       const opgegeven = (koppen['x-lobby-email'] ?? '').trim().toLowerCase();
       const dag = dagVan(klok());
       db.prepare('DELETE FROM weigeringen WHERE dag <> ?').run(dag);
-      if (db.prepare('SELECT count(*) AS n FROM weigeringen WHERE dag = ?').get(dag).n >= 10_000) return;
+      // Eén adres krijgt hooguit 100 plekken, anders zet het de telling en het log voor iedereen dicht.
+      const vanAdres = `${dag} ${ipSleutel(bron.teller)}`;
+      const eerder = perAdres.get(vanAdres) ?? 0;
+      const vandaag = db.prepare('SELECT count(*) AS n FROM weigeringen WHERE dag = ?').get(dag).n;
+      if (eerder >= 100 || vandaag >= 10_000) return;
       const sleutel = createHash('sha256').update(JSON.stringify([ipSleutel(bron.teller), reden, opgegeven])).digest('hex');
       if (!db.prepare('INSERT OR IGNORE INTO weigeringen (dag, sleutel) VALUES (?, ?)').run(dag, sleutel).changes) return;
+      bewaar(perAdres, vanAdres, eerder + 1, 10_000);
       const email = normaalEmail(opgegeven);
       const domein = email ? kort(domeinVan(email), 100) : '-';
-      log(`${new Date(klok()).toISOString()} geweigerd: ${reden}, IP ${bron.ip ?? 'onbekend'}, domein ${domein}`);
+      const tijd = new Date(klok()).toISOString();
+      log(`${tijd} geweigerd: ${reden}, IP ${bron.ip ?? 'onbekend'}, domein ${domein}`);
+      if (eerder + 1 === 100) log(`${tijd} grens: 100 weigeringen van IP ${bron.ip ?? 'onbekend'}. Vandaag logt de hub dit adres niet meer.`);
+      if (vandaag + 1 === 10_000) log(`${tijd} grens: 10000 weigeringen. Vandaag logt de hub geen weigeringen meer.`);
     },
 
     geweigerdVandaag() {
