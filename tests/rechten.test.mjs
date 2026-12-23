@@ -61,6 +61,62 @@ test('uitgenodigd: alleen naam en eigenaar tot join', async (t) => {
   assert.ok((await h.goed(noor, 'join', { lobby })).includes(GEHEIM));
 });
 
+test('werk en vragen kunnen al naar wie is uitgenodigd, maar die ziet ze pas na join', async (t) => {
+  const h = await startHub(t, { LOBBY_DOMEINEN: 'voorbeeld.nl' });
+  const lobby = await h.lobby(sanne, { uitgenodigd: [ben] });
+  const taak = nummer(await h.goed(sanne, 'noteer', { lobby, soort: 'verdeling', tekst: 'de API', wie: ben.email, van: 'persoon' }));
+  await h.goed(sanne, 'vraag', { lobby, tekst: 'welk formaat?', voor: ben.email, van: 'persoon' });
+  assert.doesNotMatch(await h.goed(ben, 'nieuws', { sessie: 's1' }), /de API|welk formaat/);
+  const eerst = await h.goed(sanne, 'lees', { lobby });
+  assert.match(eerst, /ben@voorbeeld\.nl \(uitgenodigd\) \[te doen\]: de API/);
+  assert.match(eerst, /voor ben@voorbeeld\.nl \(uitgenodigd\): welk formaat\?/);
+  const dossier = await h.goed(ben, 'join', { lobby });
+  assert.match(dossier, new RegExp(`#${taak} .*ben@voorbeeld\\.nl \\[te doen\\]: de API`));
+  assert.match(dossier, /voor ben@voorbeeld\.nl: welk formaat\?/);
+  assert.equal(await h.mis(sanne, 'noteer', { lobby, soort: 'verdeling', tekst: 'x', wie: 'vreemd@voorbeeld.nl', van: 'persoon' }),
+    'Fout: vreemd@voorbeeld.nl doet niet mee in deze lobby.');
+});
+
+test('komt iemand niet, dan sluit het antwoord van de eigenaar de vraag', async (t) => {
+  const h = await startHub(t, { LOBBY_DOMEINEN: 'voorbeeld.nl' });
+  const lobby = await h.lobby(sanne, { meepraten: [milan], uitgenodigd: [ben] });
+  const vraag = nummer(await h.goed(milan, 'vraag', { lobby, tekst: 'welk formaat?', voor: ben.email, van: 'ai' }));
+  assert.match(await h.goed(milan, 'antwoord', { lobby, nummer: vraag, tekst: 'gok', van: 'ai' }), /blijft open/);
+  assert.doesNotMatch(await h.goed(sanne, 'antwoord', { lobby, nummer: vraag, tekst: 'ISO', van: 'persoon' }), /blijft open/);
+  assert.doesNotMatch(await h.goed(milan, 'lees', { lobby }), /Open vragen/);
+});
+
+test('haakt iemand af, dan zie je welk werk en welke vragen blijven liggen', async (t) => {
+  const h = await startHub(t, { LOBBY_DOMEINEN: 'voorbeeld.nl' });
+  const lobby = await h.lobby(sanne, { meepraten: [ben, milan] });
+  const taak = (tekst, meer = {}) => h.goed(sanne, 'noteer', { lobby, soort: 'verdeling', tekst, wie: ben.email, van: 'persoon', ...meer }).then(nummer);
+  const [open, klaar] = [await taak('de API'), await taak('het ontwerp', { stand: 'klaar' })];
+  const vraag = nummer(await h.goed(milan, 'vraag', { lobby, tekst: 'welk formaat?', voor: ben.email, van: 'ai' }));
+  const blijft = `Dit werk staat nog op die naam: #${open}. Vraag je gebruiker wie het overneemt en zet dat erin met noteer (nummer en wie).\nDeze vragen wachten nog op die persoon: #${vraag}. Jij kunt ze nu beantwoorden.`;
+  assert.equal(await h.goed(sanne, 'nodig_uit', { lobby, email: ben.email, rol: 'meekijken' }), `Rol van ${ben.email}: meekijken.\n${blijft}`);
+  assert.match(await h.goed(milan, 'lees', { lobby }), /ben@voorbeeld\.nl \(kijkt alleen mee\) \[te doen\]: de API/);
+  assert.equal(await h.goed(sanne, 'nodig_uit', { lobby, email: ben.email, rol: 'geen' }), `${ben.email} heeft geen toegang meer.\n${blijft}`);
+  const dossier = await h.goed(milan, 'lees', { lobby, wat: 'alles' });
+  assert.match(dossier, /ben@voorbeeld\.nl \(doet niet mee\) \[te doen\]: de API/);
+  assert.match(dossier, /voor ben@voorbeeld\.nl \(doet niet mee\): welk formaat\?/);
+  assert.match(dossier, /ben@voorbeeld\.nl \[klaar\]: het ontwerp/);
+  assert.match(await h.goed(milan, 'lees', { lobby, nummer: open }), /\(doet niet mee\)/);
+  await h.goed(sanne, 'noteer', { lobby, soort: 'verdeling', nummer: open, wie: milan.email, van: 'persoon' });
+  await h.goed(sanne, 'antwoord', { lobby, nummer: vraag, tekst: 'ISO', van: 'persoon' });
+  assert.match(await h.goed(milan, 'nieuws', { sessie: 'm1' }), new RegExp(`Jouw werk: #${open} `));
+  assert.doesNotMatch(await h.goed(milan, 'lees', { lobby }), /doet niet mee/);
+});
+
+test('wie later wordt uitgenodigd zonder werk: de eigenaar hoort dat', async (t) => {
+  const h = await startHub(t, { LOBBY_DOMEINEN: 'voorbeeld.nl' });
+  const lobby = await h.lobby(sanne);
+  const tip = /\nEr staat nog geen werk op die naam\./;
+  assert.match(await h.goed(sanne, 'nodig_uit', { lobby, email: ben.email }), tip);
+  await h.goed(sanne, 'noteer', { lobby, soort: 'verdeling', tekst: 'de API', wie: ben.email, van: 'persoon' });
+  assert.doesNotMatch(await h.goed(sanne, 'nodig_uit', { lobby, email: ben.email }), tip);
+  assert.doesNotMatch(await h.goed(sanne, 'nodig_uit', { lobby, email: milan.email, rol: 'meekijken' }), tip);
+});
+
 test('meekijken leest alleen', async (t) => {
   const { h, lobby } = await opzet(t);
   assert.ok((await h.goed(milan, 'lees', { lobby })).includes(GEHEIM));

@@ -189,8 +189,9 @@ function voorSchrijven(ctx, verwijzing, rol) {
   return lobby;
 }
 
+// Uitgenodigd is genoeg: bij de start verdeel je het werk al, voordat de ander binnen is. Die ziet het bij join.
 function eisDeelnemer({ db }, lobby, email) {
-  const rij = db.prepare("SELECT rol FROM deelnemers WHERE lobby_id = ? AND email = ? AND status = 'actief'").get(lobby.id, email);
+  const rij = db.prepare('SELECT rol FROM deelnemers WHERE lobby_id = ? AND email = ?').get(lobby.id, email);
   if (!rij) fout(`${email} doet niet mee in deze lobby.`);
   if (rij.rol === 'meekijken') fout(`${email} kijkt alleen mee en kan dit niet oppakken.`);
 }
@@ -281,7 +282,16 @@ export function join(ctx, { lobby: verwijzing }) {
 }
 
 export function nodigUit(ctx, { lobby: verwijzing, email, rol = 'meepraten' }) {
-  return zetDeelnemer(ctx, voorSchrijven(ctx, verwijzing, 'eigenaar'), { email, rol });
+  const lobby = voorSchrijven(ctx, verwijzing, 'eigenaar');
+  const uit = zetDeelnemer(ctx, lobby, { email, rol });
+  if (rol === 'meepraten') {
+    const heeftWerk = ctx.db.prepare("SELECT 1 FROM regels WHERE lobby_id = ? AND soort = 'verdeling' AND vervallen = 0 AND wie = ?").get(lobby.id, email);
+    return { ...uit, zonderWerk: uit.was === 'uitgenodigd' && !heeftWerk };
+  }
+  // Wie weg is of alleen meekijkt, maakt zijn werk niet meer af. De eigenaar hoort meteen wat er blijft liggen.
+  const blijftLiggen = (waar) => ctx.db.prepare(`SELECT nummer FROM regels WHERE lobby_id = ? AND vervallen = 0 AND ${waar} ORDER BY nummer`)
+    .all(lobby.id, email).map((r) => r.nummer);
+  return { ...uit, werk: blijftLiggen("stand <> 'klaar' AND wie = ?"), vragen: blijftLiggen("status = 'open' AND voor = ?") };
 }
 
 // Een afspraak van een AI is nooit een afspraak: hij wordt een aanname bij de open vragen.
@@ -370,9 +380,9 @@ export function antwoord(ctx, { lobby: verwijzing, nummer, tekst, van }) {
   if (regel.vervallen) fout(`Nummer #${nummer} bestaat niet.`);
   if (regel.status === 'besloten') fout(`Vraag #${nummer} is al besloten.`);
   // Een aanname blijft open tot de eigenaar besluit. Een vraag voor één persoon sluit alleen een antwoord van dat adres,
-  // ook van zijn AI: een feit mag die zelf beantwoorden. Is die persoon weg of kijkt hij alleen mee, dan de eigenaar.
+  // ook van zijn AI: een feit mag die zelf beantwoorden. Is die persoon er nog niet, weg of kijkt hij alleen mee, dan de eigenaar.
   const kan = regel.voor
-    && db.prepare("SELECT 1 FROM deelnemers WHERE lobby_id = ? AND email = ? AND rol <> 'meekijken'").get(lobby.id, regel.voor);
+    && db.prepare("SELECT 1 FROM deelnemers WHERE lobby_id = ? AND email = ? AND rol <> 'meekijken' AND status = 'actief'").get(lobby.id, regel.voor);
   const wacht = regel.voor && (kan ? regel.voor : lobby.eigenaar);
   const aantal = db.prepare(`SELECT count(*) AS alle, count(*) FILTER (WHERE door = ?) AS eigen FROM antwoorden
     WHERE lobby_id = ? AND vraag_nummer = ?`).get(email, lobby.id, nummer);
@@ -419,11 +429,23 @@ export function sluit(ctx, { lobby: verwijzing }) {
   return lobby;
 }
 
+// Staat werk of een vraag op naam van iemand die er niet is, dan moet je dat zien: anders wacht iedereen op diegene.
+function metPlek({ db }, lobby, regels) {
+  const wieIsEr = new Map(db.prepare('SELECT email, rol, status FROM deelnemers WHERE lobby_id = ?').all(lobby.id).map((d) => [d.email, d]));
+  return regels.map((r) => {
+    const naam = r.wie ?? r.voor;
+    if (!naam || r.stand === 'klaar' || (r.status && r.status !== 'open')) return r;
+    const d = wieIsEr.get(naam);
+    const plek = !d ? 'doet niet mee' : d.status !== 'actief' ? 'uitgenodigd' : d.rol === 'meekijken' ? 'kijkt alleen mee' : undefined;
+    return plek ? { ...r, plek } : r;
+  });
+}
+
 export function leesDossier(ctx, lobby) {
   eisRol(lobby, 'meekijken');
   const { db } = ctx;
   return {
-    regels: db.prepare('SELECT * FROM regels WHERE lobby_id = ? AND vervallen = 0 ORDER BY nummer').all(lobby.id),
+    regels: metPlek(ctx, lobby, db.prepare('SELECT * FROM regels WHERE lobby_id = ? AND vervallen = 0 ORDER BY nummer').all(lobby.id)),
     antwoorden: db.prepare('SELECT * FROM antwoorden WHERE lobby_id = ? ORDER BY id').all(lobby.id),
     vervallen: db.prepare('SELECT nummer FROM regels WHERE lobby_id = ? AND vervallen = 1 ORDER BY nummer').all(lobby.id).map((r) => r.nummer),
     deelnemers: db.prepare("SELECT * FROM deelnemers WHERE lobby_id = ? ORDER BY rol <> 'eigenaar', email").all(lobby.id),
@@ -433,7 +455,7 @@ export function leesDossier(ctx, lobby) {
 // Eén regel met alles erbij, ook als hij vervallen is.
 export function leesRegel(ctx, lobby, nummer) {
   eisRol(lobby, 'meekijken');
-  const regel = zoekRegel(ctx, lobby, nummer);
+  const [regel] = metPlek(ctx, lobby, [zoekRegel(ctx, lobby, nummer)]);
   return {
     regel,
     antwoorden: ctx.db.prepare('SELECT * FROM antwoorden WHERE lobby_id = ? AND vraag_nummer = ? ORDER BY id').all(lobby.id, nummer),

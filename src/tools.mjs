@@ -23,6 +23,8 @@ const email = { soort: 'email' };
 const rol = { soort: 'keuze', keuzes: ['meepraten', 'meekijken'] };
 const nodig = (veld) => ({ ...veld, verplicht: true });
 
+const NOG_EVEN_KIJKEN = 'Kijk nu met lees of er iets bij kwam dat dit werk raakt, zoals een vraag of een aanname. Past het niet op het werk van een ander, los dat dan eerst op en zet het in de lobby.';
+
 const dossierUitleg = '"persoon" en "ai" geeft de afzender zelf op. De hub kan dat niet controleren.';
 
 const punt = (zin) => (/[.!?…]$/.test(zin) ? zin : `${zin}.`);
@@ -32,9 +34,10 @@ const herkomst = (r) => `(${r.van}, ${r.door})`;
 // wat iemand daarin namaakt, staat zo altijd na de echte herkomst.
 function regelTekst(r) {
   const kop = `#${r.nummer} ${herkomst(r)}${r.vervallen ? ' [vervallen]' : ''}${r.ingekort ? ' [ingekort]' : ''}`;
-  if (r.soort === 'verdeling') return `${kop} ${r.wie} [${r.stand}]: ${r.tekst}`;
+  const plek = r.plek ? ` (${r.plek})` : '';
+  if (r.soort === 'verdeling') return `${kop} ${r.wie}${plek} [${r.stand}]: ${r.tekst}`;
   if (r.soort === 'vraag') {
-    return `${kop} ${r.aanname ? 'aanname: ' : ''}${r.voor ? `voor ${r.voor}: ` : ''}${r.tekst}`;
+    return `${kop} ${r.aanname ? 'aanname: ' : ''}${r.voor ? `voor ${r.voor}${plek}: ` : ''}${r.tekst}`;
   }
   if (r.soort === 'besluit') {
     const bij = r.vraag_nummer === null ? '' : ` bij #${r.vraag_nummer}:`;
@@ -231,8 +234,13 @@ const TOOLS = [
     },
     doe(ctx, a) {
       const uit = opslag.nodigUit(ctx, a);
-      if (uit.was === 'weg') return `${uit.email} heeft geen toegang meer.`;
-      return uit.was === 'actief' ? `Rol van ${uit.email}: ${uit.rol}.` : uitgenodigd(uit);
+      return [
+        uit.was === 'weg' ? `${uit.email} heeft geen toegang meer.`
+          : uit.was === 'actief' ? `Rol van ${uit.email}: ${uit.rol}.` : uitgenodigd(uit),
+        uit.zonderWerk && 'Er staat nog geen werk op die naam. Zei je gebruiker wat die persoon gaat doen? Zet het nu al in de verdeling met noteer (wie). Anders komt die persoon binnen zonder taak.',
+        uit.werk?.length && `Dit werk staat nog op die naam: ${nummerRij(uit.werk)}. Vraag je gebruiker wie het overneemt en zet dat erin met noteer (nummer en wie).`,
+        uit.vragen?.length && `Deze vragen wachten nog op die persoon: ${nummerRij(uit.vragen)}. Jij kunt ze nu beantwoorden.`,
+      ].filter(Boolean).join('\n');
     },
   },
   {
@@ -259,8 +267,10 @@ const TOOLS = [
       }
       if (uit.uitkomst === 'niets') return `Niets veranderd: #${uit.nummer}.`;
       if (uit.uitkomst === 'aanname') return `Bewaard als open vraag #${uit.nummer} (aanname).`;
-      if (uit.uitkomst === 'nieuw') return `Genoteerd als #${uit.nummer} (${uit.soort}).`;
-      return `Bijgewerkt: #${uit.nummer}.`;
+      // Kort werk is af voordat er nieuws binnenkomt. Dit is het laatste moment om te zien dat twee delen niet passen.
+      const nog = a.stand === 'klaar' ? `\n${NOG_EVEN_KIJKEN}` : '';
+      if (uit.uitkomst === 'nieuw') return `Genoteerd als #${uit.nummer} (${uit.soort}).${nog}`;
+      return `Bijgewerkt: #${uit.nummer}.${nog}`;
     },
   },
   {
@@ -276,7 +286,7 @@ const TOOLS = [
   },
   {
     name: 'antwoord',
-    description: 'Beantwoord een vraag uit de lobby. Een feit uit code of dossier mag je zelf beantwoorden, met van "ai". Een keuze leg je eerst voor aan je gebruiker.',
+    description: 'Beantwoord een vraag uit de lobby. Een feit uit code of dossier mag je zelf beantwoorden, met van "ai" en de bron erbij, zoals het bestand of het nummer in het dossier. Een keuze leg je eerst voor aan je gebruiker.',
     velden: {
       lobby,
       nummer: nodig({ ...nummer, uitleg: `Nummer van de vraag. ${zoekNummer('een vraag')}` }),
