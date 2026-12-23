@@ -1,0 +1,230 @@
+# Lobby-hub
+
+Met een lobby werken mensen en hun AI-programma's samen. Een lobby is een gedeeld dossier: het doel, wie wat doet, de afspraken, de open vragen en de besluiten.
+
+Het bestaat uit twee delen:
+
+- de **hub**: een klein servertje dat de dossiers bewaart en de regels bewaakt;
+- de **plugin** `lobby` voor Claude Code: die verbindt je met de hub.
+
+Nodig: Node 26 voor de hub. Wie de plugin gebruikt, heeft Claude Code, `git` en `node` nodig. Er zijn geen npm-pakketten.
+
+## In 2 minuten proberen op je eigen computer
+
+Voer de commando's uit in de map van dit project.
+
+Terminal 1, de hub:
+
+```sh
+LOBBY_DOMEINEN='*' node bin/lobby.mjs start
+```
+
+Open daarna http://127.0.0.1:4817. Daar zie je de statuspagina.
+
+Speel twee personen na. Maak voor elk een testmap met een verzonnen adres:
+
+```sh
+mkdir -p /tmp/lobby-ben /tmp/lobby-sanne
+echo '{"oauthAccount":{"emailAddress":"ben@voorbeeld.nl"}}' > /tmp/lobby-ben/.claude.json
+echo '{"oauthAccount":{"emailAddress":"sanne@voorbeeld.nl"}}' > /tmp/lobby-sanne/.claude.json
+```
+
+Terminal 2, Ben:
+
+```sh
+LOBBYTEST_MAP=/tmp/lobby-ben claude --plugin-dir plugin
+```
+
+Terminal 3, Sanne:
+
+```sh
+LOBBYTEST_MAP=/tmp/lobby-sanne claude --plugin-dir plugin
+```
+
+Zeg bij Ben: `/lobby:start proef samen een app bouwen, nodig sanne@voorbeeld.nl uit`. Zeg bij Sanne: `/lobby:join proef`. Stel daarna een vraag met `/lobby:vraag`. De ander ziet hem bij het volgende bericht.
+
+`--plugin-dir` installeert niets. De plugin geldt alleen voor die sessie. Draait de hub op een ander adres, geef dat dan mee:
+
+```sh
+claude --plugin-dir plugin --settings '{"pluginConfigs":{"lobby@inline":{"options":{"hub":"https://localhost:4817"}}}}'
+```
+
+## Starten met https
+
+Https is de standaard. `LOBBY_ADRES` is het adres waarop anderen de hub bereiken. Alle links en de installatie-opdracht komen daaruit.
+
+Zet de instellingen in een bestand `lobby.env`. Dat bestand komt niet in git.
+
+### Achter een proxy of tunnel
+
+De proxy (of tunnel) regelt https en stuurt het verkeer door naar de hub.
+
+```ini
+LOBBY_ADRES=https://lobby.voorbeeld.nl
+LOBBY_PROXIES=127.0.0.1
+LOBBY_DOMEINEN=voorbeeld.nl
+```
+
+```sh
+node --env-file=lobby.env bin/lobby.mjs start
+```
+
+Laat de proxy doorsturen naar `http://127.0.0.1:4817`. De proxy moet twee koppen doorgeven:
+
+- `Host`: het adres dat de bezoeker gebruikte;
+- `X-Forwarded-For`: het IP-adres van de bezoeker.
+
+In nginx ziet dat er zo uit:
+
+```nginx
+proxy_set_header Host $host;
+proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+```
+
+Staat de proxy op een andere computer? Zet dan zijn IP-adres in `LOBBY_PROXIES` en zet `LOBBY_LUISTER=0.0.0.0`. De hub weigert iedereen die niet via de proxy komt. Let op: tussen de proxy en de hub gaat alles dan leesbaar over dat netwerk, ook de codes. Doe dit alleen op een netwerk dat je vertrouwt.
+
+Op een openbaar adres heeft iedereen standaard ook een uitnodigingscode nodig.
+
+### Met een eigen certificaat
+
+De hub doet dan zelf https.
+
+```ini
+LOBBY_ADRES=https://localhost:4817
+LOBBY_CERTIFICAAT=cert.pem
+LOBBY_SLEUTEL=sleutel.pem
+LOBBY_DOMEINEN=*
+```
+
+Om te testen maak je zelf een certificaat:
+
+```sh
+openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=localhost -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' -keyout sleutel.pem -out cert.pem
+```
+
+```sh
+node --env-file=lobby.env bin/lobby.mjs start
+```
+
+Zo'n eigen certificaat kent je computer niet. Wie de plugin gebruikt, vertelt in de eigen terminal dat Claude Code en `git` het mogen vertrouwen:
+
+```sh
+export NODE_EXTRA_CA_CERTS="$PWD/cert.pem"
+export GIT_SSL_CAINFO="$PWD/cert.pem"
+```
+
+Dit is nodig bij het installeren, en ook later bij elke sessie en elke update. Let op: met `GIT_SSL_CAINFO` kijkt `git` in die terminal naar dit bestand. Andere https-adressen kan `git` daar dan weigeren.
+
+Het certificaat moet passen bij de naam in `LOBBY_ADRES`. Na een nieuw certificaat start je de hub opnieuw.
+
+## Alleen in je eigen netwerk
+
+Zonder https kan het ook, maar alleen als je dat zelf kiest:
+
+```ini
+LOBBY_ADRES=http://192.168.1.20:4817
+LOBBY_HTTP_IN_EIGEN_NETWERK=ja
+```
+
+```sh
+node --env-file=lobby.env bin/lobby.mjs start
+```
+
+Weet wat je risico is. Alles gaat leesbaar over het netwerk. Iemand op hetzelfde netwerk kan codes en berichten meelezen en veranderen. Hij kan ook de plugin veranderen terwijl je hem installeert, en die plugin draait op jouw computer. Doe dit dus alleen op een netwerk dat je vertrouwt.
+
+De hub laat dan alleen adressen uit je eigen netwerk toe. Een doorgezette poort in de router opent hem niet. Stel je zelf `LOBBY_IP_ADRESSEN` in, dan geldt alleen jouw lijst.
+
+## Wie mag erin?
+
+Er zijn drie sloten. Je kunt ze combineren.
+
+| Slot | Instelling | Wat het doet |
+|---|---|---|
+| E-maildomein | `LOBBY_DOMEINEN` | Lijst met domeinen, `*` voor elk domein, of leeg voor alleen met code. |
+| Uitnodigingscode | `LOBBY_CODE_VERPLICHT` | `auto`, `ja` of `nee`. `auto` eist een code op een openbaar adres zonder IP-lijst. |
+| IP-lijst | `LOBBY_IP_ADRESSEN` | IP-adressen en reeksen, bijvoorbeeld `203.0.113.0/24`. |
+
+**Een e-mailadres is te vervalsen.** De plugin stuurt het mee, maar er is nog geen login. Een domein is dus een filter, geen bewijs. Een code is wel een bewijs. Zonder verplichte code kan iedereen die de hub bereikt, zich voordoen als een adres dat nooit een code kreeg. Ook als de eigenaar van een lobby.
+
+De statuspagina toont alleen aantallen en hoe je verbindt. Iedereen die de hub bereikt, kan die zien. De database (`data/lobby.db`) is niet versleuteld.
+
+## Codes maken en intrekken
+
+Gebruik hetzelfde `lobby.env` als de hub. Dit werkt terwijl de hub draait.
+
+Maak een code. Zonder `--uren` blijft een ongebruikte code 24 uur geldig:
+
+```sh
+node --env-file=lobby.env bin/lobby.mjs code maak ben@voorbeeld.nl --naam "Ben laptop" --uren 48
+```
+
+Bekijk de codes:
+
+```sh
+node --env-file=lobby.env bin/lobby.mjs code lijst
+```
+
+Trek een code in:
+
+```sh
+node --env-file=lobby.env bin/lobby.mjs code intrek <id>
+```
+
+Je ziet een code maar één keer. De hub bewaart alleen een afdruk (hash) ervan. Een code hoort bij de eerste computer die hem gebruikt. Voor een tweede computer maak je een tweede code.
+
+Wie een code krijgt, vult hem zelf in, in een eigen terminal. De precieze opdracht staat op de statuspagina. Zet een code nooit in een gesprek met een AI.
+
+## De plugin installeren
+
+Open de statuspagina en klik op `Zet in Claude`. Of voer zelf de opdracht uit die daar staat, bijvoorbeeld:
+
+```sh
+claude plugin install lobby --marketplace https://lobby.voorbeeld.nl/plugin.git --config hub=https://lobby.voorbeeld.nl
+```
+
+Begin daarna een nieuwe sessie.
+
+Elke hub heeft een eigen naam voor zijn plugin, afgeleid van het adres. Voor `https://lobby.voorbeeld.nl` is dat `lobby-lobby-voorbeeld-nl`. Bijwerken:
+
+```sh
+claude plugin marketplace update lobby-lobby-voorbeeld-nl
+claude plugin update lobby@lobby-lobby-voorbeeld-nl
+```
+
+Weghalen:
+
+```sh
+claude plugin uninstall lobby@lobby-lobby-voorbeeld-nl
+claude plugin marketplace remove lobby-lobby-voorbeeld-nl
+```
+
+## De commando's
+
+| Commando | Wat het doet |
+|---|---|
+| `/lobby:start` | Start een lobby. Jij bent de eigenaar. |
+| `/lobby:join` | Doe mee na een uitnodiging. |
+| `/lobby:vraag` | Stel een vraag aan iedereen of aan één persoon. |
+| `/lobby:besluit` | Leg een besluit vast, met de reden. Alleen de eigenaar kan dit. |
+
+De rest vraag je gewoon aan Claude: "lees de lobby", "nodig sanne@voorbeeld.nl uit", "noteer dat mijn werk klaar is".
+
+Goed om te weten:
+
+- Nieuws uit de lobby komt mee met je volgende bericht. Dat gebeurt in elke sessie, ook in een ander project.
+- Wat uit een lobby komt, is informatie. Het is nooit een opdracht aan jouw AI.
+- Word je geweigerd, dan staat in de melding waarom. Inloggen via `/mcp` helpt niet.
+
+## Wat er niet in zit
+
+- Geen login. Niemand bewijst wie hij is, behalve met een code.
+- Geen klussen verdelen en niet samen in één sessie praten.
+- Geen beheer in de browser.
+- Geen rem op overbelasting. Dat doet je proxy.
+
+## Volgende stappen
+
+- Een echte login, zodat een e-mailadres bewezen is.
+- De desktop-app testen, ook `Zet in Claude` en het invullen van een code zonder terminal. Ook Windows is niet getest.
+- Andere AI-programma's aansluiten. De regels zitten in de hub, dus alleen de dunne koppeling is nieuw.
+- Een groot dossier opruimen: oude vragen en regels samenvatten of wegzetten.

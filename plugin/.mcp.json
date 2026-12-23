@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "hub": {
+      "type": "http",
+      "url": "${user_config.hub}/mcp",
+      "headers": { "X-Lobby-Code": "${user_config.code}" },
+      "headersHelper": "node \"${CLAUDE_PLUGIN_ROOT}/wie.mjs\""
+    }
+  }
+}

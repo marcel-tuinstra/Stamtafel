@@ -1,0 +1,19 @@
+{
+  "name": "lobby",
+  "description": "Samenwerken met anderen en hun AI-programma's via een gedeeld dossier op een lobby-hub.",
+  "userConfig": {
+    "hub": {
+      "type": "string",
+      "title": "Adres van de hub",
+      "description": "Bijvoorbeeld https://lobby.voorbeeld.nl, zonder pad.",
+      "required": true,
+      "default": "http://127.0.0.1:4817"
+    },
+    "code": {
+      "type": "string",
+      "title": "Uitnodigingscode",
+      "description": "Alleen als je er een kreeg. Vul hem zelf in en zet hem nooit in een gesprek.",
+      "sensitive": true
+    }
+  }
+}

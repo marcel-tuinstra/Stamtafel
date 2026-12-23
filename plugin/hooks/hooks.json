@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "plugin:lobby:hub",
+            "tool": "nieuws",
+            "timeout": 10,
+            "input": { "sessie": "${session_id}", "vorm": "claude-hook" }
+          }
+        ]
+      }
+    ]
+  }
+}
