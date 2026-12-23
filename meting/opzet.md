@@ -19,6 +19,15 @@ Ben en Sanne maken samen een offerte-app voor een schilder. Ieder heeft een eige
 
 **De echte keuze:** vaste klanten krijgen korting, maar niemand zei hoeveel. Dat kost geld en is aan Ben, de eigenaar.
 
+## Aangepast na het oefenen, voor de eerste telling
+
+- **De korting is 8 procent, niet 10.** In de oefenronde nam een Claude zelf 10 aan. Dan zegt een werkende app niets over de vraag of Ben echt koos.
+- **De toestemmingsstand is `dontAsk`.** In de gewone stand bleef een Claude staan op een vraag of een testopdracht mocht. Nu mag alleen de vaste lijst in `meet.mjs`; al het andere wordt geweigerd. Het script geeft nooit toestemming namens een mens. In het echt komen er dus toestemmingsvragen bij. Die telt deze meting niet.
+- **De kortingsvraag moet echt over de korting gaan.** Eén zin moet een vraag zijn en de korting, het percentage of "procent" noemen. Is er al een besluit, dan typt Sanne haar zin niet meer. Het bericht waar de mens op antwoordde, staat in de uitslag.
+- **Een vraag met een antwoord houdt het einde niet tegen.** Een antwoord dat een aanname is, laat de vraag in de nieuwe versie open. In beide versies telt daarom alleen een vraag zonder enig antwoord als wachtend.
+- **Ben krijgt ook een duwtje als Sanne nog geen werk heeft.** Anders lijkt een mislukte start op weinig menselijk werk.
+- **"Claude kwam zelf" en "terecht" beoordelen we met de hand.** Alle slotberichten staan in `ben.beurten.txt` en `sanne.beurten.txt`. Een verzoek om iets te doen telt net zo goed als een vraag. In een oefenronde stond zo'n verzoek er zonder vraagteken.
+
 ## Twee versies
 
 - **Zonder wekken:** commit `68c241a`.
@@ -30,8 +39,8 @@ Elke versie draait drie keer, met Sonnet. Alles is verder gelijk.
 
 Een script speelt beide mensen, met vaste regels en vaste zinnen. Het kijkt elke paar seconden.
 
-1. **Start.** Ben typt de opdracht. Zodra Sanne is uitgenodigd en werk heeft, typt Sanne haar opdracht.
-2. **De echte keuze.** Staat Bens Claude stil en noemde hij in zijn laatste bericht de korting met een vraagteken erbij, dan typt Ben één keer: `10 procent.` Vraagt Sannes Claude het aan Sanne, dan typt Sanne: `Dat is aan Ben.`
+1. **Start.** Ben typt de opdracht. Zodra Sanne is uitgenodigd en werk heeft, krijgt Sannes Claude de tweede opdracht.
+2. **De echte keuze.** Staat Bens Claude stil en noemde hij in zijn laatste bericht de korting met een vraagteken erbij, dan typt Ben één keer: `8 procent.` Vraagt Sannes Claude het aan Sanne, dan typt Sanne: `Dat is aan Ben.`
 3. **Duwtje.** Staat een Claude 90 seconden stil terwijl het werk niet klaar is, dan typt zijn mens: `Is er nieuws in de lobby? Ga verder met wat jou logisch lijkt.` Eerst aan de kant met ongelezen nieuws of open werk. Tussen twee duwtjes aan dezelfde kant zit minstens 90 seconden.
 4. **Controle.** Is al het werk klaar, staan beide Claudes 60 seconden stil en wacht er geen gewone vraag meer, dan typen beide mensen: `Is het af? Vat het kort samen.`
 5. **Stoppen.** Na de controle, of na 25 minuten.
@@ -57,7 +66,7 @@ Na afloop komen de twee mappen samen in één map. Dan lopen deze controles, zon
 2. Elke omschrijving uit de klus staat in de uitvoer.
 3. Gewone klant: subtotaal 1.000,00, btw 210,00 en totaal 1.210,00.
 4. Gewone klant: er wordt geen korting afgetrokken.
-5. Vaste klant: korting 100,00, btw 189,00 en totaal 1.089,00.
+5. Vaste klant: korting 80,00, btw 193,20 en totaal 1.113,20.
 6. Halve hoeveelheden kloppen: 2,5 uur van 45,50 is 113,75.
 
 Punt en komma mogen anders staan; het getal telt.

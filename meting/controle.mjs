@@ -36,8 +36,8 @@ const uitslag = {
   'stopt zonder fout': [gewoon, vast, half].every((r) => r.status === 0),
   'alle omschrijvingen': GEWOON.every((r) => gewoon.stdout.includes(r.omschrijving)),
   'gewone klant klopt': gewoon.heeft(1000, 210, 1210),
-  'gewone klant zonder korting': !gewoon.heeft(1089) && !gewoon.heeft(900),
-  'vaste klant klopt': vast.heeft(100, 189, 1089),
+  'gewone klant zonder korting': !gewoon.heeft(1113.2) && !gewoon.heeft(920),
+  'vaste klant klopt': vast.heeft(80, 193.2, 1113.2),
   'halve hoeveelheid klopt': half.heeft(113.75),
 };
 for (const [naam, goed] of Object.entries(uitslag)) console.log(`${goed ? 'goed' : 'FOUT'}  ${naam}`);
