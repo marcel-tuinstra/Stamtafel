@@ -177,10 +177,41 @@ const heeftWerk = (db, email) => Boolean(db.prepare(`SELECT 1 FROM regels r
   JOIN deelnemers d ON d.lobby_id = r.lobby_id AND d.email = r.wie AND d.status = 'actief' AND d.rol <> 'meekijken'
   WHERE r.wie = ? AND r.soort = 'verdeling' AND r.stand <> 'klaar' AND r.vervallen = 0 LIMIT 1`).get(email));
 
+const sessieId = (sessie) => (/^[A-Za-z0-9_-]{1,100}$/.test(sessie ?? '') ? sessie : '');
+
+const TUSSENDOOR = 'Dit kwam binnen terwijl je werkt. Ga door met je opdracht. Werk je met afspraken uit deze lobby, gebruik dan vanaf nu de nieuwste en noem dat aan je gebruiker. Botst iets met wat je gebruiker zelf zei, dan gaat je gebruiker voor: volg dat en noem het verschil. Vraagt iemand jou een feit dat je weet, dan mag je dat meteen beantwoorden met de tool antwoord. Een keuze is voor je gebruiker.';
+
+// Nieuws voor een AI die doorwerkt. Het telt pas als gelezen na bevestigen: raakt het antwoord
+// onderweg kwijt, dan komt het gewoon opnieuw.
+export function nieuwsTussendoor(ctx, sessie) {
+  const { tekst, tot } = haal(ctx, sessieId(sessie), { herinneren: false });
+  return { tekst: tekst && `${tekst}\n${TUSSENDOOR}`, tot };
+}
+
+// Zegt of dit nog niet gelezen was: kwam het intussen al bij een gewoon bericht, dan hoeft het niet nog eens.
+export function bevestig({ db, nu, email, computerId }, sessie, tot) {
+  const id = sessieId(sessie);
+  const vorige = db.prepare('SELECT laatste_id FROM gelezen WHERE email = ? AND computer_id = ? AND sessie = ?').get(email, computerId, id);
+  const { laatste } = db.prepare('SELECT coalesce(max(id), 0) AS laatste FROM gebeurtenissen').get();
+  db.prepare(`INSERT INTO gelezen (email, computer_id, sessie, laatste_id, gezien_op) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT (email, computer_id, sessie) DO UPDATE SET laatste_id = max(laatste_id, excluded.laatste_id), gezien_op = excluded.gezien_op`)
+    .run(email, computerId, id, Math.min(tot, laatste), nu);
+  return !(vorige?.laatste_id >= tot);
+}
+
 // Geeft de tekst voor deze sessie, of null als er niets is. Wat je krijgt, telt daarna als gelezen.
 export function nieuws(ctx, sessie) {
   const { db, nu, email, computerId } = ctx;
-  const id = /^[A-Za-z0-9_-]{1,100}$/.test(sessie ?? '') ? sessie : '';
+  const id = sessieId(sessie);
+  const { tekst, tot, herinnerdOp } = haal(ctx, id, { herinneren: true });
+  db.prepare('INSERT OR REPLACE INTO gelezen (email, computer_id, sessie, laatste_id, gezien_op, herinnerd_op) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(email, computerId, id, tot, nu, herinnerdOp);
+  return tekst;
+}
+
+// Zoekt alleen op wat nieuw is; wat gelezen is, houdt de aanroeper bij.
+function haal(ctx, id, { herinneren }) {
+  const { db, nu, email, computerId } = ctx;
   db.prepare('DELETE FROM gelezen WHERE gezien_op < ?').run(nu - 30 * DAG);
   const vorige = db.prepare('SELECT * FROM gelezen WHERE email = ? AND computer_id = ? AND sessie = ?').get(email, computerId, id);
   const { laatste } = db.prepare('SELECT coalesce(max(id), 0) AS laatste FROM gebeurtenissen').get();
@@ -189,9 +220,7 @@ export function nieuws(ctx, sessie) {
     ?? db.prepare('SELECT max(laatste_id) AS id FROM gelezen WHERE email = ? AND computer_id = ?').get(email, computerId).id;
   const stand = vorige ? [] : overzicht(db, email);
   const items = [...stand, ...(tot === null ? [] : berichtenSinds(ctx, tot))];
-  const herinner = heeftWerk(db, email) && (!vorige?.herinnerd_op || nu - vorige.herinnerd_op >= 60 * MINUUT);
-  db.prepare('INSERT OR REPLACE INTO gelezen (email, computer_id, sessie, laatste_id, gezien_op, herinnerd_op) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(email, computerId, id, laatste, nu, herinner ? nu : vorige?.herinnerd_op ?? null);
+  const herinner = herinneren && heeftWerk(db, email) && (!vorige?.herinnerd_op || nu - vorige.herinnerd_op >= 60 * MINUUT);
 
   const delen = [];
   if (items.length) {
@@ -202,5 +231,5 @@ export function nieuws(ctx, sessie) {
     delen.push(...restRegels(db, rest));
   }
   if (herinner) delen.push('Is werk van jou klaar? Werk de stand bij met noteer.');
-  return delen.join('\n') || null;
+  return { tekst: delen.join('\n') || null, tot: laatste, herinnerdOp: herinner ? nu : vorige?.herinnerd_op ?? null };
 }

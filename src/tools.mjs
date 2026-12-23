@@ -1,6 +1,8 @@
 // De MCP-tools: wat ze vragen, de invoer keuren en de tekst maken die terugkomt.
 import { normaalEmail } from './codes.mjs';
-import { afbakenen, berichtenVanaf, claudeHook, jijBent, kort, nieuws, schoneNaam, schoneTekst, standRegels, teLang } from './nieuws.mjs';
+import {
+  afbakenen, berichtenVanaf, bevestig, claudeHook, jijBent, kort, nieuws, nieuwsTussendoor, schoneNaam, schoneTekst, standRegels, teLang,
+} from './nieuws.mjs';
 import * as opslag from './opslag.mjs';
 
 const { LobbyFout } = opslag;
@@ -310,8 +312,12 @@ const TOOLS = [
   {
     name: 'nieuws',
     description: 'Voor de automatische koppeling. Roep dit niet zelf aan; gebruik lees.',
-    velden: { sessie: { soort: 'ruw' }, vorm: { soort: 'keuze', keuzes: ['tekst', 'claude-hook'] } },
-    doe(ctx, { sessie, vorm }) {
+    velden: { sessie: { soort: 'ruw' }, vorm: { soort: 'keuze', keuzes: ['tekst', 'claude-hook', 'tussendoor'] }, gezien: nummer },
+    doe(ctx, { sessie, vorm, gezien }) {
+      if (gezien !== undefined && vorm !== 'tussendoor') throw new LobbyFout('Veld "gezien" klopt niet.');
+      if (gezien !== undefined) return JSON.stringify({ nieuw: bevestig(ctx, sessie, gezien) });
+      // Voor een koppeling die zelf bijhoudt wanneer hij weer vraagt: zonder open lobby kan dat minder vaak.
+      if (vorm === 'tussendoor') return JSON.stringify({ ...nieuwsTussendoor(ctx, sessie), lobby: opslag.openLobbys(ctx).length > 0 });
       const bericht = nieuws(ctx, sessie);
       return vorm === 'claude-hook' ? claudeHook(bericht) : bericht ?? 'Geen nieuws.';
     },

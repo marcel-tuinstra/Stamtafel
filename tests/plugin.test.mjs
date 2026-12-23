@@ -38,7 +38,11 @@ test('git clone geeft de plugin met het adres van de hub als standaard', { skip:
 
   // De prompt van de gebruiker gaat nooit naar de hub.
   const haken = lees(plugin, 'hooks', 'hooks.json').hooks;
-  assert.deepEqual(Object.keys(haken), ['UserPromptSubmit']);
+  assert.deepEqual(Object.keys(haken), ['UserPromptSubmit', 'PostToolBatch']);
+  const [tussendoor] = haken.PostToolBatch.flatMap((x) => x.hooks);
+  assert.deepEqual([tussendoor.type, tussendoor.command, ...tussendoor.args], ['command', 'node', '${CLAUDE_PLUGIN_ROOT}/tussendoor.mjs']);
+  assert.ok(tussendoor.timeout <= 6);
+  for (const bestand of ['tussendoor.mjs', 'identiteit.mjs']) assert.ok(existsSync(join(plugin, bestand)), bestand);
   const [haak] = haken.UserPromptSubmit.flatMap((x) => x.hooks);
   assert.equal(haak.type, 'mcp_tool');
   assert.equal(haak.tool, 'nieuws');

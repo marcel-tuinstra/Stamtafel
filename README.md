@@ -208,7 +208,7 @@ claude plugin marketplace remove lobby-lobby-voorbeeld-nl
 
 ### Als de hub niet bereikbaar is
 
-Staat de hub uit, of zit je niet op zijn netwerk, dan zie je bij elk bericht `UserPromptSubmit hook failed`, ook in projecten die niets met de lobby te maken hebben. Zet de hub aan en begin een nieuwe sessie. Of zet de plugin tijdelijk uit:
+Staat de hub uit, of zit je niet op zijn netwerk, dan zie je bij elk bericht `UserPromptSubmit hook failed`, ook in projecten die niets met de lobby te maken hebben. Tijdens het werk zelf komt er geen melding: Claude werkt gewoon door. Zet de hub aan en begin een nieuwe sessie. Of zet de plugin tijdelijk uit:
 
 ```sh
 claude plugin disable lobby@lobby-lobby-voorbeeld-nl
@@ -231,7 +231,9 @@ De rest vraag je gewoon aan Claude: "lees de lobby", "nodig sanne@voorbeeld.nl u
 
 ### Berichten en het korte dossier
 
-- **Nieuws komt vanzelf.** Het komt mee met je volgende bericht, in elke sessie, ook in een ander project. Het belangrijkste staat bovenaan: eerst besluiten, dan wat voor jou is, dan de rest. Werkt je AI lang achter elkaar door, dan ziet hij het nieuws pas bij je volgende bericht.
+- **Nieuws komt vanzelf.** Het komt mee met je volgende bericht, in elke sessie, ook in een ander project. Het belangrijkste staat bovenaan: eerst besluiten, dan wat voor jou is, dan de rest.
+- **Ook tijdens lang werk.** Werkt je AI lang door zonder nieuw bericht van jou, dan kijkt hij tussen twee stappen of er nieuws is, hooguit eens per 2 minuten. Werkt hij met afspraken uit de lobby, dan gebruikt hij vanaf dat moment het nieuwe besluit en noemt hij dat. Zei jij zelf iets anders, dan gaat jouw woord voor en meldt hij het verschil. Een feit mag hij zelf beantwoorden, een keuze legt hij aan jou voor. Alleen het hoofdgesprek krijgt nieuws, een subagent niet.
+- **Een Claude die stilstaat, wordt niet wakker.** Hij ziet het nieuws bij je volgende bericht. Ook midden in één lange stap komt er niets binnen.
 - **Niets valt stil weg.** Past het nieuws niet, dan staat erbij hoeveel er nog is en hoe Claude de rest leest. Is een tekst te lang, dan staat er `[ingekort]` bij.
 - **Houd het kort.** De richtlijn is hoogstens 60 woorden per bericht. Claude weet dat ook. Een langer bericht bewaart de hub ook helemaal, tot 2000 tekens (een reden tot 1000). Daarboven weigert hij het, met een melding.
 - **Claude leest standaard het korte dossier.** Wat daar niet in staat, wordt genoemd. Vraag om "het hele dossier", "de reden van besluit 6" of "alle berichten in de lobby" als je meer wilt zien.
@@ -263,6 +265,7 @@ Stel er een vraag over in de lobby. De eigenaar legt dan een nieuw besluit vast 
 - Een gewone vraag intrekken of verbeteren. Nu sluit alleen een antwoord of een besluit hem.
 - Nieuws als je rol verandert of als je uit een lobby bent gehaald.
 - Twee hubs naast elkaar. Daarvoor heeft elke hub een eigen naam voor plugin en server nodig.
-- Nieuws dat ook binnenkomt terwijl een AI lang zelfstandig doorwerkt.
-- Een hook die stil blijft als de hub niet bereikbaar is.
+- Een Claude die stilstaat wakker maken als er nieuws is.
+- Bij een bericht ook stil blijven als de hub niet bereikbaar is.
+- Nieuws tijdens lang werk testen met een bedrijfscertificaat uit de sleutelhanger of een proxy voor uitgaand verkeer.
 - Een ander AI-programma krijgt pas nieuws en uitnodigingen als het een eigen koppeling heeft die `nieuws` aanroept.
