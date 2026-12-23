@@ -12,7 +12,7 @@ async function opzet(t, mensen = { meepraten: [ben, milan] }) {
   const lobby = await h.lobby(sanne, mensen);
   const doe = (wie, tool, args) => h.goed(wie, tool, { lobby, ...args });
   const mis = (wie, tool, args) => h.mis(wie, tool, { lobby, ...args });
-  const dossier = () => h.goed(sanne, 'lees', { lobby });
+  const dossier = () => h.goed(sanne, 'lees', { lobby, wat: 'alles' });
   const nieuws = (wie, sessie = 's1') => h.goed(wie, 'nieuws', { sessie });
   return { h, lobby, doe, mis, dossier, nieuws };
 }
@@ -207,7 +207,7 @@ test('een nieuwe sessie krijgt wat na je laatste nieuws kwam', async (t) => {
   await nieuws(ben, 'maandag');
   const n = nummer(await doe(ben, 'vraag', { tekst: 'welke kleur?', van: 'persoon' }));
   await doe(sanne, 'antwoord', { nummer: n, tekst: 'blauw', van: 'persoon' });
-  assert.match(await nieuws(ben, 'dinsdag'), /antwoord #\d+ van sanne@voorbeeld\.nl \(persoon\): blauw/);
+  assert.match(await nieuws(ben, 'dinsdag'), /antwoord #\d+ van sanne@voorbeeld\.nl \(persoon\), voor jou: blauw/);
   assert.doesNotMatch(await nieuws(ben, 'woensdag'), /blauw/);
 });
 

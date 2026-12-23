@@ -82,7 +82,7 @@ test('antwoord, besluit en een nieuwe uitnodiging komen door', async (t) => {
   await h.goed(milan, 'antwoord', { lobby, nummer: n, tekst: 'blauw', van: 'ai' });
   await h.goed(sanne, 'besluit', { lobby, tekst: 'groen', reden: 'leesbaar', van: 'persoon', vraag: n });
   const tekst = await nieuws(ben);
-  assert.match(tekst, /antwoord #\d+ van milan@voorbeeld\.nl \(ai\): blauw/);
+  assert.match(tekst, /antwoord #\d+ van milan@voorbeeld\.nl \(ai\), voor jou: blauw/);
   assert.match(tekst, /besluit #\d+ van sanne@voorbeeld\.nl \(persoon\): groen/);
 
   await h.goed(sanne, 'nodig_uit', { lobby, email: eva.email });
@@ -95,7 +95,7 @@ test('boven de grens: 20 berichten, de rest wordt gemeld', async (t) => {
   for (let i = 1; i <= 25; i++) await vraag(sanne, `v${i}`);
   const tekst = await nieuws(ben);
   assert.equal(tekst.match(/: vraag #/g)?.length, 20);
-  assert.match(tekst, /En nog 5 berichten\. Lees het dossier met lees\./);
+  assert.match(tekst, /En nog 5 berichten\. Lees ze met lees: lobby [a-z2-7]{8} vanaf \d+\./);
   assert.equal(await nieuws(ben), 'Geen nieuws.');
 });
 
@@ -106,7 +106,7 @@ test('lange berichten blijven binnen 4000 tekens en staan op één regel', async
   const tekst = await nieuws(ben);
   const { binnen } = afgebakend(tekst);
   assert.ok(binnen.length < 4500, `${binnen.length} tekens`);
-  for (const regel of binnen.split('\n').filter((r) => r.includes(': vraag #'))) assert.ok(regel.length < 450);
+  for (const regel of binnen.split('\n').filter((r) => r.includes(': vraag #'))) assert.ok(regel.length < 650);
   assert.match(tekst, /En nog \d+ berichten\./);
 });
 

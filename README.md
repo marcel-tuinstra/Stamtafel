@@ -1,6 +1,6 @@
 # Lobby-hub
 
-Met een lobby werken mensen en hun AI-programma's samen. Een lobby is een gedeeld dossier: het doel, wie wat doet, de afspraken, de open vragen en de besluiten.
+Met een lobby werken mensen en hun AI-programma's samen. Ze sturen elkaar korte berichten: een vraag, een antwoord, een besluit of een wijziging. Dat nieuws komt vanzelf aan. Ernaast staat een kort dossier: het doel, wie wat doet, de afspraken, de open vragen en de besluiten.
 
 Het bestaat uit twee delen:
 
@@ -220,14 +220,27 @@ Aanzetten gaat met `enable` in plaats van `disable`.
 | `/lobby:join` | Doe mee na een uitnodiging. |
 | `/lobby:vraag` | Stel een vraag aan iedereen of aan één persoon. |
 | `/lobby:besluit` | Leg een besluit vast, met de reden. Alleen de eigenaar kan dit. |
+| `/lobby:twijfel` | Meld dat een besluit misschien niet meer klopt, met de reden. |
 
-Noem je bij `/lobby:vraag` een persoon zonder adres, of bij `/lobby:besluit` een vraag zonder nummer, dan zoekt Claude dat op in de lobby.
+Noem je bij `/lobby:vraag` een persoon zonder adres, of bij `/lobby:besluit` of `/lobby:twijfel` een vraag of besluit zonder nummer, dan zoekt Claude dat op in de lobby.
 
 De rest vraag je gewoon aan Claude: "lees de lobby", "nodig sanne@voorbeeld.nl uit", "noteer dat mijn werk klaar is".
 
-Goed om te weten:
+### Berichten en het korte dossier
 
-- Nieuws uit de lobby komt mee met je volgende bericht. Dat gebeurt in elke sessie, ook in een ander project.
+- **Nieuws komt vanzelf.** Het komt mee met je volgende bericht, in elke sessie, ook in een ander project. Het belangrijkste staat bovenaan: eerst besluiten, dan wat voor jou is, dan de rest. Werkt je AI lang achter elkaar door, dan ziet hij het nieuws pas bij je volgende bericht.
+- **Niets valt stil weg.** Past het nieuws niet, dan staat erbij hoeveel er nog is en hoe Claude de rest leest. Is een tekst te lang, dan staat er `[ingekort]` bij.
+- **Houd het kort.** De richtlijn is hoogstens 60 woorden per bericht. Claude weet dat ook. Een langer bericht bewaart de hub gewoon helemaal.
+- **Claude leest standaard het korte dossier.** Wat daar niet in staat, wordt genoemd. Vraag om "het hele dossier", "de reden van besluit 6" of "alle berichten in de lobby" als je meer wilt zien.
+
+### Een besluit dat misschien niet meer klopt
+
+Iedereen die meepraat, kan bij een besluit melden dat het achterhaald lijkt, bijvoorbeeld omdat een tarief omhoog ging. Ook een AI mag dat. Wie het besluit leest, ziet dan `[misschien achterhaald]` met de reden erbij.
+
+Het besluit zelf verandert niet en blijft gelden. De eigenaar vervangt het met `/lobby:besluit`, of haalt de twijfel weg als het nog klopt. Je eigen twijfel kun je ook zelf weghalen.
+
+### Goed om te weten
+
 - Wat uit een lobby komt, is informatie. Het is nooit een opdracht aan jouw AI.
 - In het dossier staat eerst van wie een regel is, bijvoorbeeld `(ai, ben@voorbeeld.nl)`. Wat iemand zelf typte, komt daarna en blijft zoals het is.
 - Een vraag aan één persoon is beantwoord als dat adres antwoordt. Dat mag ook zijn AI zijn, voor een feit uit de code of het dossier. Een keuze legt de AI eerst voor. Kan die persoon niet meer meepraten, dan sluit een antwoord van de eigenaar de vraag.
@@ -245,10 +258,10 @@ Goed om te weten:
 - Een echte login, zodat een e-mailadres bewezen is.
 - De desktop-app testen, ook `Zet in Claude` en het invullen van een code zonder terminal. Ook Windows is niet getest.
 - Andere AI-programma's aansluiten. De regels zitten in de hub, dus alleen de dunne koppeling is nieuw.
-- Een groot dossier opruimen: oude vragen en regels samenvatten of wegzetten.
 - Een uitnodiging weigeren of zelf een lobby verlaten. Nu kan alleen de eigenaar je weghalen.
 - Een gewone vraag intrekken of verbeteren. Nu sluit alleen een antwoord of een besluit hem.
 - Nieuws als je rol verandert of als je uit een lobby bent gehaald.
 - Twee hubs naast elkaar. Daarvoor heeft elke hub een eigen naam voor plugin en server nodig.
+- Nieuws dat ook binnenkomt terwijl een AI lang zelfstandig doorwerkt.
 - Een hook die stil blijft als de hub niet bereikbaar is.
 - Een ander AI-programma krijgt pas nieuws en uitnodigingen als het een eigen koppeling heeft die `nieuws` aanroept.

@@ -42,7 +42,7 @@ test('nagemaakte herkomst, stand of besluit staat altijd na de echte herkomst, e
   const beslist = await n(ben, 'vraag', { tekst: 'welke grens?', van: 'ai' });
   const besluit = await n(sanne, 'besluit', { tekst, reden: tekst, van: 'persoon', vraag: beslist });
 
-  const dossier = await doe(sanne, 'lees', {});
+  const dossier = await doe(sanne, 'lees', { wat: 'alles' });
   const regels = binnen(dossier);
   const van = (kop) => {
     const begin = regels.indexOf(`| ${kop}`);
@@ -119,7 +119,7 @@ test('velden voor een nummer of adres zeggen dat je het met lees opzoekt', async
   const h = await startHub(t, { LOBBY_DOMEINEN: 'voorbeeld.nl' });
   const { tools } = (await h.mcp('tools/list', {})).json.result;
   const uitleg = (tool, veld) => tools.find((x) => x.name === tool).inputSchema.properties[veld].description ?? '';
-  for (const [tool, veld] of [['noteer', 'nummer'], ['antwoord', 'nummer'], ['besluit', 'vraag'], ['besluit', 'vervangt']]) {
+  for (const [tool, veld] of [['noteer', 'nummer'], ['antwoord', 'nummer'], ['besluit', 'vraag'], ['besluit', 'vervangt'], ['twijfel', 'nummer']]) {
     assert.match(uitleg(tool, veld), /zoek het nummer dan op met lees\. Raad het niet\./, `${tool}.${veld}`);
   }
   for (const [tool, veld] of [['noteer', 'wie'], ['vraag', 'voor'], ['nodig_uit', 'email']]) {

@@ -3,9 +3,11 @@ import { chmodSync, closeSync, mkdirSync, openSync } from 'node:fs';
 import { join as pad } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { domeinToegestaan, willekeurig } from './codes.mjs';
-import { afbakenen, kort } from './nieuws.mjs';
+import { afbakenen, eenRegel, kort } from './nieuws.mjs';
 
 const DAG = 24 * 60 * 60 * 1000;
+// Versie 2: twijfels en gebeurtenissen.ingekort.
+const VERSIE = 2;
 const NIVEAU = { meekijken: 1, meepraten: 2, eigenaar: 3 };
 
 export class LobbyFout extends Error {
@@ -57,10 +59,17 @@ CREATE TABLE IF NOT EXISTS antwoorden (
   tekst TEXT NOT NULL, van TEXT NOT NULL CHECK (van IN ('persoon', 'ai')),
   door TEXT NOT NULL, gemaakt_op INTEGER NOT NULL
 ) STRICT;
+CREATE TABLE IF NOT EXISTS twijfels (
+  id INTEGER PRIMARY KEY, lobby_id TEXT NOT NULL REFERENCES lobbys, besluit_nummer INTEGER NOT NULL,
+  tekst TEXT NOT NULL, van TEXT NOT NULL CHECK (van IN ('persoon', 'ai')),
+  door TEXT NOT NULL, gemaakt_op INTEGER NOT NULL,
+  weg_tekst TEXT, weg_van TEXT CHECK (weg_van IN ('persoon', 'ai')), weg_door TEXT, weg_op INTEGER
+) STRICT;
+CREATE INDEX IF NOT EXISTS twijfels_besluit ON twijfels (lobby_id, besluit_nummer);
 CREATE TABLE IF NOT EXISTS gebeurtenissen (
   id INTEGER PRIMARY KEY AUTOINCREMENT, lobby_id TEXT NOT NULL REFERENCES lobbys, soort TEXT NOT NULL,
   nummer INTEGER, tekst TEXT, van TEXT, door TEXT NOT NULL, computer_id TEXT NOT NULL,
-  voor_email TEXT, op INTEGER NOT NULL
+  voor_email TEXT, op INTEGER NOT NULL, ingekort INTEGER NOT NULL DEFAULT 0 CHECK (ingekort IN (0, 1))
 ) STRICT;
 CREATE INDEX IF NOT EXISTS gebeurtenissen_lobby ON gebeurtenissen (lobby_id, id);
 CREATE TABLE IF NOT EXISTS gelezen (
@@ -96,12 +105,19 @@ export function openOpslag(map) {
   }
   const db = new DatabaseSync(bestand);
   db.exec('PRAGMA busy_timeout = 5000');
-  if (db.prepare('PRAGMA user_version').get().user_version > 1) {
+  if (db.prepare('PRAGMA user_version').get().user_version > VERSIE) {
     db.close();
     throw new Error('De database is van een nieuwere versie van de hub. Werk de hub bij.');
   }
   db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL');
-  transactie(db, () => db.exec(`${SCHEMA}; PRAGMA user_version = 1`));
+  transactie(db, () => {
+    // Pas in de transactie kijken: twee processen kunnen de database tegelijk openen.
+    if (db.prepare('PRAGMA user_version').get().user_version === 1) {
+      db.exec(`ALTER TABLE gebeurtenissen ADD COLUMN ingekort INTEGER NOT NULL DEFAULT 0 CHECK (ingekort IN (0, 1));
+        UPDATE gebeurtenissen SET ingekort = 1 WHERE tekst LIKE '%…%'`);
+    }
+    db.exec(`${SCHEMA}; PRAGMA user_version = ${VERSIE}`);
+  });
   return db;
 }
 
@@ -127,6 +143,8 @@ const mijnLobbys = ({ db, email }) => db.prepare(`SELECT l.id, l.naam, l.eigenaa
   FROM deelnemers d JOIN lobbys l ON l.id = d.lobby_id WHERE d.email = ? ORDER BY l.gemaakt_op, l.rowid`).all(email);
 
 export const openLobbys = (ctx) => mijnLobbys(ctx).filter((l) => l.status === 'open' && l.deelname === 'actief');
+
+export const heeftUitnodiging = (ctx) => mijnLobbys(ctx).some((l) => l.status === 'open' && l.deelname === 'uitgenodigd');
 
 // Namen komen van anderen, dus de lijst staat binnen de afbakening.
 const opsomming = (lobbys) => afbakenen(lobbys.map((l) => `"${l.naam}" (${l.id}), eigenaar ${l.eigenaar}${
@@ -183,13 +201,17 @@ function eisDeelnemer({ db }, lobby, email) {
   if (rij.rol === 'meekijken') fout(`${email} kijkt alleen mee en kan dit niet oppakken.`);
 }
 
-function gebeurtenis(ctx, lobbyId, { soort, nummer = null, tekst = null, van = null, voorEmail = null }) {
-  ctx.db.prepare(`INSERT INTO gebeurtenissen (lobby_id, soort, nummer, tekst, van, door, computer_id, voor_email, op)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(lobbyId, soort, nummer, tekst && kort(tekst, 300), van, ctx.email, ctx.computerId, voorEmail, ctx.nu);
+// De hub zet zijn eigen woorden in voorop en erbij. Alleen de vrije tekst ertussen wordt korter, en dat onthouden we.
+function gebeurtenis(ctx, lobbyId, { soort, nummer = null, tekst = null, voorop = '', erbij = '', van = null, voorEmail = null }) {
+  const ruimte = 500 - voorop.length - erbij.length;
+  const heel = tekst === null ? null : eenRegel(tekst);
+  ctx.db.prepare(`INSERT INTO gebeurtenissen (lobby_id, soort, nummer, tekst, van, door, computer_id, voor_email, op, ingekort)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(lobbyId, soort, nummer, heel === null ? null : `${voorop}${kort(heel, ruimte)}${erbij}`, van, ctx.email, ctx.computerId, voorEmail, ctx.nu,
+      Number(heel !== null && [...heel].length > ruimte));
 }
 
-function nieuweRegel(ctx, lobby, { soort, tekst, van, melding, ...rest }) {
+function nieuweRegel(ctx, lobby, { soort, tekst, van, erbij, ...rest }) {
   const { db, nu, email } = ctx;
   // De laatste 100 regels zijn voor de eigenaar: een ander mag de lobby niet voor hem op slot zetten.
   const max = lobby.eigenaar === email ? 500 : 400;
@@ -203,7 +225,7 @@ function nieuweRegel(ctx, lobby, { soort, tekst, van, melding, ...rest }) {
   const kolommen = Object.keys(rij);
   db.prepare(`INSERT INTO regels (${kolommen.join(', ')}) VALUES (${kolommen.map((k) => `:${k}`).join(', ')})`).run(rij);
   const voorop = rij.aanname ? 'aanname: ' : rij.stand ? `[${rij.stand}] ` : '';
-  gebeurtenis(ctx, lobby.id, { soort, nummer, van, voorEmail: rij.wie ?? rij.voor, tekst: melding ?? `${voorop}${tekst}` });
+  gebeurtenis(ctx, lobby.id, { soort, nummer, van, voorEmail: rij.wie ?? rij.voor, tekst, voorop, erbij });
   return nummer;
 }
 
@@ -336,8 +358,8 @@ export function noteer(ctx, velden) {
     vervallen = :vervallen, gewijzigd_op = :nu WHERE lobby_id = :lobby AND nummer = :nummer`)
     .run({ ...nieuw, nu: ctx.nu, lobby: lobby.id, nummer });
   // De stand vóór de vrije tekst, anders is die na te maken.
-  const melding = `${nieuw.vervallen ? 'vervallen: ' : ''}${nieuw.stand ? `[${nieuw.stand}] ` : ''}${kort(nieuw.tekst, 250)}`;
-  gebeurtenis(ctx, lobby.id, { soort: regel.soort, nummer, van, voorEmail: nieuw.wie, tekst: melding });
+  const voorop = `${nieuw.vervallen ? 'vervallen: ' : andereTekst ? 'gewijzigd: ' : ''}${nieuw.stand ? `[${nieuw.stand}] ` : ''}`;
+  gebeurtenis(ctx, lobby.id, { soort: regel.soort, nummer, van, voorEmail: nieuw.wie ?? regel.voor, tekst: nieuw.tekst, voorop });
   return { uitkomst: 'bijgewerkt', nummer };
 }
 
@@ -368,7 +390,8 @@ export function antwoord(ctx, { lobby: verwijzing, nummer, tekst, van }) {
     .run(lobby.id, nummer, tekst, van, email, nu);
   const sluit = !regel.aanname && (!wacht || wacht === email);
   if (sluit) db.prepare("UPDATE regels SET status = 'beantwoord', gewijzigd_op = ? WHERE lobby_id = ? AND nummer = ?").run(nu, lobby.id, nummer);
-  gebeurtenis(ctx, lobby.id, { soort: 'antwoord', nummer, tekst, van });
+  // Een antwoord is vooral nieuws voor wie de vraag stelde.
+  gebeurtenis(ctx, lobby.id, { soort: 'antwoord', nummer, tekst, van, voorEmail: regel.gemaakt_door === email ? null : regel.gemaakt_door });
   return { nummer, aanname: regel.aanname === 1, wachtOp: !sluit && regel.status === 'open' ? wacht : null };
 }
 
@@ -390,7 +413,7 @@ export function besluit(ctx, { lobby: verwijzing, tekst, reden, van, vraag: vraa
   const erbij = [bij !== null && `bij #${bij}`, oud && `vervangt #${vervangt}`, heropend !== null && `#${heropend} staat weer open`]
     .filter(Boolean).join(', ');
   const nummer = nieuweRegel(ctx, lobby, {
-    soort: 'besluit', tekst, van, reden, vraag_nummer: bij, melding: erbij ? `${kort(tekst, 200)} (${erbij})` : undefined,
+    soort: 'besluit', tekst, van, reden, vraag_nummer: bij, erbij: erbij && ` (${erbij})`,
   });
   const zet = db.prepare('UPDATE regels SET status = ?, gewijzigd_op = ? WHERE lobby_id = ? AND nummer = ?');
   if (bij !== null) zet.run('besloten', nu, lobby.id, bij);
@@ -399,6 +422,34 @@ export function besluit(ctx, { lobby: verwijzing, tekst, reden, van, vraag: vraa
     if (heropend !== null) zet.run('open', nu, lobby.id, heropend);
   }
   return nummer;
+}
+
+// Een twijfel verandert niets aan het besluit zelf: vervangen kan alleen de eigenaar, met besluit.
+export function twijfel(ctx, { lobby: verwijzing, nummer, reden, van, vervallen = false }) {
+  const { db, nu, email } = ctx;
+  const lobby = voorSchrijven(ctx, verwijzing, 'meepraten');
+  const regel = zoekSoort(ctx, lobby, nummer, 'besluit');
+  if (regel.vervallen) fout(`Besluit #${nummer} geldt niet meer.`);
+  if (vervallen) {
+    // De twijfel van een ander haalt alleen de eigenaar zelf weg, niet zijn AI.
+    const alle = lobby.rol === 'eigenaar' && van === 'persoon';
+    const { changes } = db.prepare(`UPDATE twijfels SET weg_tekst = :reden, weg_van = :van, weg_door = :email, weg_op = :nu
+      WHERE lobby_id = :lobby AND besluit_nummer = :nummer AND weg_op IS NULL AND (door = :email OR :alle = 1)`)
+      .run({ reden, van, email, nu, lobby: lobby.id, nummer, alle: Number(alle) });
+    if (!changes) fout(`Er staat geen twijfel van jou bij besluit #${nummer}.`);
+  } else {
+    const eigen = db.prepare(`SELECT count(*) AS alle, count(*) FILTER (WHERE weg_op IS NULL) AS open FROM twijfels
+      WHERE lobby_id = ? AND besluit_nummer = ? AND door = ?`).get(lobby.id, nummer, email);
+    if (eigen.open) fout(`Je hebt al twijfel gemeld bij besluit #${nummer}.`);
+    if (eigen.alle >= 20) fout(`Je hebt al 20 keer twijfel gemeld bij besluit #${nummer}.`);
+    db.prepare('INSERT INTO twijfels (lobby_id, besluit_nummer, tekst, van, door, gemaakt_op) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(lobby.id, nummer, reden, van, email, nu);
+  }
+  gebeurtenis(ctx, lobby.id, {
+    soort: 'twijfel', nummer, van, tekst: reden, voorop: vervallen ? 'vervallen: ' : '',
+    voorEmail: lobby.eigenaar === email ? null : lobby.eigenaar,
+  });
+  return { nummer, vervallen };
 }
 
 export function sluit(ctx, { lobby: verwijzing }) {
@@ -414,6 +465,8 @@ export function leesDossier(ctx, lobby) {
   return {
     regels: db.prepare('SELECT * FROM regels WHERE lobby_id = ? AND vervallen = 0 ORDER BY nummer').all(lobby.id),
     antwoorden: db.prepare('SELECT * FROM antwoorden WHERE lobby_id = ? ORDER BY id').all(lobby.id),
+    twijfels: db.prepare('SELECT * FROM twijfels WHERE lobby_id = ? AND weg_op IS NULL ORDER BY id').all(lobby.id),
+    vervallen: db.prepare('SELECT nummer FROM regels WHERE lobby_id = ? AND vervallen = 1 ORDER BY nummer').all(lobby.id).map((r) => r.nummer),
     deelnemers: db.prepare("SELECT * FROM deelnemers WHERE lobby_id = ? ORDER BY rol <> 'eigenaar', email").all(lobby.id),
   };
 }
@@ -427,5 +480,9 @@ export function leesRegel(ctx, lobby, nummer) {
     antwoorden: ctx.db.prepare('SELECT * FROM antwoorden WHERE lobby_id = ? AND vraag_nummer = ? ORDER BY id').all(lobby.id, nummer),
     besluiten: ctx.db.prepare("SELECT * FROM regels WHERE lobby_id = ? AND soort = 'besluit' AND vraag_nummer = ? AND vervallen = 0")
       .all(lobby.id, nummer),
+    // Bij het besluit zelf ook wat is weggehaald; bij de vraag alleen wat er nog staat.
+    twijfels: ctx.db.prepare(`SELECT t.* FROM twijfels t JOIN regels r ON r.lobby_id = t.lobby_id AND r.nummer = t.besluit_nummer
+      WHERE t.lobby_id = :lobby AND (r.nummer = :nummer OR (r.vraag_nummer = :nummer AND r.vervallen = 0 AND t.weg_op IS NULL)) ORDER BY t.id`)
+      .all({ lobby: lobby.id, nummer }),
   };
 }

@@ -11,7 +11,7 @@ async function opzet(t) {
   const lobby = await h.lobby(sanne, { meepraten: [ben, milan] });
   const doe = (wie, tool, args) => h.goed(wie, tool, { lobby, ...args });
   const mis = (wie, tool, args) => h.mis(wie, tool, { lobby, ...args });
-  const dossier = () => h.goed(sanne, 'lees', { lobby });
+  const dossier = () => h.goed(sanne, 'lees', { lobby, wat: 'alles' });
   return { h, lobby, doe, mis, dossier };
 }
 
