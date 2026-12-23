@@ -87,7 +87,7 @@ test('een vraag voor één persoon sluit alleen een antwoord van dat adres, ook 
     assert.equal(await doe(ben, 'antwoord', { nummer: n, tekst: 'nee', van: vanBen }), `Antwoord bij #${n} bewaard.`);
     assert.ok(!(await open()).includes(vraag), vanBen);
     assert.ok(sectie(await dossier(), 'Beantwoord').includes(
-      `| #${n} (persoon, sanne@voorbeeld.nl) ${vraag}\n|   -> (${vanBen}, ben@voorbeeld.nl) nee`));
+      `| #${n} (persoon, sanne@voorbeeld.nl) voor ben@voorbeeld.nl: ${vraag}\n|   -> (${vanBen}, ben@voorbeeld.nl) nee\n|   nog 4, lees #${n}`));
   }
 });
 
@@ -124,7 +124,7 @@ test('een later antwoord van een ander verdringt dat van de gevraagde persoon ni
   await doe(milan, 'antwoord', { nummer: n, tekst: 'ja hoor', van: 'ai' });
   await doe(sanne, 'antwoord', { nummer: n, tekst: 'genoteerd', van: 'persoon' });
   assert.equal(sectie(await dossier(), 'Beantwoord'),
-    `| #${n} (persoon, sanne@voorbeeld.nl) mag de database leeg?\n|   -> (persoon, ben@voorbeeld.nl) nee`);
+    `| #${n} (persoon, sanne@voorbeeld.nl) voor ben@voorbeeld.nl: mag de database leeg?\n|   -> (persoon, ben@voorbeeld.nl) nee\n|   nog 2, lees #${n}`);
 });
 
 test('komt dezelfde stand twee keer langs, dan staat de laatste onderaan', async (t) => {
@@ -211,14 +211,14 @@ test('een nieuwe sessie krijgt wat na je laatste nieuws kwam', async (t) => {
   assert.doesNotMatch(await nieuws(ben, 'woensdag'), /blauw/);
 });
 
-test('een besluit in het nieuws zegt wat het afsluit, vervangt en weer opent', async (t) => {
+test('een besluit in het nieuws zegt wat het afsluit en vervangt', async (t) => {
   const { doe, nieuws } = await opzet(t);
   await nieuws(ben);
   const een = nummer(await doe(sanne, 'vraag', { tekst: 'een?', van: 'ai' }));
   const twee = nummer(await doe(sanne, 'vraag', { tekst: 'twee?', van: 'ai' }));
   const oud = nummer(await doe(sanne, 'besluit', { tekst: 'ja', reden: 'r', van: 'persoon', vraag: een }));
   await doe(sanne, 'besluit', { tekst: 'nee', reden: 'r', van: 'persoon', vraag: twee, vervangt: oud });
-  assert.match(await nieuws(ben), new RegExp(`nee \\(bij #${twee}, vervangt #${oud}, #${een} staat weer open\\)`));
+  assert.match(await nieuws(ben), new RegExp(`nee \\(bij #${twee}, vervangt #${oud}\\)`));
 });
 
 test('na de tiende beantwoorde vraag blijven de oudere te vinden', async (t) => {

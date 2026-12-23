@@ -22,7 +22,6 @@ const aanroepen = (lobby) => [
   ['vraag', { lobby, tekst: 'x', van: 'ai' }],
   ['antwoord', { lobby, nummer: 1, tekst: 'x', van: 'ai' }],
   ['noteer', { lobby, soort: 'verdeling', tekst: 'x', van: 'ai' }],
-  ['twijfel', { lobby, nummer: 1, reden: 'x', van: 'ai' }],
   ['besluit', { lobby, tekst: 'x', reden: 'y', van: 'persoon' }],
   ['nodig_uit', { lobby, email: 'eva@voorbeeld.nl' }],
   ['sluit', { lobby }],
@@ -50,7 +49,7 @@ test('een lobby met dezelfde naam starten verraadt niets', async (t) => {
 test('uitgenodigd: alleen naam en eigenaar tot join', async (t) => {
   const { h, lobby } = await opzet(t);
   const nogNiet = 'Fout: Je bent uitgenodigd, maar doet nog niet mee. Gebruik eerst join.';
-  for (const [tool, args] of aanroepen(lobby).filter(([tool]) => ['lees', 'vraag', 'antwoord', 'noteer', 'twijfel'].includes(tool))) {
+  for (const [tool, args] of aanroepen(lobby).filter(([tool]) => ['lees', 'vraag', 'antwoord', 'noteer'].includes(tool))) {
     assert.equal(await h.mis(noor, tool, args), nogNiet, tool);
   }
   for (const [tool, args] of aanroepen(lobby).filter(([tool]) => ['besluit', 'nodig_uit', 'sluit'].includes(tool))) {
@@ -65,7 +64,7 @@ test('uitgenodigd: alleen naam en eigenaar tot join', async (t) => {
 test('meekijken leest alleen', async (t) => {
   const { h, lobby } = await opzet(t);
   assert.ok((await h.goed(milan, 'lees', { lobby })).includes(GEHEIM));
-  for (const [tool, args] of aanroepen(lobby).filter(([tool]) => ['vraag', 'antwoord', 'noteer', 'twijfel'].includes(tool))) {
+  for (const [tool, args] of aanroepen(lobby).filter(([tool]) => ['vraag', 'antwoord', 'noteer'].includes(tool))) {
     assert.equal(await h.mis(milan, tool, args), KIJKT, tool);
   }
   assert.equal(await h.mis(milan, 'noteer', { lobby, soort: 'aanname', tekst: 'x', van: 'ai' }), KIJKT);

@@ -61,11 +61,7 @@ function overzicht(db, email) {
     const werk = db.prepare(`SELECT nummer, stand FROM regels WHERE lobby_id = ? AND soort = 'verdeling'
       AND wie = ? AND stand <> 'klaar' AND vervallen = 0 ORDER BY nummer`).all(l.id, email);
     const jouw = werk.length ? ` Jouw werk: ${nummers(werk, (r) => `#${r.nummer} [${r.stand}]`)}.` : '';
-    const twijfel = db.prepare(`SELECT DISTINCT t.besluit_nummer AS nummer FROM twijfels t
-      JOIN regels r ON r.lobby_id = t.lobby_id AND r.nummer = t.besluit_nummer AND r.vervallen = 0
-      WHERE t.lobby_id = ? AND t.weg_op IS NULL ORDER BY t.besluit_nummer`).all(l.id);
-    const achterhaald = twijfel.length ? ` Misschien achterhaald: ${nummers(twijfel, (r) => `#${r.nummer}`)}.` : '';
-    return { rang: RANG.stand, tekst: `Lobby "${l.naam}" (${l.id}), jouw rol: ${l.rol}. Open vragen: ${vragen.alle}, voor jou: ${vragen.mij}.${achterhaald}${jouw}` };
+    return { rang: RANG.stand, tekst: `Lobby "${l.naam}" (${l.id}), jouw rol: ${l.rol}. Open vragen: ${vragen.alle}, voor jou: ${vragen.mij}.${jouw}` };
   });
   const gevraagd = lobbys.filter((l) => l.status === 'uitgenodigd')
     .map((l) => ({ rang: RANG.uitnodiging, tekst: uitnodiging(l), afzender: l.eigenaar }));
@@ -81,13 +77,12 @@ export const standRegels = (db, email) => [jijBent(email), ...overzicht(db, emai
 // Eén bericht, zonder de naam van de lobby. Wat de hub zegt, staat vóór de vrije tekst.
 function berichtTekst(g, email) {
   if (g.soort === 'meedoen' || g.soort === 'gesloten') return `${g.soort} door ${g.door}`;
-  const wat = g.soort === 'twijfel' ? 'twijfel bij besluit' : g.soort;
   const voor = g.voor_email ? `, voor ${g.voor_email === email ? 'jou' : g.voor_email}` : '';
-  return `${wat} #${g.nummer} van ${g.door} (${g.van})${voor}${g.ingekort ? ' [ingekort]' : ''}: ${g.tekst}`;
+  return `${g.soort} #${g.nummer} van ${g.door} (${g.van})${voor}${g.ingekort ? ' [ingekort]' : ''}: ${g.tekst}`;
 }
 
 function rangVan(g, email) {
-  if (['besluit', 'twijfel', 'gesloten'].includes(g.soort)) return RANG.besluit;
+  if (g.soort === 'besluit' || g.soort === 'gesloten') return RANG.besluit;
   return g.voor_email === email ? RANG.voorJou : RANG.gewoon;
 }
 
@@ -109,7 +104,7 @@ function berichtenSinds({ db, email, computerId }, sinds) {
   });
 }
 
-const INGEKORT = '[ingekort]: lees de hele tekst met lees en nummer.';
+const INGEKORT = '[ingekort]: lees met nummer geeft de hele tekst zoals die nu is.';
 
 // Alle berichten van één lobby vanaf een volgnummer, ook je eigen. Zo is terug te lezen wat niet in het nieuws paste.
 export function berichtenVanaf({ db, email }, lobby, vanaf) {

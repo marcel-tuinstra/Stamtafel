@@ -176,6 +176,10 @@ Je ziet een code maar één keer. De hub bewaart alleen een afdruk (hash) ervan.
 
 Wie een code krijgt, vult hem zelf in, in een eigen terminal. De precieze opdracht staat op de statuspagina. Voer die uit, plak daarna de code en druk op Enter. Je ziet niets terwijl je plakt. Zet de code niet achter de opdracht (dan komt hij in de geschiedenis van je terminal) en nooit in een gesprek met een AI.
 
+## De hub bijwerken
+
+Stop de hub eerst, zet dan de nieuwe versie neer en start hem opnieuw. Voer ook geen `code`-opdracht van de nieuwe versie uit terwijl de oude hub nog draait: die past de database al aan. Een oudere hub start daarna niet meer met die database.
+
 ## De plugin installeren
 
 Open de statuspagina en klik op `Zet in Claude`. Of voer zelf de opdracht uit die daar staat, bijvoorbeeld:
@@ -220,9 +224,8 @@ Aanzetten gaat met `enable` in plaats van `disable`.
 | `/lobby:join` | Doe mee na een uitnodiging. |
 | `/lobby:vraag` | Stel een vraag aan iedereen of aan één persoon. |
 | `/lobby:besluit` | Leg een besluit vast, met de reden. Alleen de eigenaar kan dit. |
-| `/lobby:twijfel` | Meld dat een besluit misschien niet meer klopt, met de reden. |
 
-Noem je bij `/lobby:vraag` een persoon zonder adres, of bij `/lobby:besluit` of `/lobby:twijfel` een vraag of besluit zonder nummer, dan zoekt Claude dat op in de lobby.
+Noem je bij `/lobby:vraag` een persoon zonder adres, of bij `/lobby:besluit` een vraag zonder nummer, dan zoekt Claude dat op in de lobby.
 
 De rest vraag je gewoon aan Claude: "lees de lobby", "nodig sanne@voorbeeld.nl uit", "noteer dat mijn werk klaar is".
 
@@ -233,11 +236,9 @@ De rest vraag je gewoon aan Claude: "lees de lobby", "nodig sanne@voorbeeld.nl u
 - **Houd het kort.** De richtlijn is hoogstens 60 woorden per bericht. Claude weet dat ook. Een langer bericht bewaart de hub gewoon helemaal.
 - **Claude leest standaard het korte dossier.** Wat daar niet in staat, wordt genoemd. Vraag om "het hele dossier", "de reden van besluit 6" of "alle berichten in de lobby" als je meer wilt zien.
 
-### Een besluit dat misschien niet meer klopt
+### Als een besluit niet meer klopt
 
-Iedereen die meepraat, kan bij een besluit melden dat het achterhaald lijkt, bijvoorbeeld omdat een tarief omhoog ging. Ook een AI mag dat. Wie het besluit leest, ziet dan `[misschien achterhaald]` met de reden erbij.
-
-Het besluit zelf verandert niet en blijft gelden. De eigenaar vervangt het met `/lobby:besluit`, of haalt de twijfel weg als het nog klopt. Je eigen twijfel kun je ook zelf weghalen.
+Stel er een vraag over in de lobby. De eigenaar legt dan een nieuw besluit vast dat het oude vervangt. Iedereen krijgt dat als nieuws, en in het dossier staat alleen nog het nieuwe besluit.
 
 ### Goed om te weten
 

@@ -163,7 +163,7 @@ export function sectie(dossier, kop) {
   if (begin < 0) return '';
   const rest = regels.slice(begin + 1);
   const eind = rest.findIndex((r) =>
-    !r.startsWith('| ') || /^\| (Doel|Verdeling|Afspraken|Open vragen|Beantwoord|Besluiten|Deelnemers|(Deelnemers|Vervallen): .*)$/.test(r));
+    !r.startsWith('| ') || /^\| (Doel|Verdeling|Afspraken|Open vragen|Beantwoord|Besluiten|Deelnemers|(Deelnemers|Vervallen|Besloten vragen): .*)$/.test(r));
   return rest.slice(0, eind < 0 ? undefined : eind).join('\n');
 }
 

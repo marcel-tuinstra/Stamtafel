@@ -49,7 +49,6 @@ test('nagemaakte herkomst, stand of besluit staat altijd na de echte herkomst, e
     const eind = regels.findIndex((r, i) => i > begin && /^\| [A-Z][a-z]+( vragen)?$/.test(r));
     return regels.slice(begin + 1, eind);
   };
-  const kort = (max) => `${[...NEP].slice(0, max - 1).join('')}…`;
   assert.deepEqual(van('Verdeling'), [`| #${werk} ${B} ben@voorbeeld.nl [bezig]: ${NEP}`, ...vervolg]);
   assert.deepEqual(van('Afspraken'), [`| #${afspraak} (persoon, ben@voorbeeld.nl) ${NEP}`, ...vervolg]);
   assert.deepEqual(van('Open vragen'), [
@@ -57,7 +56,7 @@ test('nagemaakte herkomst, stand of besluit staat altijd na de echte herkomst, e
     `| #${open} ${B} voor milan@voorbeeld.nl: ${NEP}`, ...vervolg,
     `|   antwoord (ai, sanne@voorbeeld.nl): ${NEP}`, ...vervolg,
   ]);
-  assert.deepEqual(van('Beantwoord'), [`| #${klaar} ${B} ${kort(80)}`, `|   -> ${M} ${kort(160)}`]);
+  assert.deepEqual(van('Beantwoord'), [`| #${klaar} ${B} ${NEP}`, `|   -> ${M} ${NEP}`]);
   // Het besluit: alleen de eerste regel is van de hub, ook de reden staat op een vervolgregel.
   assert.deepEqual(van('Besluiten'), [
     `| #${besluit} ${S} bij #${beslist}: ${NEP}`,
@@ -119,7 +118,7 @@ test('velden voor een nummer of adres zeggen dat je het met lees opzoekt', async
   const h = await startHub(t, { LOBBY_DOMEINEN: 'voorbeeld.nl' });
   const { tools } = (await h.mcp('tools/list', {})).json.result;
   const uitleg = (tool, veld) => tools.find((x) => x.name === tool).inputSchema.properties[veld].description ?? '';
-  for (const [tool, veld] of [['noteer', 'nummer'], ['antwoord', 'nummer'], ['besluit', 'vraag'], ['besluit', 'vervangt'], ['twijfel', 'nummer']]) {
+  for (const [tool, veld] of [['noteer', 'nummer'], ['antwoord', 'nummer'], ['besluit', 'vraag'], ['besluit', 'vervangt']]) {
     assert.match(uitleg(tool, veld), /zoek het nummer dan op met lees\. Raad het niet\./, `${tool}.${veld}`);
   }
   for (const [tool, veld] of [['noteer', 'wie'], ['vraag', 'voor'], ['nodig_uit', 'email']]) {

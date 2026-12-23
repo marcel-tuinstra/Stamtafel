@@ -44,7 +44,7 @@ test('een bericht van 60 woorden komt heel aan, een langer bericht zegt dat het 
     'Vraag #3 staat open.\nDit zijn 200 woorden, en alles is bewaard. Houd je volgende bericht op hoogstens 60 woorden.');
   const tweede = await nieuws(ben);
   assert.match(tweede, /vraag #3 van sanne@voorbeeld\.nl \(ai\) \[ingekort\]: woord0 .*…$/m);
-  assert.match(tweede, /^\[ingekort\]: lees de hele tekst met lees en nummer\.$/m);
+  assert.match(tweede, /^\[ingekort\]: lees met nummer geeft de hele tekst zoals die nu is\.$/m);
   assert.match(await doe(ben, 'lees', {}), /^\| #3 \(ai, sanne@voorbeeld\.nl\) \[ingekort\] woord0 .*…$/m);
   assert.ok((await doe(ben, 'lees', { nummer: 3 })).includes(lang));
 });
@@ -103,7 +103,11 @@ test('ook lobby\'s en uitnodigingen die niet passen worden genoemd en zijn op te
   assert.equal(lijst.match(/\| Uitnodiging: /g).length, 5);
   // Wie alleen uitnodigingen heeft, krijgt die ook te zien.
   assert.equal((await h.goed(eva, 'lees', {})).match(/\| Uitnodiging: /g).length, 5);
-  assert.equal(await h.mis(persoon('noor'), 'lees', { wat: 'lobbys' }), 'Fout: Je zit nog niet in een lobby.');
+  const noor = persoon('noor');
+  assert.equal(await h.mis(noor, 'lees', { wat: 'lobbys' }), 'Fout: Je zit nog niet in een lobby.');
+  const dicht = await h.lobby(noor, { naam: 'dicht' });
+  await h.goed(noor, 'sluit', {});
+  assert.match(await h.mis(noor, 'lees', { wat: 'lobbys' }), new RegExp(`Je hebt geen open lobby[\\s\\S]*${dicht}`));
 });
 
 test('heel veel eigen werk verdringt het nieuws niet', async (t) => {
@@ -152,7 +156,7 @@ test('het korte dossier noemt wat er niet bij staat', async (t) => {
   for (const deel of ['het ontwerp', 'blauw', 'eerste antwoord', 'geheime reden', '| Vervallen: #7. Lees met nummer.']) assert.ok(alles.includes(deel), deel);
 });
 
-test('een groot dossier blijft kort: de oudere nummers staan eronder, vragen voor jou gaan voor', async (t) => {
+test('een groot dossier blijft kort: de oudere nummers staan eronder, vragen en werk voor jou gaan voor', async (t) => {
   const { doe } = await opzet(t);
   await doe(sanne, 'vraag', { tekst: 'oude vraag aan ben', voor: ben.email, van: 'ai' });
   for (let i = 0; i < 20; i++) await doe(sanne, 'vraag', { tekst: `vraag ${i}`, van: 'ai' });
@@ -162,74 +166,60 @@ test('een groot dossier blijft kort: de oudere nummers staan eronder, vragen voo
   assert.match(vanBen[0], /oude vraag aan ben/);
   assert.equal(vanBen[15], '| Nog 6: #3, #4, #5, #6, #7, #8.');
   assert.equal((await open(milan))[15], '| Nog 6: #2, #3, #4, #5, #6, #7.');
+
+  const taak = nummer(await doe(ben, 'noteer', { soort: 'verdeling', tekst: 'oude taak van ben', van: 'ai' }));
+  for (let i = 0; i < 16; i++) await doe(sanne, 'noteer', { soort: 'verdeling', tekst: `taak ${i}`, van: 'ai' });
+  assert.match(sectie(await doe(ben, 'lees', {}), 'Verdeling'), /oude taak van ben/);
+  assert.match(sectie(await doe(milan, 'lees', {}), 'Verdeling'), new RegExp(`Nog 2: #${taak}, #${taak + 1}\\.$`));
 });
 
-test('iedereen die meepraat kan een besluit als achterhaald melden, en het besluit verandert niet', async (t) => {
-  const { h, lobby, doe, mis, nieuws } = await opzet(t);
-  await doe(sanne, 'nodig_uit', { email: eva.email, rol: 'meekijken' });
-  await h.goed(eva, 'join', { lobby });
-  const vraag = nummer(await doe(ben, 'vraag', { tekst: 'wat kost reistijd?', van: 'ai' }));
-  const n = nummer(await doe(sanne, 'besluit', { tekst: 'reistijd kost 55 euro', reden: 'dat is het tarief', van: 'persoon', vraag }));
-  await nieuws(sanne);
-  await nieuws(milan);
-  const melding = { nummer: n, reden: 'het tarief is nu 60 euro', van: 'ai' };
-  assert.equal(await mis(eva, 'twijfel', melding), 'Fout: Je kijkt mee in deze lobby. Alleen wie meepraat, kan dit.');
-  assert.equal(await mis(ben, 'twijfel', { nummer: n, van: 'ai' }), 'Fout: Veld "reden" ontbreekt.');
-  assert.equal(await mis(ben, 'twijfel', { ...melding, nummer: vraag }), `Fout: Nummer #${vraag} is geen besluit.`);
-  assert.equal(await doe(ben, 'twijfel', melding), `Twijfel bij besluit #${n} gemeld. Het besluit blijft gelden tot de eigenaar het vervangt.`);
-  assert.equal(await mis(ben, 'twijfel', melding), `Fout: Je hebt al twijfel gemeld bij besluit #${n}.`);
+test('een besluit dat niet meer klopt: vraag erover, nieuw besluit, en de ander ziet alleen nog het nieuwe', async (t) => {
+  const { doe, nieuws } = await opzet(t);
+  const eerste = nummer(await doe(ben, 'vraag', { tekst: 'wat kost reistijd?', van: 'ai' }));
+  const oud = nummer(await doe(sanne, 'besluit', { tekst: 'reistijd kost 55 euro', reden: 'het tarief', van: 'persoon', vraag: eerste }));
+  for (const wie of [sanne, ben, milan]) await nieuws(wie);
 
-  const kop = `#${n} (persoon, sanne@voorbeeld.nl) [misschien achterhaald] bij #${vraag}: reistijd kost 55 euro`;
-  const reden = '  twijfel (ai, ben@voorbeeld.nl): het tarief is nu 60 euro';
-  // Iedereen ziet het, op elke manier van lezen.
-  for (const wie of [sanne, ben, milan, eva]) {
-    assert.equal(sectie(await doe(wie, 'lees', {}), 'Besluiten'), `| ${kop}\n| ${reden}`);
-    for (const args of [{ wat: 'alles' }, { nummer: n }]) {
-      assert.ok((await doe(wie, 'lees', args)).includes(`| ${kop}. Reden: dat is het tarief.\n| ${reden}`));
+  const over = nummer(await doe(ben, 'vraag', { tekst: `klopt #${oud} nog? het tarief is nu 60 euro`, voor: sanne.email, van: 'ai' }));
+  assert.ok((await nieuws(sanne)).includes(`vraag #${over} van ben@voorbeeld.nl (ai), voor jou: klopt #${oud} nog?`));
+  // Alleen een vraag stellen verandert niets aan het besluit.
+  assert.match(sectie(await doe(milan, 'lees', {}), 'Besluiten'), /55 euro/);
+
+  const nieuw = nummer(await doe(sanne, 'besluit', { tekst: 'reistijd kost 60 euro', reden: 'nieuw tarief', van: 'persoon', vraag: over, vervangt: oud }));
+  for (const wie of [ben, milan]) {
+    const bericht = await nieuws(wie);
+    assert.match(bericht, new RegExp(`besluit #${nieuw} van sanne@voorbeeld\\.nl \\(persoon\\): reistijd kost 60 euro \\(bij #${over}, vervangt #${oud}\\)`));
+    for (const args of [{}, { wat: 'alles' }]) {
+      const dossier = await doe(wie, 'lees', args);
+      assert.match(sectie(dossier, 'Besluiten'), new RegExp(`^\\| #${nieuw} \\(persoon, sanne@voorbeeld\\.nl\\) bij #${over}: reistijd kost 60 euro[^\\n]*$`));
+      assert.doesNotMatch(dossier, /55 euro/);
+      assert.equal(sectie(dossier, 'Open vragen'), '', 'ook de eerste vraag blijft besloten');
     }
-    assert.ok((await doe(wie, 'lees', { nummer: vraag })).includes(`|   besluit ${kop}. Reden: dat is het tarief.\n|   ${reden}`));
   }
-  assert.ok((await nieuws(sanne)).includes(`twijfel bij besluit #${n} van ben@voorbeeld.nl (ai), voor jou: het tarief is nu 60 euro`));
-  assert.ok((await nieuws(milan)).includes(`twijfel bij besluit #${n} van ben@voorbeeld.nl (ai), voor sanne@voorbeeld.nl: het tarief`));
-  assert.ok((await nieuws(milan, 'later')).includes(`Misschien achterhaald: #${n}.`));
-
-  // Vervangen gaat zoals altijd, en alleen door de eigenaar.
-  const nieuw = { tekst: 'reistijd kost 60 euro', reden: 'nieuw tarief', van: 'persoon', vervangt: n };
-  assert.equal(await mis(ben, 'besluit', nieuw), 'Fout: Alleen de eigenaar van de lobby kan dit.');
-  await doe(sanne, 'besluit', nieuw);
-  assert.doesNotMatch(await doe(ben, 'lees', {}), /achterhaald|55 euro/);
-  assert.doesNotMatch(await nieuws(milan, 'nog later'), /achterhaald/);
-  assert.ok((await doe(ben, 'lees', { nummer: n })).includes(reden));
-  assert.equal(await mis(milan, 'twijfel', melding), `Fout: Besluit #${n} geldt niet meer.`);
+  // De eerste vraag en het oude besluit wijzen naar het besluit dat nu geldt, ook na nog een vervanging.
+  const laatste = nummer(await doe(sanne, 'besluit', { tekst: 'reistijd kost 65 euro', reden: 'index', van: 'persoon', vervangt: nieuw }));
+  for (const n of [eerste, over, oud, nieuw]) {
+    const uit = await doe(ben, 'lees', { nummer: n });
+    assert.deepEqual(uit.match(/^\|   besluit #\d+/gm), [`|   besluit #${laatste}`]);
+  }
+  assert.doesNotMatch(await doe(ben, 'lees', { nummer: laatste }), /  besluit #/);
+  assert.match(await doe(ben, 'lees', { nummer: oud }), /\[vervallen\].*55 euro/);
 });
 
-test('twijfel weghalen: je eigen, of als eigenaar zelf alles, en het blijft terug te lezen', async (t) => {
-  const { doe, mis, nieuws } = await opzet(t);
-  const n = nummer(await doe(sanne, 'besluit', { tekst: 'grens 36 uur', reden: 'r', van: 'persoon' }));
-  const geen = `Fout: Er staat geen twijfel van jou bij besluit #${n}.`;
-  const weg = (reden, van = 'persoon') => ({ nummer: n, reden, van, vervallen: true });
-  await doe(ben, 'twijfel', { nummer: n, reden: 'van ben', van: 'ai' });
-  await doe(milan, 'twijfel', { nummer: n, reden: 'van milan', van: 'ai' });
-  await nieuws(ben);
-  // Een ander, en de AI van de eigenaar, kunnen niet bij de twijfel van ben.
-  assert.equal(await mis(sanne, 'twijfel', weg('x', 'ai')), geen);
-  assert.equal(await doe(milan, 'twijfel', weg('ik las het verkeerd', 'ai')), `Twijfel bij besluit #${n} is weg.`);
-  assert.equal(await mis(milan, 'twijfel', weg('x')), geen);
-  const nog = await doe(milan, 'lees', {});
-  assert.ok(nog.includes('[misschien achterhaald]') && nog.includes('van ben') && !nog.includes('van milan'));
-  await doe(sanne, 'twijfel', weg('nagevraagd, klopt nog'));
-  assert.doesNotMatch(await doe(milan, 'lees', {}), /achterhaald|van ben/);
-  assert.match(await nieuws(ben), /twijfel bij besluit #\d+ van sanne@voorbeeld\.nl \(persoon\): vervallen: nagevraagd, klopt nog/);
-  const los = await doe(ben, 'lees', { nummer: n });
-  assert.ok(los.includes('|   twijfel (ai, ben@voorbeeld.nl) [vervallen]: van ben\n|     weggehaald (persoon, sanne@voorbeeld.nl): nagevraagd, klopt nog'), los);
-  assert.ok(!los.includes('achterhaald'));
-  for (let i = 1; i < 20; i++) {
-    await doe(ben, 'twijfel', { nummer: n, reden: `${i}`, van: 'ai' });
-    await doe(ben, 'twijfel', weg('toch niet', 'ai'));
-  }
-  assert.equal(await mis(ben, 'twijfel', { nummer: n, reden: 'x', van: 'ai' }), `Fout: Je hebt al 20 keer twijfel gemeld bij besluit #${n}.`);
-  await doe(sanne, 'sluit', {});
-  assert.equal(await mis(milan, 'twijfel', { nummer: n, reden: 'x', van: 'ai' }), 'Fout: Deze lobby is gesloten.');
+test('ook het hele dossier zegt wat is ingekort en wat er niet bij staat', async (t) => {
+  const { doe } = await opzet(t);
+  const n = nummer(await doe(ben, 'vraag', { tekst: 'wanneer?', van: 'ai' }));
+  await doe(milan, 'antwoord', { nummer: n, tekst: 'eerste antwoord', van: 'ai' });
+  await doe(sanne, 'antwoord', { nummer: n, tekst: `${woorden(50)} maar niet op zondag`, van: 'ai' });
+  const lang = nummer(await doe(ben, 'vraag', { tekst: 'en lang?', van: 'ai' }));
+  await doe(sanne, 'antwoord', { nummer: lang, tekst: woorden(150), van: 'ai' });
+  const beslist = nummer(await doe(ben, 'vraag', { tekst: 'grens?', van: 'ai' }));
+  await doe(milan, 'antwoord', { nummer: beslist, tekst: 'advies', van: 'ai' });
+  await doe(sanne, 'besluit', { tekst: '36 uur', reden: 'r', van: 'persoon', vraag: beslist });
+  const alles = await doe(ben, 'lees', { wat: 'alles' });
+  assert.match(alles, new RegExp(`maar niet op zondag\\n\\|   nog 1, lees #${n}\\n`));
+  assert.match(alles, /-> \(ai, sanne@voorbeeld\.nl\) \[ingekort\] woord0 /);
+  assert.ok(alles.includes(`| Besloten vragen: #${beslist}. Lees met nummer.`));
+  assert.ok((await doe(ben, 'lees', {})).includes('Niet getoond: 2 beantwoorde vragen, 1 besloten vraag.'));
 });
 
 test('een gewijzigde tekst is in het nieuws te herkennen', async (t) => {
@@ -244,7 +234,7 @@ test('een database van versie 1 werkt door, met wat erin stond', (t) => {
   const map = tijdelijk(t);
   openOpslag(map).close();
   const oud = new DatabaseSync(join(map, 'lobby.db'));
-  oud.exec(`DROP TABLE twijfels; ALTER TABLE gebeurtenissen DROP COLUMN ingekort; PRAGMA user_version = 1;
+  oud.exec(`ALTER TABLE gebeurtenissen DROP COLUMN ingekort; ALTER TABLE regels DROP COLUMN vervangt; PRAGMA user_version = 1;
     INSERT INTO lobbys VALUES ('aaaaaaaa', 'oud', 'ben@voorbeeld.nl', 'open', 2, 1);
     INSERT INTO gebeurtenissen (lobby_id, soort, nummer, tekst, van, door, computer_id, op) VALUES
       ('aaaaaaaa', 'doel', 1, 'heel', 'ai', 'ben@voorbeeld.nl', 'x', 1), ('aaaaaaaa', 'vraag', 2, 'afgekapt…', 'ai', 'ben@voorbeeld.nl', 'x', 1)`);
@@ -253,7 +243,7 @@ test('een database van versie 1 werkt door, met wat erin stond', (t) => {
     const db = openOpslag(map);
     assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
     assert.deepEqual(db.prepare('SELECT ingekort FROM gebeurtenissen ORDER BY id').all().map((r) => r.ingekort), [0, 1]);
-    assert.equal(db.prepare('SELECT count(*) AS n FROM twijfels').get().n, 0);
+    assert.doesNotThrow(() => db.prepare('SELECT vervangt FROM regels').all());
     db.close();
   }
 });

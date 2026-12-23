@@ -6,7 +6,7 @@ import { domeinToegestaan, willekeurig } from './codes.mjs';
 import { afbakenen, eenRegel, kort } from './nieuws.mjs';
 
 const DAG = 24 * 60 * 60 * 1000;
-// Versie 2: twijfels en gebeurtenissen.ingekort.
+// Versie 2: gebeurtenissen.ingekort en regels.vervangt.
 const VERSIE = 2;
 const NIVEAU = { meekijken: 1, meepraten: 2, eigenaar: 3 };
 
@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS regels (
   wie TEXT, stand TEXT CHECK (stand IN ('te doen', 'bezig', 'klaar')),
   voor TEXT, aanname INTEGER NOT NULL DEFAULT 0 CHECK (aanname IN (0, 1)),
   status TEXT CHECK (status IN ('open', 'beantwoord', 'besloten')),
-  reden TEXT, vraag_nummer INTEGER,
+  reden TEXT, vraag_nummer INTEGER, vervangt INTEGER,
   PRIMARY KEY (lobby_id, nummer),
   CHECK (soort <> 'afspraak' OR van = 'persoon'),
   CHECK (soort <> 'besluit' OR (van = 'persoon' AND length(coalesce(reden, '')) > 0)),
@@ -59,13 +59,6 @@ CREATE TABLE IF NOT EXISTS antwoorden (
   tekst TEXT NOT NULL, van TEXT NOT NULL CHECK (van IN ('persoon', 'ai')),
   door TEXT NOT NULL, gemaakt_op INTEGER NOT NULL
 ) STRICT;
-CREATE TABLE IF NOT EXISTS twijfels (
-  id INTEGER PRIMARY KEY, lobby_id TEXT NOT NULL REFERENCES lobbys, besluit_nummer INTEGER NOT NULL,
-  tekst TEXT NOT NULL, van TEXT NOT NULL CHECK (van IN ('persoon', 'ai')),
-  door TEXT NOT NULL, gemaakt_op INTEGER NOT NULL,
-  weg_tekst TEXT, weg_van TEXT CHECK (weg_van IN ('persoon', 'ai')), weg_door TEXT, weg_op INTEGER
-) STRICT;
-CREATE INDEX IF NOT EXISTS twijfels_besluit ON twijfels (lobby_id, besluit_nummer);
 CREATE TABLE IF NOT EXISTS gebeurtenissen (
   id INTEGER PRIMARY KEY AUTOINCREMENT, lobby_id TEXT NOT NULL REFERENCES lobbys, soort TEXT NOT NULL,
   nummer INTEGER, tekst TEXT, van TEXT, door TEXT NOT NULL, computer_id TEXT NOT NULL,
@@ -114,6 +107,7 @@ export function openOpslag(map) {
     // Pas in de transactie kijken: twee processen kunnen de database tegelijk openen.
     if (db.prepare('PRAGMA user_version').get().user_version === 1) {
       db.exec(`ALTER TABLE gebeurtenissen ADD COLUMN ingekort INTEGER NOT NULL DEFAULT 0 CHECK (ingekort IN (0, 1));
+        ALTER TABLE regels ADD COLUMN vervangt INTEGER;
         UPDATE gebeurtenissen SET ingekort = 1 WHERE tekst LIKE '%…%'`);
     }
     db.exec(`${SCHEMA}; PRAGMA user_version = ${VERSIE}`);
@@ -220,7 +214,7 @@ function nieuweRegel(ctx, lobby, { soort, tekst, van, erbij, ...rest }) {
     .get(lobby.id);
   const rij = {
     lobby_id: lobby.id, nummer, soort, tekst, van, door: email, gemaakt_door: email, gemaakt_op: nu, gewijzigd_op: nu,
-    wie: null, stand: null, voor: null, aanname: 0, status: null, reden: null, vraag_nummer: null, ...rest,
+    wie: null, stand: null, voor: null, aanname: 0, status: null, reden: null, vraag_nummer: null, vervangt: null, ...rest,
   };
   const kolommen = Object.keys(rij);
   db.prepare(`INSERT INTO regels (${kolommen.join(', ')}) VALUES (${kolommen.map((k) => `:${k}`).join(', ')})`).run(rij);
@@ -407,49 +401,15 @@ export function besluit(ctx, { lobby: verwijzing, tekst, reden, van, vraag: vraa
     if (regel.vervallen) fout('Veld "vraag" klopt niet.');
     if (regel.status === 'besloten' && vraagNummer !== oud?.vraag_nummer) fout(`Vraag #${vraagNummer} is al besloten.`);
   }
-  // Gaat het nieuwe besluit over een andere vraag, dan staat de oude weer open.
-  const heropend = oud && oud.vraag_nummer !== bij ? oud.vraag_nummer : null;
   // Zonder dit ziet een ander in het nieuws niet wat er nu niet meer geldt.
-  const erbij = [bij !== null && `bij #${bij}`, oud && `vervangt #${vervangt}`, heropend !== null && `#${heropend} staat weer open`]
-    .filter(Boolean).join(', ');
+  const erbij = [bij !== null && `bij #${bij}`, oud && `vervangt #${vervangt}`].filter(Boolean).join(', ');
   const nummer = nieuweRegel(ctx, lobby, {
-    soort: 'besluit', tekst, van, reden, vraag_nummer: bij, erbij: erbij && ` (${erbij})`,
+    soort: 'besluit', tekst, van, reden, vraag_nummer: bij, vervangt: oud && vervangt, erbij: erbij && ` (${erbij})`,
   });
-  const zet = db.prepare('UPDATE regels SET status = ?, gewijzigd_op = ? WHERE lobby_id = ? AND nummer = ?');
-  if (bij !== null) zet.run('besloten', nu, lobby.id, bij);
-  if (oud) {
-    db.prepare('UPDATE regels SET vervallen = 1, gewijzigd_op = ? WHERE lobby_id = ? AND nummer = ?').run(nu, lobby.id, vervangt);
-    if (heropend !== null) zet.run('open', nu, lobby.id, heropend);
-  }
+  // De vraag bij het oude besluit blijft besloten: het nieuwe besluit geldt daar ook voor.
+  if (bij !== null) db.prepare("UPDATE regels SET status = 'besloten', gewijzigd_op = ? WHERE lobby_id = ? AND nummer = ?").run(nu, lobby.id, bij);
+  if (oud) db.prepare('UPDATE regels SET vervallen = 1, gewijzigd_op = ? WHERE lobby_id = ? AND nummer = ?').run(nu, lobby.id, vervangt);
   return nummer;
-}
-
-// Een twijfel verandert niets aan het besluit zelf: vervangen kan alleen de eigenaar, met besluit.
-export function twijfel(ctx, { lobby: verwijzing, nummer, reden, van, vervallen = false }) {
-  const { db, nu, email } = ctx;
-  const lobby = voorSchrijven(ctx, verwijzing, 'meepraten');
-  const regel = zoekSoort(ctx, lobby, nummer, 'besluit');
-  if (regel.vervallen) fout(`Besluit #${nummer} geldt niet meer.`);
-  if (vervallen) {
-    // De twijfel van een ander haalt alleen de eigenaar zelf weg, niet zijn AI.
-    const alle = lobby.rol === 'eigenaar' && van === 'persoon';
-    const { changes } = db.prepare(`UPDATE twijfels SET weg_tekst = :reden, weg_van = :van, weg_door = :email, weg_op = :nu
-      WHERE lobby_id = :lobby AND besluit_nummer = :nummer AND weg_op IS NULL AND (door = :email OR :alle = 1)`)
-      .run({ reden, van, email, nu, lobby: lobby.id, nummer, alle: Number(alle) });
-    if (!changes) fout(`Er staat geen twijfel van jou bij besluit #${nummer}.`);
-  } else {
-    const eigen = db.prepare(`SELECT count(*) AS alle, count(*) FILTER (WHERE weg_op IS NULL) AS open FROM twijfels
-      WHERE lobby_id = ? AND besluit_nummer = ? AND door = ?`).get(lobby.id, nummer, email);
-    if (eigen.open) fout(`Je hebt al twijfel gemeld bij besluit #${nummer}.`);
-    if (eigen.alle >= 20) fout(`Je hebt al 20 keer twijfel gemeld bij besluit #${nummer}.`);
-    db.prepare('INSERT INTO twijfels (lobby_id, besluit_nummer, tekst, van, door, gemaakt_op) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(lobby.id, nummer, reden, van, email, nu);
-  }
-  gebeurtenis(ctx, lobby.id, {
-    soort: 'twijfel', nummer, van, tekst: reden, voorop: vervallen ? 'vervallen: ' : '',
-    voorEmail: lobby.eigenaar === email ? null : lobby.eigenaar,
-  });
-  return { nummer, vervallen };
 }
 
 export function sluit(ctx, { lobby: verwijzing }) {
@@ -465,7 +425,6 @@ export function leesDossier(ctx, lobby) {
   return {
     regels: db.prepare('SELECT * FROM regels WHERE lobby_id = ? AND vervallen = 0 ORDER BY nummer').all(lobby.id),
     antwoorden: db.prepare('SELECT * FROM antwoorden WHERE lobby_id = ? ORDER BY id').all(lobby.id),
-    twijfels: db.prepare('SELECT * FROM twijfels WHERE lobby_id = ? AND weg_op IS NULL ORDER BY id').all(lobby.id),
     vervallen: db.prepare('SELECT nummer FROM regels WHERE lobby_id = ? AND vervallen = 1 ORDER BY nummer').all(lobby.id).map((r) => r.nummer),
     deelnemers: db.prepare("SELECT * FROM deelnemers WHERE lobby_id = ? ORDER BY rol <> 'eigenaar', email").all(lobby.id),
   };
@@ -478,11 +437,11 @@ export function leesRegel(ctx, lobby, nummer) {
   return {
     regel,
     antwoorden: ctx.db.prepare('SELECT * FROM antwoorden WHERE lobby_id = ? AND vraag_nummer = ? ORDER BY id').all(lobby.id, nummer),
-    besluiten: ctx.db.prepare("SELECT * FROM regels WHERE lobby_id = ? AND soort = 'besluit' AND vraag_nummer = ? AND vervallen = 0")
-      .all(lobby.id, nummer),
-    // Bij het besluit zelf ook wat is weggehaald; bij de vraag alleen wat er nog staat.
-    twijfels: ctx.db.prepare(`SELECT t.* FROM twijfels t JOIN regels r ON r.lobby_id = t.lobby_id AND r.nummer = t.besluit_nummer
-      WHERE t.lobby_id = :lobby AND (r.nummer = :nummer OR (r.vraag_nummer = :nummer AND r.vervallen = 0 AND t.weg_op IS NULL)) ORDER BY t.id`)
+    // Het besluit dat nu geldt, ook als het eerste besluit intussen vervangen is.
+    besluiten: ctx.db.prepare(`WITH RECURSIVE keten (nummer) AS (
+        SELECT nummer FROM regels WHERE lobby_id = :lobby AND soort = 'besluit' AND (vraag_nummer = :nummer OR nummer = :nummer)
+        UNION SELECT r.nummer FROM regels r JOIN keten k ON r.vervangt = k.nummer WHERE r.lobby_id = :lobby)
+      SELECT * FROM regels WHERE lobby_id = :lobby AND nummer IN (SELECT nummer FROM keten) AND nummer <> :nummer AND vervallen = 0`)
       .all({ lobby: lobby.id, nummer }),
   };
 }
