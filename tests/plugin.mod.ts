@@ -13,7 +13,9 @@ async function opzet($: any, on: any, { lobby = true, sleutel = true, noteer = '
   const s = {
     id: 's1', werk: false, van: ['sanne'], binnen: [] as string[], hubWeg: false, tot: 0, klad: '', drop: false, nieuws: '', tussendoor: '', reden: '',
     vragen: [] as any[], http: [] as any[], beurten: [] as string[], context: [] as any[], logs: [] as string[], toasts: [] as string[],
-    tools: [] as string[], keuzes: [] as string[], gevraagd: [] as any[], menu: { wie: 'ben', host: true, lobbys: [] as any[] }, meedoen: null as any, zelfHosten: false,
+    tools: [] as string[], keuzes: [] as string[], gevraagd: [] as any[], menu: { wie: 'ben', host: true, lobbys: [] as any[] }, meedoen: null as any, weiger: null as any,
+    // Wat de hub op /host zegt: eerst om een naam vragen.
+    host: (b: any) => (b.naam ? { ok: true, sleutel: 'x', wie: 'sanne', lobby: null } : { ok: false, reden: 'naam', tekst: '' }) as any,
     check: 'allow', menuElders: null as any,
     kast: new Map<string, any>(sleutel ? [[`sleutel ${HUB}`, { sleutel: 'lob_geheim' }]] : []), koppeling: undefined as any, afgehandeld: undefined as any, gesprek,
   }
@@ -39,7 +41,8 @@ async function opzet($: any, on: any, { lobby = true, sleutel = true, noteer = '
     const pad = e.url.slice(HUB.length)
     const body = e.init?.body ? JSON.parse(e.init.body) : null
     if (!e.url.startsWith(`${HUB}/`)) return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ result: { content: [{ type: 'text', text: JSON.stringify(s.menuElders) }] } }) } }
-    const uit = pad === '/status.json' ? { zelfHosten: s.zelfHosten } : pad === '/mcp' ? { result: rpc(body) } : s.meedoen(body)
+    if (s.weiger) return { value: { status: 403, ok: false, headers: {}, text: JSON.stringify(s.weiger) } }
+    const uit = pad === '/mcp' ? { result: rpc(body) } : pad === '/host' ? s.host(body) : s.meedoen(body)
     return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(uit) } }
   })
   on('fs.read', () => ({ value: JSON.stringify({ oauthAccount: { displayName: 'Sanne', fullName: 'Sanne de Vries', emailAddress: 'sanne@voorbeeld.nl' } }) }))
@@ -199,6 +202,8 @@ test('een lobby komt niet ongevraagd op de hub van een ander', async ($, on) => 
   const { s, tool } = await opzet($, on, { lobby: false, sleutel: false })
   s.kast.set('sleutel https://klant.voorbeeld.test', { sleutel: 'x' })
   s.menuElders = { wie: 'ben', host: true, lobbys: [] }
+  // Op de eigen hub mag het niet. Dan gaat het nog niet vanzelf naar de hub waar het wel mag.
+  s.host = () => ({ ok: false, reden: 'domein', tekst: 'VRAAG EEN COLLEGA' })
   s.keuzes = ['Toch niet']
   expect(await tool('lobby', { doe: 'starten', doel: 'intern plan' })).toContain('Er is niets veranderd.')
   expect(s.gevraagd[0]).toEqual(['Op welk adres mag deze lobby komen?', 'klant.voorbeeld.test', 'Toch niet'])
@@ -241,59 +246,101 @@ test('het menu: uitnodigingen eerst, hooguit vier keuzes, en wegklikken verander
   const l = (id: string, naam: string, uitgenodigd = false) => ({ id, naam, eigenaar: 'ben', rol: 'meepraten', uitgenodigd })
   s.menu.lobbys = [l('aaaaaaaa', 'Een'), l('bbbbbbbb', 'Twee'), l('cccccccc', 'Drie', true)]
   expect((await typ()).text).toContain('Er is niets veranderd.')
-  expect(s.gevraagd[0]).toEqual(['Wat wil je doen?', 'Meedoen: Drie', 'Andere lobby', 'Lobby starten', 'Meedoen met een link'])
-  s.keuzes = ['Andere lobby', 'Verder in: Twee']
+  expect(s.gevraagd[0]).toEqual(['Wat wil je doen?', 'Meedoen: Drie (van ben)', 'Verder in: Een (van ben)', 'Verder in: Twee (van ben)', 'Lobby starten of een link plakken'])
+  s.keuzes = ['Lobby starten of een link plakken', 'Lobby starten']
+  expect((await typ()).text).toBe('Waar gaat het over? Typ het in één zin.')
+  expect(s.gevraagd.at(-1)).toEqual(['Wat wil je doen?', 'Lobby starten', 'Meedoen met een link'])
+  s.keuzes = ['Verder in: Twee (van ben)']
   expect((await typ()).text).toBe('Deze chat hoort nu bij "Twee". Vraag je Claude gerust hoe het ervoor staat.')
   expect(s.koppeling.lobby).toBe('bbbbbbbb')
   // Nu het menu van een chat met een lobby.
+  s.keuzes = ['Andere lobby']
+  await typ()
+  expect(s.gevraagd.at(-1)).toEqual(['Wat wil je doen?', 'Meedoen: Drie (van ben)', 'Verder in: Een (van ben)', 'Lobby starten', 'Meedoen met een link'])
   s.keuzes = ['Stoppen in deze chat']
   expect((await typ()).text).toBe('Deze chat hoort niet meer bij de lobby. Verder gaan kan altijd met /lobby.')
   expect(s.koppeling).toBe(null)
-  s.keuzes = ['Meedoen: Drie']
+  expect(s.vragen.at(-1)).toEqual({ tool: 'nieuws', sessie: 's1', lobby: 'bbbbbbbb', vorm: 'wek', los: true })
+  s.keuzes = ['Meedoen: Drie (van ben)']
   await typ()
   expect(s.vragen.some((v) => v.tool === 'join' && v.lobby === 'cccccccc')).toBe(true)
 })
 
-test('hosten: de gast hoort waarom het niet kan, de host krijgt de link', async ($, on) => {
+test('het menu met veel lobby\'s: drie per venster, van wie, en waar je al bij zit achteraan', async ($, on) => {
+  const { s, typ } = await opzet($, on, { lobby: false })
+  const l = (n: number, extra = {}) => ({ id: `aaaaaaa${n}`, naam: `L${n}`, eigenaar: 'milan', rol: 'meepraten', uitgenodigd: false, andereChat: false, ...extra })
+  s.menu.lobbys = [l(1, { andereChat: true }), l(2, { rol: 'eigenaar', eigenaar: 'ben' }), l(3), l(4), l(5), l(6, { uitgenodigd: true })]
+  const meer = 'Meer lobby\'s, starten of een link plakken'
+  s.keuzes = [meer, 'Verder in: L1 (van milan, al open in een andere chat)']
+  await typ()
+  expect(s.gevraagd).toEqual([
+    ['Wat wil je doen?', 'Meedoen: L6 (van milan)', 'Verder in: L2 (van jou)', 'Verder in: L3 (van milan)', meer],
+    ['Wat wil je doen?', 'Verder in: L4 (van milan)', 'Verder in: L5 (van milan)', 'Verder in: L1 (van milan, al open in een andere chat)', 'Lobby starten of een link plakken'],
+  ])
+  expect(s.koppeling.lobby).toBe('aaaaaaa1')
+})
+
+test('installeren, /lobby, waar het over gaat, een naam, en dan de link', async ($, on) => {
   const { s, typ, tool } = await opzet($, on, { lobby: false, sleutel: false })
   s.keuzes = ['Lobby starten']
-  expect((await typ()).text).toContain('alleen met een hostlink')
-  s.kast.set(`sleutel ${HUB}`, { sleutel: 'x' })
-  s.keuzes = ['Lobby starten']
   const uit = await typ()
+  expect(s.gevraagd[0]).toEqual(['Wat wil je doen?', 'Lobby starten', 'Meedoen met een link'])
   expect(uit.text).toBe('Waar gaat het over? Typ het in één zin.')
   expect(uit.context[0]).toContain('starten')
+  expect(s.http).toHaveLength(0)
+  s.keuzes = ['Sanne']
   const gestart = await tool('lobby', { doe: 'starten', doel: 'de nieuwe folder', naam: 'Folder', van: 'persoon' })
   expect(gestart).toContain(LINK)
   expect(gestart).toContain('DE REGELS')
   expect(s.koppeling).toEqual({ hub: HUB, lobby: 'abcd2345', naam: 'Folder', sessie: 's1' })
-  s.menu.host = false
-  s.menu.lobbys = []
-  await tool('lobby', { doe: 'stoppen' })
-  s.gevraagd = []
-  await typ()
-  expect(s.gevraagd[0]).not.toContain('Lobby starten')
+  // Geen vraag over een e-mailadres, en het adres gaat nergens heen.
+  expect(s.gevraagd).toHaveLength(2)
+  expect(JSON.stringify(s.http)).not.toContain('voorbeeld.nl')
+  // De tweede keer is ook de naam niet meer nodig.
+  await tool('lobby', { doe: 'starten', doel: 'nog iets' })
+  expect(s.gevraagd).toHaveLength(2)
 })
 
-test('hosten in een besloten hub: het adres gaat pas mee na een ja', async ($, on) => {
+test('een hub met een domeinlijst: het adres gaat pas mee na een ja', async ($, on) => {
   const { s, tool } = await opzet($, on, { lobby: false, sleutel: false })
-  s.zelfHosten = true
-  s.meedoen = () => ({ ok: true, sleutel: 'x', wie: 'sanne', host: true, lobby: null })
-  s.keuzes = ['Nee']
+  s.host = (b: any) => (!b.email ? { ok: false, reden: 'email', tekst: '' } : !b.email.endsWith('@voorbeeld.nl') ? { ok: false, reden: 'domein', tekst: 'VRAAG EEN COLLEGA' }
+    : b.naam ? { ok: true, sleutel: 'x', wie: 'sanne', lobby: null } : { ok: false, reden: 'naam', tekst: '' })
+  s.keuzes = ['Liever niet']
   expect(await tool('lobby', { doe: 'starten', doel: 'folder' })).toContain('Er is niets veranderd.')
   expect(JSON.stringify(s.http)).not.toContain('voorbeeld.nl')
-  s.keuzes = ['Ja, geef door', 'Sanne']
+  // Een ander adres typen kan ook. Hoort dat er niet bij, dan zegt de hub wat iemand kan doen.
+  s.keuzes = ['sanne@elders.test']
+  expect(await tool('lobby', { doe: 'starten', doel: 'folder' })).toContain('VRAAG EEN COLLEGA')
+  s.keuzes = ['sanne@voorbeeld.nl', 'Sanne']
   expect(await tool('lobby', { doe: 'starten', doel: 'folder' })).toContain('gestart')
-  expect(JSON.stringify(s.http)).toContain('sanne@voorbeeld.nl')
 })
 
-test('vrije tekst achter /lobby gaat als beurt van de gebruiker naar Claude', async ($, on) => {
-  const { s, typ } = await opzet($, on, { lobby: false })
-  await typ('beginnen')
-  await typ('start een lobby over de folder')
-  expect(s.beurten).toHaveLength(2)
-  expect(s.beurten[1]).toContain('start een lobby over de folder')
+test('mag je netwerk niet, dan staat er waarom', async ($, on) => {
+  const { s, typ, tool } = await opzet($, on, { lobby: false, sleutel: false })
+  s.weiger = { ok: false, reden: 'ip', tekst: 'ANDER NETWERK' }
+  expect(await tool('lobby', { doe: 'starten', doel: 'folder' })).toBe('Niet gelukt: ANDER NETWERK')
+  expect((await typ(LINK)).text).toBe('ANDER NETWERK')
+})
+
+test('achter /lobby: in beeld alleen de eigen woorden, de aanwijzing gaat ongezien mee', async ($, on) => {
+  const { s, typ, mag } = await opzet($, on, { lobby: false, sleutel: false })
+  s.check = 'ask'
+  const uit = await typ('kleine schaakgame')
+  expect(s.beurten).toEqual(['kleine schaakgame'])
+  expect(uit.text).toBe(undefined)
+  expect(uit.context[0]).toContain('"doe":"starten"')
   expect(s.http).toHaveLength(0)
+  // Hij vroeg er zelf om, dus starten vraagt geen toestemming meer.
+  expect(await mag('mcp__lobby__lobby', { doe: 'starten', doel: 'kleine schaakgame' })).toBe('allow')
+})
+
+test('na Esc of met wekken uit zegt hij dat hij niet wakker wordt', async ($, on) => {
+  const { s, verder, tool } = await opzet($, on)
+  await verder(5)
+  expect(s.vragen.at(-1).kan).toBe(undefined)
+  await tool('wekken', { aan: false })
+  await verder(5)
+  expect(s.vragen.at(-1).kan).toBe(false)
 })
 
 test('hervatten houdt de lobby, een andere chat niet', async ($, on) => {
@@ -302,7 +349,10 @@ test('hervatten houdt de lobby, een andere chat niet', async ($, on) => {
   await mens()
   expect(s.context.at(-1)).toEqual(['NIEUWS'])
   // Een vertakte of geleegde chat: zelfde venster, ander gesprek.
+  // Zo doet Claude Code het echt: de koppeling is al gewist als het einde van de chat gemeld wordt.
+  s.koppeling = undefined
   await $.session.end({ reason: 'clear', sessionId: 's1', resume: {} })
+  expect(s.vragen.at(-1)).toEqual({ tool: 'nieuws', sessie: 's1', lobby: 'abcd2345', vorm: 'wek', los: true })
   s.id = 's2'
   const n = s.http.length
   await mens()
@@ -382,8 +432,11 @@ test('niet tijdens een beurt, en niet terwijl de gebruiker typt', async ($, on) 
   const { s, klaar, verder } = await opzet($, on)
   await $.turn.start({ turnId: 't' })
   s.tot = 5
-  await verder(30)
+  const n = s.vragen.length
+  await verder(60)
   expect(s.beurten).toHaveLength(0)
+  // Wel meldt hij zich af en toe, anders neemt een andere chat het over.
+  expect(s.vragen.slice(n).map((v) => v.vorm)).toEqual(['wek', 'wek'])
   await klaar()
   for (const klad of ['h', 'ha', 'hal', 'hall', 'hallo']) { s.klad = klad; await verder(5) }
   expect(s.beurten).toHaveLength(0)

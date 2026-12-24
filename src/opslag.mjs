@@ -2,7 +2,7 @@
 import { chmodSync, closeSync, mkdirSync, openSync } from 'node:fs';
 import { join as pad } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { BEZETTE_NAMEN, domeinToegestaan, willekeurig } from './namen.mjs';
+import { BEZETTE_NAMEN, willekeurig } from './namen.mjs';
 import { afbakenen, eenRegel, kort } from './nieuws.mjs';
 
 const DAG = 24 * 60 * 60 * 1000;
@@ -11,7 +11,8 @@ const DAG = 24 * 60 * 60 * 1000;
 const VERSIE = 4;
 const NIVEAU = { meekijken: 1, meepraten: 2, eigenaar: 3 };
 const LINK_TEKENS = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-export const STARTEN_MAG_NIET = 'Een lobby starten mag hier alleen met een hostlink van de beheerder. Plak die achter /lobby. Meedoen kan wel met een gewone uitnodiging.';
+// Alleen als de hub een lijst met e-maildomeinen heeft.
+export const STARTEN_MAG_NIET = 'Een lobby starten kan hier alleen met een e-mailadres van een bedrijf dat op de lijst staat. Vraag een collega met zo\'n adres om de lobby te starten en jou uit te nodigen. Meedoen met een uitnodiging kan altijd.';
 
 export class LobbyFout extends Error {
   name = 'LobbyFout';
@@ -71,7 +72,6 @@ CREATE TABLE IF NOT EXISTS gebeurtenissen (
   nummer INTEGER, tekst TEXT, van TEXT, door TEXT NOT NULL, computer_id TEXT NOT NULL,
   voor_email TEXT, op INTEGER NOT NULL, ingekort INTEGER NOT NULL DEFAULT 0 CHECK (ingekort IN (0, 1))
 ) STRICT;
-CREATE INDEX IF NOT EXISTS gebeurtenissen_lobby ON gebeurtenissen (lobby_id, id);
 CREATE TABLE IF NOT EXISTS gelezen (
   email TEXT NOT NULL, computer_id TEXT NOT NULL, sessie TEXT NOT NULL, lobby_id TEXT NOT NULL REFERENCES lobbys,
   laatste_id INTEGER NOT NULL, gezien_op INTEGER NOT NULL, herinnerd_op INTEGER,
@@ -79,7 +79,7 @@ CREATE TABLE IF NOT EXISTS gelezen (
 ) STRICT;
 CREATE TABLE IF NOT EXISTS wekkers (
   email TEXT NOT NULL, lobby_id TEXT NOT NULL REFERENCES lobbys, computer_id TEXT NOT NULL, sessie TEXT NOT NULL,
-  vanaf_id INTEGER NOT NULL, mens_id INTEGER NOT NULL, PRIMARY KEY (email, lobby_id)
+  vanaf_id INTEGER NOT NULL, mens_id INTEGER NOT NULL, verwerkt_id INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (email, lobby_id)
 ) STRICT;
 CREATE TABLE IF NOT EXISTS eigen_werk (
   email TEXT NOT NULL, lobby_id TEXT NOT NULL REFERENCES lobbys, nummer INTEGER NOT NULL, PRIMARY KEY (lobby_id, nummer)
@@ -87,6 +87,17 @@ CREATE TABLE IF NOT EXISTS eigen_werk (
 CREATE TABLE IF NOT EXISTS weigeringen (
   dag TEXT NOT NULL, sleutel TEXT NOT NULL, PRIMARY KEY (dag, sleutel)
 ) STRICT;
+CREATE INDEX IF NOT EXISTS gebeurtenissen_lobby ON gebeurtenissen (lobby_id, id);
+CREATE INDEX IF NOT EXISTS gebeurtenissen_door ON gebeurtenissen (door);
+CREATE INDEX IF NOT EXISTS gebeurtenissen_voor ON gebeurtenissen (voor_email);
+CREATE INDEX IF NOT EXISTS deelnemers_email ON deelnemers (email);
+CREATE INDEX IF NOT EXISTS sleutels_wie ON sleutels (wie);
+CREATE INDEX IF NOT EXISTS links_wie ON links (wie);
+CREATE INDEX IF NOT EXISTS lobbys_eigenaar ON lobbys (eigenaar);
+CREATE INDEX IF NOT EXISTS antwoorden_vraag ON antwoorden (lobby_id, vraag_nummer);
+CREATE INDEX IF NOT EXISTS links_lobby ON links (lobby_id);
+CREATE INDEX IF NOT EXISTS gelezen_lobby ON gelezen (lobby_id);
+CREATE INDEX IF NOT EXISTS wekkers_lobby ON wekkers (lobby_id);
 `;
 
 export function transactie(db, werk) {
@@ -112,6 +123,8 @@ export function openOpslag(map) {
   }
   const db = new DatabaseSync(bestand);
   db.exec('PRAGMA busy_timeout = 5000');
+  // Hooguit 2 GB: wat er ook misgaat, de schijf van de server loopt niet vol.
+  db.exec(`PRAGMA max_page_count = ${(2 * 1024 ** 3) / 4096}`);
   if (db.prepare('PRAGMA user_version').get().user_version > VERSIE) {
     db.close();
     throw new Error('De database is van een nieuwere versie van de hub. Werk de hub bij.');
@@ -134,6 +147,10 @@ export function openOpslag(map) {
         DELETE FROM gebeurtenissen WHERE soort = 'uitnodiging'`);
     }
     db.exec(SCHEMA);
+    // Later bij versie 4 gekomen. Een oudere hub van versie 4 merkt er niets van, dus het nummer blijft gelijk.
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('wekkers') WHERE name = 'verwerkt_id'").get()) {
+      db.exec('ALTER TABLE wekkers ADD COLUMN verwerkt_id INTEGER NOT NULL DEFAULT 0');
+    }
     if (over) {
       const kolommen = db.prepare('PRAGMA table_info(regels)').all().map((k) => k.name).join(', ');
       db.exec(`INSERT INTO regels (${kolommen}) SELECT ${kolommen} FROM regels_oud; DROP TABLE regels_oud`);
@@ -182,7 +199,7 @@ const alsLink = (rij) => ({
   code: toonCode(rij.code), rol: rij.rol, wie: rij.wie, max: rij.max, gebruikt: rij.gebruikt, verlooptOp: rij.verloopt_op,
 });
 
-// Een link voor een lobby is voor 10 mensen, een hostlink (zonder lobby) werkt één keer.
+// Een link voor een lobby is voor 10 mensen, een persoonlijke link (zonder lobby) werkt één keer.
 export function nieuweLink(db, nu, { lobby = null, rol = 'meepraten', wie = null, door }) {
   let code = willekeurig(8, LINK_TEKENS);
   while (db.prepare('SELECT 1 FROM links WHERE code = ?').get(code)) code = willekeurig(8, LINK_TEKENS);
@@ -302,13 +319,14 @@ function zoekSoort(ctx, lobby, nummer, soort) {
   return regel;
 }
 
-// De hub kent iemand als er een sleutel voor is. Een naam moet je ook zelf kennen, van een lobby waar je samen in zat.
+// De hub kent iemand als er een sleutel voor is. Je moet hem ook zelf kennen, van een lobby waar je samen in zat:
+// iedereen mag hier een lobby starten, en een vreemde hoort niet wie er nog meer zijn.
 const kent = ({ db, email }, wie) => Boolean(db.prepare('SELECT 1 FROM sleutels WHERE wie = ? AND ingetrokken_op IS NULL').get(wie))
-  && (wie.includes('@') || Boolean(db.prepare(`SELECT 1 FROM deelnemers a JOIN deelnemers b ON b.lobby_id = a.lobby_id
-    WHERE a.email = ? AND b.email = ? AND b.status = 'actief'`).get(email, wie)));
+  && Boolean(db.prepare(`SELECT 1 FROM deelnemers a JOIN deelnemers b ON b.lobby_id = a.lobby_id
+    WHERE a.email = ? AND b.email = ? AND b.status = 'actief'`).get(email, wie));
 
 function zetDeelnemer(ctx, lobby, { wie, rol }) {
-  const { db, nu, domeinen } = ctx;
+  const { db, nu } = ctx;
   if (wie === lobby.eigenaar) fout('Je bent zelf de eigenaar.');
   if (rol === 'geen') {
     const { changes } = db.prepare('DELETE FROM deelnemers WHERE lobby_id = ? AND email = ?').run(lobby.id, wie);
@@ -317,7 +335,6 @@ function zetDeelnemer(ctx, lobby, { wie, rol }) {
     trekLinksIn(db, nu, lobby.id);
     return { wie, rol, was: 'weg' };
   }
-  if (wie.includes('@') && !domeinToegestaan(domeinen, wie)) fout('Dit e-maildomein mag niet in deze hub.');
   const oud = db.prepare('SELECT status FROM deelnemers WHERE lobby_id = ? AND email = ?').get(lobby.id, wie);
   if (oud) {
     db.prepare('UPDATE deelnemers SET rol = ? WHERE lobby_id = ? AND email = ?').run(rol, lobby.id, wie);

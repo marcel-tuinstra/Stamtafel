@@ -5,6 +5,7 @@ import { bewaar, bewaard, HubWeg } from './hub.js';
 
 const KIJK = 5_000;
 const HUB_WEG = 60_000;
+const LEVEN = 30_000;
 const UUR = 3_600_000;
 // Zo vaak achter elkaar zonder dat een mens iets typt. Zo houden twee AI's elkaar nooit eindeloos wakker.
 const OP_RIJ = 8;
@@ -55,6 +56,7 @@ const w = {
   kijkt: false,
   opRij: 0,
   wachtTot: 0,
+  gemeld: 0, // wanneer de hub voor het laatst hoorde dat deze chat er nog is
   gestopt: false, // na Esc begint er niets tot de gebruiker weer iets typt
   onderweg: 0, // een bericht dat al verstuurd is, maar waarvan de beurt nog niet begon
 };
@@ -72,15 +74,25 @@ async function mensIsEr($) {
 
 async function kijk($) {
   const nu = await $.clock.now();
-  if (w.bezig || w.onderweg || nu < w.wachtTot) return;
+  if (nu < w.wachtTot) return;
+  const druk = w.bezig || w.onderweg > 0;
+  // Tijdens een beurt wekt hij niet, maar de hub moet wel weten dat deze chat er nog is.
+  if (druk && nu - w.gemeld < LEVEN) return;
+  w.gemeld = nu;
+  const { aan, perUur } = await instelling($);
+  // Wordt deze chat nu toch niet wakker, dan neemt hij de plek van een andere chat ook niet over.
+  const kan = aan && !w.gestopt && w.opRij < OP_RIJ ? {} : { kan: false };
+  if (druk) {
+    await wekNieuws($, kan);
+    return;
+  }
   const nieuw = s;
-  const stand = await wekNieuws($, s.sinds === undefined ? {} : { sinds: s.sinds });
+  const stand = await wekNieuws($, { ...kan, ...(s.sinds !== undefined && { sinds: s.sinds }) });
   if (!stand || nieuw !== s) return;
   for (const wie of stand.binnen.filter((n) => NAAM.test(n))) $.ui.log(`${wie} doet nu mee in de lobby.`);
   s.sinds = stand.laatste;
 
-  const { aan, perUur } = await instelling($);
-  if (!aan || w.gestopt || w.opRij >= OP_RIJ || stand.tot <= s.gewektVoor) return;
+  if (kan.kan === false || stand.tot <= s.gewektVoor) return;
   const { tot } = stand;
   // Komt er nog meer achteraan, neem dat dan mee.
   if (tot !== s.gezien.tot) {

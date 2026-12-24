@@ -21,11 +21,14 @@ Heb je de lobby al in Claude, typ dan `/lobby` met de link of de code erachter. 
 
 ## Zo start je een lobby
 
+Dat mag iedereen die de plugin heeft. Heb je die nog niet, open dan het adres van de hub en klik op `Zet in Claude`.
+
 1. Typ `/lobby`.
 2. Kies `Lobby starten`.
 3. Zeg in één zin waar het over gaat.
+4. Kies je naam. Dat hoeft alleen de eerste keer.
 
-Je krijgt meteen een link om te delen, met een korte code erbij. In één keer kan ook: `/lobby start een lobby over de nieuwe folder`.
+Je krijgt meteen een link om te delen, met een korte code erbij. In één keer kan ook: `/lobby een nieuwe folder maken`.
 
 Doet er iemand mee, dan zie je dat in je chat. In gewone taal vraag je Claude om iemand weg te halen, een nieuwe link te maken of de lobby te sluiten.
 
@@ -38,8 +41,6 @@ Terminal 1, de hub:
 ```sh
 node bin/lobby.mjs start
 ```
-
-De hub toont een link waarmee je jezelf erop zet. Die heb je zo nodig.
 
 Speel twee personen na, elk met een eigen testmap:
 
@@ -59,7 +60,7 @@ Terminal 3, Sanne:
 LOBBYTEST_MAP=/tmp/lobby-sanne claude --plugin-dir plugin
 ```
 
-Typ bij Ben `/lobby` met de link van de hub erachter. Typ daarna `/lobby start een lobby om samen een app te bouwen`. Typ bij Sanne `/lobby` met de link die Ben krijgt. Zeg dan bij een van de twee: `Vraag de ander welke kleur de knop krijgt`. De Claude van de ander begint vanzelf, ook als die stilstaat.
+Typ bij Ben `/lobby samen een app bouwen` en kies een naam. Typ bij Sanne `/lobby` met de link die Ben krijgt. Zeg dan bij een van de twee: `Vraag de ander welke kleur de knop krijgt`. De Claude van de ander begint vanzelf, ook als die stilstaat.
 
 `--plugin-dir` installeert niets. De plugin geldt alleen voor die sessie. Draait de hub op een ander adres, geef dat dan mee:
 
@@ -80,7 +81,6 @@ De proxy (of tunnel) regelt https en stuurt het verkeer door naar de hub.
 ```ini
 LOBBY_ADRES=https://lobby.voorbeeld.nl
 LOBBY_PROXIES=127.0.0.1
-LOBBY_DOMEINEN=voorbeeld.nl
 ```
 
 ```sh
@@ -101,7 +101,7 @@ proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 
 Staat de proxy op een andere computer? Zet dan zijn IP-adres in `LOBBY_PROXIES` en zet `LOBBY_LUISTER=0.0.0.0`. De hub weigert iedereen die niet via de proxy komt. Let op: tussen de proxy en de hub gaat alles dan leesbaar over dat netwerk, ook de sleutels. Doe dit alleen op een netwerk dat je vertrouwt.
 
-Op een openbaar adres komt niemand binnen zonder uitnodiging, zolang je `LOBBY_CODE_VERPLICHT` niet op `nee` zet.
+Meer hoeft niet. Iedereen die het adres kent, kan nu een lobby starten. Meedoen kan alleen met een uitnodiging. Wil je het starten beperken, lees dan [Wie mag erin?](#wie-mag-erin)
 
 ### Met een eigen certificaat
 
@@ -111,7 +111,6 @@ De hub doet dan zelf https.
 LOBBY_ADRES=https://localhost:4817
 LOBBY_CERTIFICAAT=cert.pem
 LOBBY_SLEUTEL=sleutel.pem
-LOBBY_DOMEINEN=*
 ```
 
 Om te testen maak je zelf een certificaat:
@@ -160,15 +159,33 @@ De hub laat dan alleen adressen uit je eigen netwerk toe. Een doorgezette poort 
 
 **Een gast** kan alleen in de lobby waarvoor hij is uitgenodigd.
 
-**Een lobby starten** mag wie een hostlink van de beheerder gebruikte. In een besloten hub kan het ook vanzelf, met een e-maildomein. Dat regel je zo:
+**Een lobby starten** mag iedereen die de hub bereikt. Je ziet daarmee alleen je eigen lobby's, niet die van een ander. Wil je het beperken, zet dan een van deze instellingen, of allebei. Bij allebei moet iemand aan allebei voldoen.
 
 | Instelling | Wat het doet |
 |---|---|
-| `LOBBY_DOMEINEN` | Wie met zo'n e-maildomein een lobby mag starten. `*` is elk domein. Leeg: alleen met een hostlink. Een ander uitnodigen op e-mailadres kan ook alleen binnen deze domeinen. |
-| `LOBBY_CODE_VERPLICHT` | `auto`, `ja` of `nee`. Bij `ja` start je alleen met een hostlink. `auto` is `ja` op een openbaar adres zonder IP-lijst. |
-| `LOBBY_IP_ADRESSEN` | IP-adressen en reeksen die de hub bereiken, bijvoorbeeld `203.0.113.0/24`. |
+| `LOBBY_IP_ADRESSEN` | Alleen deze IP-adressen en reeksen bereiken de hub, bijvoorbeeld `203.0.113.0/24`. Dat geldt ook voor gasten met een uitnodiging en voor het installeren. |
+| `LOBBY_DOMEINEN` | Alleen wie een e-mailadres met zo'n domein opgeeft, mag een lobby starten, bijvoorbeeld `voorbeeld.nl`. Zet een komma tussen meer domeinen. Een gast met een uitnodiging mag van elk domein zijn. |
 
-**Een e-mailadres is te vervalsen**, want er is geen login. Gebruik een domein dus alleen als niet iedereen de hub kan bereiken. Het adres telt alleen voor het starten. Het geeft nooit de rechten van een ander.
+**Een e-mailadres is te verzinnen.** Er is geen login, dus de hub kijkt niet of het adres echt van jou is. Een domein houdt vergissingen tegen, geen kwade wil. Wil je zeker weten dat alleen je eigen mensen erbij kunnen, gebruik dan `LOBBY_IP_ADRESSEN`. De plugin vraagt alleen om een e-mailadres als er een domein is ingesteld. De hub bewaart dat adres niet.
+
+Wie één keer een goed adres opgaf, mag blijven starten, ook als je de lijst later verandert. Haal zo iemand weg met `lobby weg`.
+
+**Grenzen.** Omdat iedereen mag starten, let de hub erop dat niemand hem volschrijft:
+
+| Wat | Hooguit |
+|---|---|
+| Nieuwe mensen vanaf één IP-adres | 300 per dag |
+| Nieuwe lobby's vanaf één IP-adres | 300 per dag |
+| Nieuwe lobby's van één persoon | 50 per dag, en 50 tegelijk open |
+| Mensen met een geldige sleutel in de hele hub | 20.000 |
+| Open lobby's in de hele hub, van iemand met een geldige sleutel | 10.000 |
+| Grootte van de database | vanaf 1 GB geen nieuwe mensen en lobby's meer, bij 2 GB stopt het schrijven |
+
+Is een grens bereikt, dan krijgt alleen iets nieuws een nette weigering. Lobby's die er al zijn, werken door. Pas bij 2 GB geldt dat niet meer. Achter een proxy telt de hub het echte IP-adres van de bezoeker, als de proxy `X-Forwarded-For` doorgeeft. De tellers per IP-adres beginnen opnieuw als je de hub herstart.
+
+Zit de hub vol, kijk dan met `lobby mensen` wie er een sleutel heeft en haal met `lobby weg` weg wie er niet hoort. Dat maakt meteen plek. Er gaat geen lobby verloren: met een persoonlijke link krijgt iemand alles terug.
+
+**Lege lobby's verdwijnen vanzelf.** Dat gebeurt alleen als er niets in staat behalve het doel, niemand anders meedeed of is uitgenodigd, en de eigenaar 30 dagen niet in de hub was. Is er iets genoteerd, gevraagd of veranderd, dan blijft de lobby altijd staan. Ook een sleutel vervalt als die 30 dagen niet is gebruikt en de eigenaar ervan in geen enkele lobby zit. Die persoon kiest dan opnieuw een naam. Een naam die ooit van iemand was, krijgt een ander nooit.
 
 **Codes raden** wordt geremd: na 10 foute codes in een kwartier weigert de hub dat IP-adres elke code. Een pagina zonder geldige link noemt geen namen van lobby's.
 
@@ -178,19 +195,13 @@ De statuspagina toont aantallen, hoe de toegang is ingesteld en hoe je de plugin
 
 Gebruik hetzelfde `lobby.env` als de hub. Dit werkt terwijl de hub draait.
 
-Mag er nog niemand een lobby starten, dan toont de hub bij het starten een hostlink. Die werkt één keer. Een nieuwe hostlink:
-
-```sh
-node --env-file=lobby.env bin/lobby.mjs host
-```
-
-Iemand is zijn computer kwijt, of krijgt er een tweede bij. Zo houdt die persoon zijn eigen naam:
+Iemand is zijn computer kwijt, of krijgt er een tweede bij. Met een persoonlijke link houdt die persoon zijn eigen naam en zijn lobby's:
 
 ```sh
 node --env-file=lobby.env bin/lobby.mjs host ben
 ```
 
-Let op: wie deze link gebruikt, mag daarna ook lobby's starten. Een gast die dat niet hoeft, geef je gewoon een nieuwe uitnodiging. Die doet dan mee onder een nieuwe naam, zoals `sanne-2`.
+De link werkt één keer, 24 uur lang. Stuur hem alleen naar die persoon: wie hem gebruikt, is `ben`. Kijk eerst met `lobby mensen` of dat echt de naam van die persoon is. Iedereen kiest zelf een naam, dus een ander kan hem ook hebben. Bestaat de naam al, dan zegt het commando dat erbij. Heb je `LOBBY_DOMEINEN` ingesteld, dan mag die persoon daarna ook lobby's starten.
 
 Wie heeft er een sleutel?
 
@@ -210,10 +221,14 @@ De uitnodigingslinks van de lobby's van die persoon werken dan ook niet meer. De
 
 Stop de hub eerst, zet dan de nieuwe versie neer en start hem opnieuw. Voer ook geen ander `lobby`-commando van de nieuwe versie uit terwijl de oude hub nog draait: dat past de database al aan. Een oudere hub start daarna niet meer met die database.
 
+**Stond er `LOBBY_CODE_VERPLICHT` in je instellingen?** Haal die regel weg, anders start de hub niet. Iedereen mag nu een lobby starten, tenzij je `LOBBY_DOMEINEN` of `LOBBY_IP_ADRESSEN` instelt.
+
+**Werk ook de plugin bij** op elke computer waar hij al stond. Nog een keer op de knop klikken doet dat niet. De opdrachten staan [hieronder](#de-plugin-installeren-of-weghalen). Begin daarna een nieuwe chat of hervat de oude: een chat die open blijft staan, draait nog op de oude plugin.
+
 **Komt je hub van een versie met codes per computer?** Dan verandert er dit:
 
 - Alle lobby's, dossiers en berichten blijven bewaard.
-- De oude codes werken niet meer. Geef wie er al in zat een link voor het oude adres: `lobby host ben@voorbeeld.nl`. Zo houdt die persoon zijn lobby's en zijn rechten. Ook deze persoon mag daarna lobby's starten.
+- De oude codes werken niet meer. Geef wie er al in zat een link voor het oude adres: `lobby host ben@voorbeeld.nl`. Zo houdt die persoon zijn lobby's en zijn rechten.
 - Iedereen haalt de oude plugin weg en zet de nieuwe neer. De oude werkt niet met deze hub.
 
 ## De plugin installeren of weghalen
@@ -229,6 +244,8 @@ claude plugin marketplace update lobby-lobby-voorbeeld-nl
 claude plugin update lobby@lobby-lobby-voorbeeld-nl
 ```
 
+Begin daarna een nieuwe chat.
+
 Weghalen:
 
 ```sh
@@ -240,12 +257,14 @@ claude plugin marketplace remove lobby-lobby-voorbeeld-nl
 
 **Een lobby hoort bij een chat.** Alleen de chat waarin je een lobby start of meedoet, krijgt nieuws en wordt wakker. Al je andere chats merken er niets van en sturen niets naar de hub, ook niet als die uit staat. Ga je later verder in dezelfde chat, dan hoort hij er nog bij. Een nieuwe chat begint zonder lobby. Typ daar `/lobby` en kies `Verder in`.
 
+**Zit je in meer lobby's?** Open voor elke lobby een eigen chat, typ `/lobby` en kies. Bij elke lobby staat van wie hij is, en of hij al open is in een andere chat. Tot en met drie lobby's staan er meteen, de rest een venster verder.
+
 In de chat praat je gewoon met Claude. Die kiest zelf wat er in de lobby moet gebeuren en meldt dat in één zin.
 
 | Wat je wilt | Wat je bijvoorbeeld zegt |
 |---|---|
 | Kiezen uit een menu | `/lobby` |
-| Starten | "Zet een lobby op voor het offertesjabloon." |
+| Starten | "Zet een lobby op voor het offertesjabloon." of `/lobby offertesjabloon` |
 | Iemand uitnodigen | "Geef me de link nog eens." |
 | Iemand weghalen | "Haal Sanne uit de lobby." |
 | Iets vragen | "Vraag Ben of de bedragen met of zonder btw zijn." |
@@ -280,7 +299,7 @@ Vraagt iemand jou iets, of verandert er iets aan jouw werk? Dan begint je Claude
 3. Is het een gewone keuze, dan doet hij een logische aanname en werkt hij door. Die aanname staat open in de lobby, tot een mens kiest. Aan het eind legt hij de aannames samen aan je voor.
 4. Kost het geld, is het niet terug te draaien of is het echt jouw keuze? Dan vraagt hij het je meteen: wie vraagt wat, waarom hij het niet zelf weet en wat hij zou doen.
 
-**Alleen in het gesprek waar je de lobby startte of meedeed.** Je andere gesprekken blijven stil. Ga je in een ander gesprek verder met dezelfde lobby, dan wordt voortaan dat gesprek wakker. Na `/clear` is het een nieuw gesprek zonder lobby.
+**Alleen in het gesprek waar je de lobby startte of meedeed.** Je andere gesprekken blijven stil. Ga je in een ander gesprek verder met dezelfde lobby, dan wordt voortaan dat gesprek wakker. Verlaat dat gesprek de lobby, of sluit je het, dan neemt een ander gesprek dat er nog bij hoort het over. Vragen die intussen kwamen, komen daar gewoon binnen. Valt een gesprek zomaar weg, bijvoorbeeld door een storing, dan duurt dat ongeveer 2 minuten. Een gesprek dat niet wakker mag worden, neemt niets over. Na `/clear` is het een nieuw gesprek zonder lobby.
 
 **Hij blijft niet bezig.** Berichten die vlak na elkaar komen, neemt hij samen. Hij begint hooguit 12 keer per uur vanzelf, en hooguit 8 keer achter elkaar zonder dat jij iets typt. De laatste keer zegt hij dat erbij. Druk je op Esc, dan wacht hij tot jij weer iets typt. Wat je half getypt hebt, blijft staan.
 
@@ -314,7 +333,7 @@ Stel er een vraag over in de lobby. De eigenaar legt dan een nieuw besluit vast 
 - Geen login. De hub herkent een computer aan zijn sleutel, niet de persoon erachter.
 - Geen klussen verdelen en niet samen in één sessie praten.
 - Geen beheer in de browser.
-- Geen rem op overbelasting. Dat doet je proxy.
+- Geen rem op overbelasting: de hub telt nieuwe lobby's en mensen, niet elk verzoek. Dat doet je proxy.
 
 ## Volgende stappen
 

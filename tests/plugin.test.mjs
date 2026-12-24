@@ -125,7 +125,7 @@ test('de teksten om te installeren: kaal zonder link, en de uitnodiging met link
 Regel dit voor mij, zonder uitleg over techniek:
 1. Heb je de tool mcp__lobby__lobby? Dan staat hij er al: zeg alleen "Gelukt. Typ /lobby."
 ${installeer}
-3. Zeg daarna alleen: "Gelukt. Begin een nieuwe chat en typ /lobby."`);
+3. Zeg daarna alleen: "Gelukt. Typ /lobby om te beginnen. Kent Claude dat nog niet? Begin dan eerst een nieuwe chat."`);
   assert.equal(repo.link, `claude://code/new?q=${encodeURIComponent(repo.prompt)}`);
   const { prompt, link } = repo.uitnodiging('K7QM-2XRD');
   assert.equal(prompt, `Ik ben uitgenodigd voor een lobby: ${OPENBAAR}/u/K7QM-2XRD

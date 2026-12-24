@@ -64,7 +64,7 @@ test('wat niet in het nieuws past, is met vanaf terug te lezen zonder gaten', as
   for (let i = 1; i <= 30; i++) await doe(sanne, 'vraag', { tekst: `v${i}.`, van: 'ai' });
   await h.goed(milan, 'vraag', { lobby: tweede, tekst: 'elders', van: 'ai' });
   // Een uitnodiging is geen bericht en telt niet mee in de nummering.
-  h.sleutel(eva);
+  await h.kennen(sanne, eva);
   await doe(sanne, 'nodig_uit', { wie: eva.email });
   const tekst = await nieuws(ben);
   const [, aantal, id, vanaf] = tekst.match(/^En nog (\d+) berichten\. Lees ze met lees: lobby ([a-z2-7]{8}) vanaf (\d+)\.$/m);

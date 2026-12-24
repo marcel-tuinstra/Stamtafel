@@ -4,13 +4,14 @@ import { createServer as maakHttp } from 'node:http';
 import { createServer as maakHttps } from 'node:https';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
-import { domeinToegestaan, normaalEmail } from './namen.mjs';
+import { GRENS_TEKST, maakGrenzen } from './grenzen.mjs';
+import { domeinToegestaan, naamVan, normaalEmail } from './namen.mjs';
 import { normaalIp } from './netwerk.mjs';
 import { noteerVerbinding, openOpslag, STARTEN_MAG_NIET, tellingen, transactie } from './opslag.mjs';
 import { maakPluginRepo } from './plugin-repo.mjs';
 import { leesCode, linkFout, maakSleutels } from './sleutels.mjs';
 import { statusPagina } from './status.mjs';
-import { maakToegang, netwerkTekst, toegangTekst } from './toegang.mjs';
+import { maakToegang, netwerkTekst, startTekst } from './toegang.mjs';
 import { bestaatTool, INSTRUCTIES, roepTool, TOOL_LIJST } from './tools.mjs';
 import { uitnodigingsPagina } from './uitnodiging.mjs';
 
@@ -50,12 +51,13 @@ function teGroot(req, res) {
   req.resume();
 }
 
-export function maakHub(instellingen, { klok = Date.now, log = console.error } = {}) {
+export function maakHub(instellingen, { klok = Date.now, log = console.error, grenzen: eigenGrenzen } = {}) {
   const { adres, domeinen } = instellingen;
   const db = openOpslag(instellingen.data);
   const sleutels = maakSleutels(db, { klok });
   const repo = maakPluginRepo({ adres, map: fileURLToPath(new URL('../plugin', import.meta.url)) });
   const toegang = maakToegang({ instellingen, db, sleutels, klok, log });
+  const grenzen = maakGrenzen({ db, klok, grenzen: eigenGrenzen });
 
   // Eén schrijfwijze per naam, ook voor IPv6.
   const hostNaam = (naam) => (naam.startsWith('[') ? `[${normaalIp(naam.slice(1, -1))}]` : naam.toLowerCase());
@@ -72,23 +74,33 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error } =
     return {
       ...tellingen(db, klok()),
       geweigerdVandaag: toegang.geweigerdVandaag(),
-      toegang: toegangTekst(instellingen),
+      starten: startTekst(instellingen),
       netwerk: netwerkTekst(instellingen),
       verbinding: adres.startsWith('https:') ? 'Versleuteld (https)' : 'Niet versleuteld (http)',
-      zelfHosten: !instellingen.codeVerplicht,
     };
   }
+
+  const mislukt = (text, extra) => ({ content: [{ type: 'text', text }], isError: true, ...extra });
 
   function roep(name, invoer, bron, koppen) {
     const keuring = toegang.keur(bron, koppen);
     if (!keuring.ok) {
       toegang.tel(keuring.reden, bron, koppen['x-lobby-sleutel']);
-      return { content: [{ type: 'text', text: toegang.weigertekst(keuring.reden) }], isError: true, _meta: { 'lobby/reden': keuring.reden } };
+      return mislukt(toegang.weigertekst(keuring.reden), { _meta: { 'lobby/reden': keuring.reden } });
     }
-    const { email, computerId, host } = keuring;
+    const { email, computerId } = keuring;
+    // Zonder domeinlijst mag iedereen starten.
+    const host = !domeinen.length || keuring.host;
     const nu = klok();
     transactie(db, () => noteerVerbinding(db, keuring, nu));
-    return roepTool(name, invoer, { db, nu, email, computerId, host, domeinen, adres });
+    const grens = name === 'start' && host ? transactie(db, () => grenzen.lobby(bron, email)) : null;
+    if (grens) {
+      toegang.tel(grens, bron);
+      return mislukt(GRENS_TEKST[grens]);
+    }
+    const uit = roepTool(name, invoer, { db, nu, email, computerId, host, adres });
+    if (name === 'start' && !uit.isError) grenzen.tel('lobbys', bron);
+    return uit;
   }
 
   function voerUit(res, { id, method, params }, bron, koppen) {
@@ -159,7 +171,10 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error } =
     if (toegang.geraden(bron)) return nee('te_vaak');
     const sleutel = koppen['x-lobby-sleutel'];
     if (sleutel && !sleutels.zoek(sleutel)) toegang.telFout(bron, sleutel);
-    const uit = sleutels.wissel({ code: gelezen, sleutel, naam: typeof naam === 'string' ? naam : '' });
+    const uit = sleutels.wissel({
+      code: gelezen, sleutel, naam: typeof naam === 'string' ? naam : '', magErbij: () => grenzen.sleutel(bron),
+    });
+    if (uit.sleutel) grenzen.tel('sleutels', bron);
     if (uit.ok) return uit;
     // Nog geen naam is geen weigering: de plugin vraagt hem en komt terug.
     if (uit.reden === 'naam') return geweigerd(uit.reden, linkFout(uit.reden).tekst);
@@ -167,18 +182,27 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error } =
     return nee(uit.reden, uit.max);
   }
 
-  // Hosten zonder link, alleen in een besloten hub. Het adres telt alleen voor het domein.
-  function zelfHosten({ naam, email }, bron, koppen) {
+  // Een sleutel om zelf een lobby te starten. Iedereen mag dat, tenzij de hub een lijst met e-maildomeinen heeft.
+  // Het adres telt alleen voor die lijst en wordt nergens bewaard. Mist er nog iets, dan vraagt de plugin dat en komt terug.
+  function beginnen({ naam, email }, bron, koppen) {
     const nee = (reden, tekst) => {
       toegang.tel(reden, bron);
       return geweigerd(reden, tekst);
     };
-    if (instellingen.codeVerplicht) return nee('host_nodig', STARTEN_MAG_NIET);
-    const gelezen = normaalEmail(email);
-    if (!gelezen || !domeinToegestaan(domeinen, gelezen)) {
-      return nee('domein', 'Jouw e-maildomein mag niet in deze hub. Vraag de beheerder om een hostlink.');
+    const sleutel = koppen['x-lobby-sleutel'];
+    const houder = sleutels.zoek(sleutel);
+    if (domeinen.length && !houder?.host) {
+      if (email === undefined) return geweigerd('email', 'Welk e-mailadres heb je?');
+      const gelezen = normaalEmail(email);
+      if (!gelezen || !domeinToegestaan(domeinen, gelezen)) return nee('domein', STARTEN_MAG_NIET);
     }
-    const uit = sleutels.registreer({ naam: typeof naam === 'string' ? naam : '', sleutel: koppen['x-lobby-sleutel'] });
+    if (!houder) {
+      const grens = transactie(db, () => grenzen.sleutel(bron));
+      if (grens) return nee(grens, GRENS_TEKST[grens]);
+      if (typeof naam !== 'string' || !naamVan(naam)) return geweigerd('naam', 'Onder welke naam doe je mee?');
+    }
+    const uit = sleutels.registreer({ naam, sleutel, host: domeinen.length > 0 });
+    if (uit.sleutel) grenzen.tel('sleutels', bron);
     return { ok: true, ...uit, lobby: null };
   }
 
@@ -229,7 +253,7 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error } =
     const bron = toegang.ipVan(req);
     if (pad === '/mcp') return mcp(req, res, bron);
     if (pad === '/meedoen') return inwisselen(req, res, bron, pad, meedoen);
-    if (pad === '/host') return inwisselen(req, res, bron, pad, zelfHosten);
+    if (pad === '/host') return inwisselen(req, res, bron, pad, beginnen);
     if (bron.reden) {
       toegang.tel(bron.reden, bron);
       return platte(res, 403, toegang.weigertekst(bron.reden));

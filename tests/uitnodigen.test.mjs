@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { naamVan } from '../src/namen.mjs';
-import { openOpslag, STARTEN_MAG_NIET } from '../src/opslag.mjs';
+import { openOpslag } from '../src/opslag.mjs';
 import { GEEN_TOEGANG, UUR, draai, persoon, project, startHub, tijdelijk } from './hulp.mjs';
 
 const DOMEIN = { LOBBY_DOMEINEN: 'voorbeeld.nl' };
@@ -30,7 +30,7 @@ test('meedoen met een link: een sleutel, een naam en de lobby', async (t) => {
   assert.deepEqual(rest, { ok: true, wie: 'sanne-de-vries', host: false, lobby: { id: lobby, naam: GEHEIM, rol: 'meepraten' } });
   assert.deepEqual(await menu(h, sleutel), {
     wie: 'sanne-de-vries', host: false,
-    lobbys: [{ id: lobby, naam: GEHEIM, eigenaar: 'ben@voorbeeld.nl', rol: 'meepraten', uitgenodigd: false }],
+    lobbys: [{ id: lobby, naam: GEHEIM, eigenaar: 'ben@voorbeeld.nl', rol: 'meepraten', uitgenodigd: false, andereChat: false }],
   });
   // Nog eens klikken verbruikt niets en geeft geen tweede sleutel.
   assert.deepEqual(await h.meedoen(code, 'iets anders', { sleutel }), { ok: true, ...rest });
@@ -47,7 +47,7 @@ test('zonder bruikbare naam vraagt de hub erom, en verbruikt niets', async (t) =
   assert.equal(h.hub.sleutels.linkVan(lobby).gebruikt, 0);
   // Een foute link gaat voor.
   assert.equal((await h.meedoen('AAAA-AAAA')).reden, 'onbekend');
-  // Met een goede sleutel of bij een hostlink voor iemand is geen naam nodig.
+  // Met een goede sleutel of bij een persoonlijke link is geen naam nodig.
   assert.equal((await h.meedoen(code, undefined, { sleutel: h.sleutel(sanne) })).wie, sanne.email);
   const link = h.hub.sleutels.maakLink({ wie: 'eva', door: 'beheerder' });
   assert.equal((await h.meedoen(link.code)).wie, 'eva');
@@ -71,9 +71,9 @@ test('een link die niet werkt: verlopen, ingetrokken, vol of gesloten, en de pag
   h.hub.sleutels.trekLinksIn(lobby);
   await niet(ingetrokken.code, 'ingetrokken', 410, 'Deze link is niet meer geldig. Vraag om een nieuwe.');
 
-  const host = h.hub.sleutels.maakLink({ door: 'beheerder' });
-  assert.equal((await h.meedoen(host.code, 'noor')).host, true);
-  await niet(host.code, 'vol', 410, 'Deze link is al gebruikt. Vraag om een nieuwe.');
+  const eigen = h.hub.sleutels.maakLink({ wie: 'noor', door: 'beheerder' });
+  assert.equal((await h.meedoen(eigen.code)).wie, 'noor');
+  await niet(eigen.code, 'vol', 410, 'Deze link is al gebruikt. Vraag om een nieuwe.');
 
   const open = h.hub.sleutels.maakLink({ lobby, door: ben.email });
   await h.goed(ben, 'sluit', { lobby });
@@ -118,8 +118,8 @@ test('wie het adres of de naam van de host opgeeft, is iemand anders zonder rech
   assert.equal(host.json.wie, 'ben-voorbeeld-nl-3');
   assert.deepEqual((await menu(h, host.json.sleutel)).lobbys, []);
   assert.equal(await h.mis(gast(host.json.sleutel), 'lees', { lobby }), GEEN_TOEGANG);
-  // Een host die zelf via een link kwam, heet naar zijn naam. Die krijgt een ander er niet bij.
-  const noor = await h.meedoen(h.hub.sleutels.maakLink({ door: 'beheerder' }).code, 'Noor');
+  // Ook niet de naam van iemand die zelf begon.
+  const noor = (await h.post('/host', { naam: 'Noor', email: 'noor@voorbeeld.nl' })).json;
   const nep = await h.meedoen(code, 'Noor');
   assert.deepEqual([noor.wie, nep.wie, nep.host], ['noor', 'noor-2', false]);
 });
@@ -144,7 +144,7 @@ test('namen: kleine letters en streepjes, nooit twee keer dezelfde en niet te ve
   assert.equal((await h.meedoen(nieuw, 'noor', { sleutel: `lob_${'a'.repeat(32)}` })).wie, 'noor');
 });
 
-test('een gast ziet en kan niets buiten zijn lobby, en mag niet starten', async (t) => {
+test('een gast ziet en kan niets buiten zijn lobby', async (t) => {
   const { h, code } = await opzet(t, {});
   const ander = await h.lobby(sanne, { naam: 'Andere zaak 9913' });
   const uit = await h.meedoen(code, 'eva');
@@ -153,8 +153,6 @@ test('een gast ziet en kan niets buiten zijn lobby, en mag niet starten', async 
     assert.match(await h.mis(eva, tool, { lobby: ander, ...args }), /geen toegang|uitgenodigd/, tool);
   }
   assert.doesNotMatch(JSON.stringify(await menu(h, uit.sleutel)) + await h.goed(eva, 'lees', { wat: 'lobbys' }), /9913/);
-  assert.ok((await h.mis(eva, 'start', { naam: 'x', doel: 'y', van: 'persoon' })).includes(STARTEN_MAG_NIET));
-  assert.equal((await h.post('/host', { naam: 'eva', email: 'eva@voorbeeld.nl' }, { sleutel: uit.sleutel })).json.reden, 'host_nodig');
   assert.equal((await h.status()).lobbysOpen, 2);
 });
 
@@ -232,52 +230,28 @@ test('de uitnodigingspagina: kijken verbruikt niets, geen scripts, alles ge-esca
   h.klok.verder(23.5 * UUR);
   assert.match((await h.haal(`/u/${code}`)).tekst, /nog minder dan een uur\./);
 
-  const host = h.hub.sleutels.maakLink({ door: 'beheerder' });
-  const hostpagina = (await h.haal(`/u/${host.code}`)).tekst;
-  assert.match(hostpagina, /<h1>Jij mag hier lobby&#39;s starten<\/h1>\n<p>Zet de lobby in je eigen Claude\.<\/p>/);
-  assert.match(hostpagina, />Openen in Claude</);
+  const eigen = h.hub.sleutels.maakLink({ wie: 'eva@voorbeeld.nl', door: 'beheerder' });
+  const eigenPagina = (await h.haal(`/u/${eigen.code}`)).tekst;
+  assert.match(eigenPagina, /<h1>Dit is de link van Eva<\/h1>/);
+  assert.match(eigenPagina, />Openen in Claude</);
+  assert.doesNotMatch(eigenPagina, /eva@|Kies je naam/);
 });
 
-test('een hostlink werkt één keer, en met een wie ben je die persoon', async (t) => {
-  const h = await startHub(t);
-  const link = h.hub.sleutels.maakLink({ door: 'beheerder' });
-  const uit = await h.meedoen(link.code, 'Noor');
-  assert.deepEqual([uit.ok, uit.wie, uit.host, uit.lobby], [true, 'noor', true, null]);
-  await h.goed(gast(uit.sleutel), 'start', { naam: 'x', doel: 'y', van: 'persoon' });
-  assert.equal((await h.meedoen(link.code, 'eva')).reden, 'vol');
+test('een persoonlijke link werkt één keer, en daarmee ben je die persoon', async (t) => {
+  const { h, lobby } = await opzet(t);
+  const link = h.hub.sleutels.maakLink({ wie: ben.email, door: 'beheerder' });
+  // Ook op een computer die al een andere naam heeft.
+  const sleutel = h.hub.sleutels.geef({ wie: 'sanne' }).sleutel;
+  const uit = await h.meedoen(link.code, undefined, { sleutel });
+  assert.deepEqual([uit.ok, uit.wie, uit.lobby], [true, ben.email, null]);
+  assert.notEqual(uit.sleutel, sleutel);
+  assert.equal((await menu(h, uit.sleutel)).lobbys[0].id, lobby);
+  assert.equal((await h.meedoen(link.code)).reden, 'vol');
   assert.equal((await h.meedoen(link.code, undefined, { sleutel: uit.sleutel })).ok, true);
-
-  // Zonder wie krijgt wie al een sleutel heeft host, op al zijn computers.
-  const eerste = h.hub.sleutels.geef({ wie: 'sanne' });
-  const tweede = h.hub.sleutels.geef({ wie: 'sanne' });
-  const zelf = await h.meedoen(h.hub.sleutels.maakLink({ door: 'beheerder' }).code, undefined, { sleutel: eerste.sleutel });
-  assert.deepEqual([zelf.sleutel, zelf.wie, zelf.host], [undefined, 'sanne', true]);
-  assert.equal((await menu(h, tweede.sleutel)).host, true);
-
-  // Met een wie voor een ander komt er een sleutel voor die ander.
-  const voor = await h.meedoen(h.hub.sleutels.maakLink({ wie: 'ben@voorbeeld.nl', door: 'beheerder' }).code, undefined, { sleutel: eerste.sleutel });
-  assert.equal(voor.wie, 'ben@voorbeeld.nl');
-  assert.match(voor.sleutel, /^lob_/);
-});
-
-test('/host alleen in een besloten hub met een goed domein, en met een sleutel blijf je wie je was', async (t) => {
-  const dicht = await startHub(t);
-  assert.deepEqual((await dicht.post('/host', { naam: 'eva', email: 'eva@voorbeeld.nl' })).json,
-    { ok: false, reden: 'host_nodig', tekst: STARTEN_MAG_NIET });
-
-  const { h, lobby, code } = await opzet(t);
-  for (const email of ['eva@elders.test', 'geen adres', undefined]) {
-    const uit = (await h.post('/host', { naam: 'eva', email })).json;
-    assert.deepEqual([uit.ok, uit.reden, uit.sleutel], [false, 'domein', undefined], String(email));
-  }
-  const eva = (await h.meedoen(code, 'eva'));
-  const uit = (await h.post('/host', { email: 'eva@voorbeeld.nl' }, { sleutel: eva.sleutel })).json;
-  assert.deepEqual(uit, { ok: true, wie: 'eva', host: true, lobby: null });
-  const zicht = await menu(h, eva.sleutel);
-  assert.deepEqual([zicht.host, zicht.lobbys.map((l) => l.id)], [true, [lobby]]);
-
-  const nieuw = (await h.post('/host', { naam: 'Eva', email: 'eva@voorbeeld.nl' })).json;
-  assert.deepEqual([nieuw.wie, nieuw.host, nieuw.lobby], ['eva-2', true, null]);
+  // Een hostlink van een oudere hub, zonder naam: die geeft niemand iets.
+  const oud = h.hub.sleutels.maakLink({ door: 'beheerder' });
+  assert.equal((await h.meedoen(oud.code, 'eva')).reden, 'ingetrokken');
+  assert.equal((await h.haal(`/u/${oud.code}`)).status, 410);
 });
 
 test('/meedoen en /host: alleen JSON van hier, en een fout verraadt niets', async (t) => {
@@ -297,7 +271,7 @@ test('/meedoen en /host: alleen JSON van hier, en een fout verraadt niets', asyn
   assert.doesNotMatch(stuk.tekst + h.logregels.join('\n'), new RegExp(`${code}|eva`));
 });
 
-test('een database van versie 3: de lobby blijft, en een hostlink geeft de eigenaar zijn plek terug', async (t) => {
+test('een database van versie 3: de lobby blijft, en een persoonlijke link geeft de eigenaar zijn plek terug', async (t) => {
   const map = tijdelijk(t);
   openOpslag(map).close();
   const oud = new DatabaseSync(join(map, 'lobby.db'));
@@ -323,7 +297,7 @@ test('een database van versie 3: de lobby blijft, en een hostlink geeft de eigen
   const uit = await h.meedoen(link.code);
   assert.deepEqual([uit.wie, uit.host], ['ben@voorbeeld.nl', true]);
   assert.deepEqual((await menu(h, uit.sleutel)).lobbys,
-    [{ id: 'aaaaaaaa', naam: 'Oude lobby', eigenaar: 'ben@voorbeeld.nl', rol: 'eigenaar', uitgenodigd: false }]);
+    [{ id: 'aaaaaaaa', naam: 'Oude lobby', eigenaar: 'ben@voorbeeld.nl', rol: 'eigenaar', uitgenodigd: false, andereChat: false }]);
   assert.match(await h.goed(gast(uit.sleutel), 'lees', { lobby: 'aaaaaaaa' }), /het oude doel/);
   assert.match(await h.goed(gast(uit.sleutel), 'nodig_uit', { lobby: 'aaaaaaaa' }), /\/u\//);
 
@@ -332,19 +306,6 @@ test('een database van versie 3: de lobby blijft, en een hostlink geeft de eigen
   assert.deepEqual(db.prepare("SELECT name FROM sqlite_master WHERE name = 'codes'").all(), []);
   assert.equal(db.prepare("SELECT count(*) AS n FROM gebeurtenissen WHERE soort = 'uitnodiging'").get().n, 0);
   db.close();
-});
-
-test('de beheerderslink bij het starten: alleen zolang niemand mag starten', async (t) => {
-  const h = await startHub(t);
-  const eerst = h.hub.sleutels.beheerderslink();
-  const los = h.hub.sleutels.maakLink({ door: 'beheerder' });
-  const tweede = h.hub.sleutels.beheerderslink();
-  assert.equal(h.hub.sleutels.bekijk(eerst.code).reden, 'ingetrokken', 'er staat er maar één open');
-  assert.equal(h.hub.sleutels.bekijk(los.code).ok, true, 'een hostlink van lobby host blijft');
-  const uit = await h.meedoen(tweede.code, 'noor');
-  assert.equal(h.hub.sleutels.beheerderslink(), null);
-  h.hub.sleutels.trekIn(h.hub.sleutels.lijst()[0].id);
-  assert.ok(uit.ok && h.hub.sleutels.beheerderslink());
 });
 
 test('een ingetrokken computer komt met de oude link niet terug', async (t) => {
@@ -376,24 +337,25 @@ test('lobby start, host, mensen en weg', async (t) => {
   await new Promise((ok, fout) => {
     hub.stdout.on('data', (d) => {
       gestart += d;
-      if (/\/u\/[0-9A-Z]{4}-[0-9A-Z]{4}\n/.test(gestart)) ok();
+      if (/Een lobby starten: .*\n/.test(gestart)) ok();
     });
     hub.on('close', () => fout(new Error(`de hub stopte: ${gestart}`)));
   });
-  assert.match(gestart, /Zet jezelf erop met deze link \(24 uur geldig, werkt één keer\):\nhttp:\/\/127\.0\.0\.1:4817\/u\//);
+  assert.match(gestart, /Een lobby starten: Iedereen die hier kan komen/);
+  assert.doesNotMatch(gestart, /\/u\//);
   hub.kill();
 
   assert.match(await lobby('mensen'), /Nog niemand\./);
-  assert.match(await lobby('host'), /^Hostlink \(24 uur geldig, werkt één keer\):\nhttp:\/\/127\.0\.0\.1:4817\/u\//);
-  assert.match(await lobby('host', 'Ben@Voorbeeld.nl'), /^Hostlink voor ben@voorbeeld\.nl /);
-  assert.match(await lobby('host', 'Jan Jansen'), /^Hostlink voor jan-jansen /);
+  assert.match(await lobby('host'), /Dit commando ken ik niet\./);
+  assert.match(await lobby('host', 'Ben@Voorbeeld.nl'), /^Persoonlijke link voor ben@voorbeeld\.nl \(24 uur geldig, werkt één keer\):\nhttp:\/\/127\.0\.0\.1:4817\/u\//);
+  assert.match(await lobby('host', 'Jan Jansen'), /^Persoonlijke link voor jan-jansen [\s\S]*Er is nog niemand die jan-jansen heet\./);
   assert.match(await lobby('host', '!!'), /Dit is geen naam of e-mailadres\./);
   assert.match(await lobby('code', 'nieuw'), /Dit commando ken ik niet\./);
 
   const db = openOpslag(env.LOBBY_DATA);
   db.prepare("INSERT INTO sleutels (id, hash, wie, host, gemaakt_op) VALUES ('abc234', x'01', 'ben', 1, 1)").run();
   db.close();
-  assert.match(await lobby('mensen'), /^abc234 {2}ben {2}host {2}- {2}geldig$/m);
+  assert.match(await lobby('mensen'), /^abc234 {2}ben {2}- {2}geldig$/m);
   assert.match(await lobby('weg', 'abc234'), /Sleutel abc234 is ingetrokken, en ook de links/);
   assert.match(await lobby('mensen'), /ingetrokken$/m);
   assert.match(await lobby('weg', 'abc234'), /Er is geen geldige sleutel met id abc234\./);

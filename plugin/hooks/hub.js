@@ -1,5 +1,6 @@
 // Praten met de hub, en wat deze computer onthoudt. De sleutel komt hier nooit uit: niet in een bericht, toolantwoord of log.
 
+// Geen antwoord waar de chat iets mee kan. Zei de hub waarom, bijvoorbeeld door het netwerk, dan staat dat erin.
 export class HubWeg extends Error {}
 
 // Een test speelt meer mensen op één computer: elk met een eigen kastje.
@@ -28,28 +29,25 @@ export async function bekendeHubs($) {
 async function haal($, hub, pad, invoer, timeoutMs) {
   const eigen = await sleutelVoor($, hub);
   let antwoord;
+  let waarom;
   try {
     antwoord = await $.http.fetch(hub + pad, {
       timeoutMs,
       redirect: 'manual', // de sleutel gaat alleen naar de hub zelf
-      ...(invoer && {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(eigen && { 'X-Lobby-Sleutel': eigen.sleutel }) },
-        body: JSON.stringify(invoer),
-      }),
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(eigen && { 'X-Lobby-Sleutel': eigen.sleutel }) },
+      body: JSON.stringify(invoer),
     });
-    if (antwoord.status !== 200) throw new Error('geen 200');
-    return JSON.parse(antwoord.text);
+    const inhoud = JSON.parse(antwoord.text);
+    if (antwoord.status === 200) return inhoud;
+    waarom = inhoud.tekst;
   } catch {
-    throw new HubWeg();
+    // Hieronder: niet bereikbaar.
   }
+  throw new HubWeg(waarom);
 }
 
-export async function zelfHosten($, hub) {
-  return (await haal($, hub, '/status.json', null, 5000)).zelfHosten === true;
-}
-
-// Inwisselen: een link, of (in een besloten hub) een e-maildomein. De sleutel gaat meteen het kastje in.
+// Een sleutel halen: met een link (/meedoen), of om zelf een lobby te starten (/host). De sleutel gaat meteen het kastje in.
 export async function wissel($, hub, pad, invoer) {
   const { sleutel, ...rest } = await haal($, hub, pad, invoer, 10_000);
   if (rest.ok && sleutel) await bewaar($, SLEUTEL + hub, { sleutel });
@@ -68,8 +66,9 @@ const EVEN_NIET = ['ip', 'ip_onbekend', 'proxy'];
 export async function roep($, hub, name, args, timeoutMs) {
   const uit = await rpc($, hub, 'tools/call', { name, arguments: args }, timeoutMs);
   const reden = uit._meta?.['lobby/reden'];
-  if (EVEN_NIET.includes(reden)) throw new HubWeg();
-  return { tekst: uit.content[0].text, isFout: uit.isError === true, reden };
+  const tekst = uit.content[0].text;
+  if (EVEN_NIET.includes(reden)) throw new HubWeg(tekst);
+  return { tekst, isFout: uit.isError === true, reden };
 }
 
 // De hub bepaalt welke tools er zijn en wat erin staat. Zo hoeft de plugin niet mee te veranderen.

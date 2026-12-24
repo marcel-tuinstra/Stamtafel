@@ -9,8 +9,8 @@ const PROXY_MET_LIJST = { ...PROXY, ...DOMEIN, LOBBY_IP_ADRESSEN: '203.0.113.0/2
 
 const T = {
   proxy: 'Deze hub werkt alleen via https://lobby.voorbeeld.nl.',
-  ip_onbekend: 'Je IP-adres is niet vast te stellen. De beheerder moet de proxy nakijken.',
-  ip: 'Je IP-adres mag niet in deze hub.',
+  ip_onbekend: /kan niet zien op welk netwerk jij zit/,
+  ip: /Verbind met dat netwerk of met de VPN/,
   sleutel: GEEN_SLEUTEL,
 };
 

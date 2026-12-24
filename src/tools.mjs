@@ -1,10 +1,10 @@
 // De MCP-tools: wat ze vragen, de invoer keuren en de tekst maken die terugkomt.
 import { linkNaar, persoonVan, urenOver } from './namen.mjs';
 import {
-  afbakenen, berichtenVanaf, bevestig, jijBent, kort, nieuws, nieuwsTussendoor, schoneNaam, schoneTekst, standRegels, teLang,
+  afbakenen, berichtenVanaf, bevestig, idVan, jijBent, kort, nieuws, nieuwsTussendoor, schoneNaam, schoneTekst, standRegels, teLang,
 } from './nieuws.mjs';
 import * as opslag from './opslag.mjs';
-import { hoortBij, mensTypte, pakOp, wek } from './wekken.mjs';
+import { andereChat, gaatWeg, hoortBij, mensTypte, pakOp, wek } from './wekken.mjs';
 
 const { LobbyFout } = opslag;
 
@@ -345,23 +345,30 @@ const TOOLS = [
     description: 'Voor de automatische koppeling. Roep dit niet zelf aan; gebruik lees.',
     velden: {
       sessie: { soort: 'ruw' }, vorm: { soort: 'keuze', keuzes: ['tekst', 'tussendoor', 'wek', 'menu'] }, gezien: nummer,
-      lobby: { ...lobby, uitleg: undefined }, bericht: { soort: 'jaNee' }, koppel: { soort: 'jaNee' }, mens: { soort: 'jaNee' }, opgepakt: nummer,
+      lobby: { ...lobby, uitleg: undefined }, bericht: { soort: 'jaNee' }, koppel: { soort: 'jaNee' }, los: { soort: 'jaNee' }, kan: { soort: 'jaNee' }, mens: { soort: 'jaNee' }, opgepakt: nummer,
       sinds: { soort: 'stand' },
     },
-    doe(ctx, { sessie, vorm, gezien, bericht, lobby: bij, koppel, mens, opgepakt, sinds }) {
+    doe(ctx, { sessie, vorm, gezien, bericht, lobby: bij, koppel, los, kan, mens, opgepakt, sinds }) {
       if (gezien !== undefined && vorm !== 'tussendoor') throw new LobbyFout('Veld "gezien" klopt niet.');
-      if (vorm === 'menu') return JSON.stringify(opslag.menu(ctx));
+      if (vorm === 'menu') {
+        const { lobbys, ...ik } = opslag.menu(ctx);
+        return JSON.stringify({ ...ik, lobbys: lobbys.map((l) => ({ ...l, andereChat: andereChat(ctx, sessie, l.id) })) });
+      }
       // Nieuws is altijd van één lobby: een gewone chat krijgt niets.
       if (!bij) throw new LobbyFout('Veld "lobby" ontbreekt.');
       const l = opslag.vindLobby(ctx, bij);
       opslag.eisRol(l, 'meekijken');
       if (vorm === 'wek') {
+        if (los) {
+          gaatWeg(ctx, sessie, l);
+          return '{}';
+        }
         if (koppel) hoortBij(ctx, sessie, l);
         if (opgepakt) pakOp(ctx, sessie, l, opgepakt);
         if (mens) mensTypte(ctx, sessie, l);
-        return JSON.stringify(wek(ctx, sessie, l, sinds));
+        return JSON.stringify(wek(ctx, sessie, l, sinds, kan));
       }
-      if (gezien !== undefined) return JSON.stringify({ nieuw: bevestig(ctx, l, sessie, gezien, bericht) });
+      if (gezien !== undefined) return JSON.stringify({ nieuw: bevestig(ctx, l, sessie, idVan(ctx.db, l, gezien), bericht) });
       if (vorm === 'tussendoor') return JSON.stringify(nieuwsTussendoor(ctx, l, sessie, bericht));
       return nieuws(ctx, l, sessie) ?? 'Geen nieuws.';
     },

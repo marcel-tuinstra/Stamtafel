@@ -61,7 +61,7 @@ test('uitgenodigd: alleen naam en eigenaar tot join', async (t) => {
   assert.ok(lijst.includes(`Uitnodiging: "VER-12" (${lobby}) van sanne@voorbeeld.nl (meepraten). Meedoen kan met join.`), lijst);
   assert.ok(!lijst.includes(GEHEIM));
   assert.deepEqual((await h.toegelaten(noor)).lobbys,
-    [{ id: lobby, naam: 'VER-12', eigenaar: 'sanne@voorbeeld.nl', rol: 'meepraten', uitgenodigd: true }]);
+    [{ id: lobby, naam: 'VER-12', eigenaar: 'sanne@voorbeeld.nl', rol: 'meepraten', uitgenodigd: true, andereChat: false }]);
   assert.ok((await h.goed(noor, 'join', { lobby })).includes(GEHEIM));
 });
 
@@ -115,8 +115,8 @@ test('wie later wordt uitgenodigd zonder werk: de eigenaar hoort dat', async (t)
   const h = await startHub(t, { LOBBY_DOMEINEN: 'voorbeeld.nl' });
   const lobby = await h.lobby(sanne);
   const tip = /\nEr staat nog geen werk op die naam\./;
-  h.sleutel(ben);
-  h.sleutel(milan);
+  await h.kennen(sanne, ben);
+  await h.kennen(sanne, milan);
   assert.match(await h.goed(sanne, 'nodig_uit', { lobby, wie: ben.email }), tip);
   await h.goed(sanne, 'noteer', { lobby, soort: 'verdeling', tekst: 'de API', wie: ben.email, van: 'persoon' });
   assert.doesNotMatch(await h.goed(sanne, 'nodig_uit', { lobby, wie: ben.email }), tip);
@@ -201,9 +201,8 @@ test('een gesloten lobby kun je alleen lezen', async (t) => {
   assert.equal(await h.mis(eva, 'lees', { lobby }), GEEN_TOEGANG);
 });
 
-test('uitnodigen: niet buiten het domein, niet jezelf, niet wie de hub niet kent', async (t) => {
+test('uitnodigen: niet jezelf, en niet wie je nog niet kent', async (t) => {
   const { h, lobby } = await opzet(t);
-  assert.equal(await h.mis(sanne, 'nodig_uit', { lobby, wie: 'eva@elders.test' }), 'Fout: Dit e-maildomein mag niet in deze hub.');
   assert.equal(await h.mis(sanne, 'nodig_uit', { lobby, wie: sanne.email, rol: 'meekijken' }), 'Fout: Je bent zelf de eigenaar.');
   assert.equal(await h.mis(sanne, 'nodig_uit', { lobby, wie: 'eva@voorbeeld.nl' }), 'Fout: Ik ken hier geen "eva@voorbeeld.nl". Deel de link met diegene.');
   assert.equal(await h.mis(sanne, 'start', { naam: 'Twee', doel: 'x', van: 'persoon', uitnodigen: [] }), 'Fout: Veld "uitnodigen" ken ik niet.');

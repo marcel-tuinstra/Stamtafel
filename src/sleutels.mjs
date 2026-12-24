@@ -1,5 +1,6 @@
 // Links en sleutels: een link laat iemand binnen, een sleutel zegt daarna wie dat is.
-import { createHash } from 'node:crypto';
+import { createHash, randomInt } from 'node:crypto';
+import { GRENS_TEKST } from './grenzen.mjs';
 import { BEZETTE_NAMEN, naamVan, willekeurig } from './namen.mjs';
 import { geldigeLink, komtBinnen, lobbyVol, nieuweLink, toonCode, transactie, trekLinksIn } from './opslag.mjs';
 
@@ -16,6 +17,8 @@ const NIET_GELUKT = {
   gesloten: [410, 'Deze lobby is gesloten. Vraag degene die je uitnodigde of er een nieuwe is.'],
   lobby_vol: [410, 'Deze lobby zit vol. Vraag degene die je uitnodigde om plek te maken.'],
   te_vaak: [429, 'Er is te vaak een verkeerde code geprobeerd. Wacht een kwartier en probeer het dan opnieuw.'],
+  ip_druk: [429, GRENS_TEKST.ip_druk],
+  hub_vol: [429, GRENS_TEKST.hub_vol],
   // Geen fout van de link: de plugin vraagt de naam en probeert het opnieuw.
   naam: [200, 'Onder welke naam doe je mee?'],
 };
@@ -35,7 +38,8 @@ export function maakSleutels(db, { klok = Date.now } = {}) {
   function waaromNiet(link) {
     if (!link) return 'onbekend';
     if (link.status === 'gesloten') return 'gesloten';
-    if (link.ingetrokken_op !== null) return 'ingetrokken';
+    // Een link zonder lobby en zonder naam is een hostlink van een oudere hub. Die is niet meer nodig.
+    if (link.ingetrokken_op !== null || (!link.lobby_id && !link.wie)) return 'ingetrokken';
     if (klok() >= link.verloopt_op) return 'verlopen';
     return link.gebruikt >= link.max ? 'vol' : null;
   }
@@ -49,14 +53,20 @@ export function maakSleutels(db, { klok = Date.now } = {}) {
   }
 
   // Ook een ingetrokken sleutel houdt zijn naam bezet: een naam komt nooit terug bij een ander.
+  // Een naam op een persoonlijke link ook: anders is een vreemde die hem eerder kiest straks dezelfde persoon.
   // Naast ben@voorbeeld.nl uit een oude lobby heet een nieuwe Ben ben-2, anders lijken ze dezelfde.
-  const bestaat = (wie) => Boolean(db.prepare(`SELECT 1 FROM sleutels WHERE wie = :wie OR wie LIKE :wie || '@%'
-    UNION ALL SELECT 1 FROM deelnemers WHERE email = :wie OR email LIKE :wie || '@%' LIMIT 1`).get({ wie }));
+  // Van "ben@" tot "benA" is alles wat met ben@ begint, en zo gebruikt SQLite de index.
+  const BESTAAT = ['sleutels.wie', 'deelnemers.email', 'links.wie'].map((plek) => plek.split('.'))
+    .flatMap(([tabel, veld]) => [`${veld} = :wie`, `${veld} >= :wie || '@' AND ${veld} < :wie || 'A'`].map((als) => `SELECT 1 FROM ${tabel} WHERE ${als}`))
+    .join(' UNION ALL ');
+  const zoekNaam = db.prepare(`${BESTAAT} LIMIT 1`);
+  const bestaat = (wie) => Boolean(zoekNaam.get({ wie }));
 
   function vrijeNaam(gevraagd) {
     const basis = naamVan(gevraagd) || 'gast';
     for (let n = 1; ; n += 1) {
-      const nummer = n === 1 ? '' : `-${n}`;
+      // Bij een heel gewone naam niet duizenden nummers aflopen.
+      const nummer = n === 1 ? '' : `-${n <= 100 ? n : randomInt(101, 1_000_000)}`;
       const naam = `${[...basis].slice(0, 40 - nummer.length).join('').replace(/-$/, '')}${nummer}`;
       if (!BEZETTE_NAMEN.has(naam) && !bestaat(naam)) return naam;
     }
@@ -75,7 +85,7 @@ export function maakSleutels(db, { klok = Date.now } = {}) {
   // Hosten hoort bij de persoon, dus bij al zijn computers.
   const maakHost = (wie) => db.prepare('UPDATE sleutels SET host = 1 WHERE wie = ?').run(wie);
 
-  function wissel({ code, sleutel, naam }) {
+  function wissel({ code, sleutel, naam, magErbij }) {
     const link = zoekLink(code);
     const reden = waaromNiet(link);
     const nee = (waarom) => ({ ok: false, reden: waarom, max: link?.max });
@@ -90,7 +100,12 @@ export function maakSleutels(db, { klok = Date.now } = {}) {
       && (link.lobby_id ? deelname?.status === 'actief' : houder.host));
     if (reden && !alBinnen) return nee(reden);
     if (link.lobby_id && !deelname && lobbyVol(db, link.lobby_id)) return nee('lobby_vol');
-    if (!houder && !link.wie && !naamVan(naam)) return nee('naam');
+    // Een persoonlijke link komt van de beheerder: daar gelden de grenzen niet voor.
+    if (!houder && !link.wie) {
+      const grens = magErbij?.();
+      if (grens) return nee(grens);
+      if (!naamVan(naam)) return nee('naam');
+    }
 
     const nieuw = !houder || (link.wie && link.wie !== houder.wie) ? nieuweSleutel(link.wie ?? vrijeNaam(naam), false) : null;
     const { id, wie } = nieuw ?? houder;
@@ -118,7 +133,7 @@ export function maakSleutels(db, { klok = Date.now } = {}) {
       const reden = waaromNiet(link);
       if (reden) return { ok: false, reden, max: link?.max };
       return {
-        ok: true, code: toonCode(link.code), door: link.door,
+        ok: true, code: toonCode(link.code), door: link.door, wie: link.wie,
         lobby: link.lobby_id ? { id: link.lobby_id, naam: link.naam } : null, verlooptOp: link.verloopt_op,
       };
     },
@@ -126,26 +141,18 @@ export function maakSleutels(db, { klok = Date.now } = {}) {
     // In een transactie, zodat tien mensen tegelijk niet allemaal de laatste plek krijgen.
     wissel: (velden) => transactie(db, () => wissel(velden)),
 
-    // Voor een besloten hub waar je zonder link mag hosten. Met een goede sleutel blijf je wie je was,
+    // Zonder link, om zelf een lobby te starten. Met een goede sleutel blijf je wie je was,
     // anders raakt een gast die zelf een lobby start zijn andere lobby's kwijt.
-    registreer: ({ naam, sleutel }) => transactie(db, () => {
+    // host: hij gaf een toegestaan e-maildomein op. Zonder domeinlijst is dat niet nodig en leggen we het niet vast.
+    registreer: ({ naam, sleutel, host }) => transactie(db, () => {
       const houder = zoek(sleutel);
-      if (houder) {
-        maakHost(houder.wie);
-        return { wie: houder.wie, host: true };
-      }
-      const nieuw = nieuweSleutel(vrijeNaam(naam), true);
-      return { sleutel: nieuw.sleutel, wie: nieuw.wie, host: true };
+      if (houder && host) maakHost(houder.wie);
+      if (houder) return { wie: houder.wie };
+      const nieuw = nieuweSleutel(vrijeNaam(naam), host);
+      return { sleutel: nieuw.sleutel, wie: nieuw.wie };
     }),
 
     geef: ({ wie, host = false }) => transactie(db, () => nieuweSleutel(wie, host)),
-
-    // De link bij het starten van de hub, zolang nog niemand hier een lobby mag starten.
-    beheerderslink: () => transactie(db, () => {
-      if (db.prepare('SELECT 1 FROM sleutels WHERE host = 1 AND ingetrokken_op IS NULL').get()) return null;
-      db.prepare("UPDATE links SET ingetrokken_op = ? WHERE door = 'start' AND gebruikt = 0 AND ingetrokken_op IS NULL").run(klok());
-      return nieuweLink(db, klok(), { door: 'start' });
-    }),
 
     lijst: () => db.prepare('SELECT * FROM sleutels ORDER BY gemaakt_op, rowid').all().map((rij) => ({
       id: rij.id,

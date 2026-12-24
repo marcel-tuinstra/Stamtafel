@@ -15,7 +15,7 @@ export function normaalEmail(tekst) {
 const domeinVan = (email) => email.slice(email.indexOf('@') + 1);
 
 // Een heel domein vergelijken: een subdomein is een ander domein.
-export const domeinToegestaan = ({ alle, lijst }, email) => alle || !lijst.length || lijst.includes(domeinVan(email));
+export const domeinToegestaan = (domeinen, email) => !domeinen.length || domeinen.includes(domeinVan(email));
 
 // Die gebruikt de hub zelf. Niemand heet zo zonder nummer erachter.
 export const BEZETTE_NAMEN = new Set(['hub', 'lobby', 'claude', 'ai', 'persoon', 'iedereen', 'eigenaar', 'beheerder']);

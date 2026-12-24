@@ -4,11 +4,11 @@ import { leesInstellingen } from '../src/instellingen.mjs';
 import { linkNaar, persoonVan } from '../src/namen.mjs';
 import { openOpslag } from '../src/opslag.mjs';
 import { maakSleutels } from '../src/sleutels.mjs';
-import { toegangTekst } from '../src/toegang.mjs';
+import { startTekst } from '../src/toegang.mjs';
 
 const GEBRUIK = `Gebruik:
   lobby start
-  lobby host [wie]
+  lobby host <wie>
   lobby mensen
   lobby weg <id>`;
 
@@ -27,8 +27,8 @@ function leesCommando() {
   }
   const [doe, wat, ...rest] = positionals;
   if (!rest.length) {
-    if ((doe === 'start' || doe === 'mensen') && wat === undefined) return { doe };
-    if (doe === 'host' || (doe === 'weg' && wat !== undefined)) return { doe, wat };
+    const metWie = doe === 'host' || doe === 'weg';
+    if (metWie ? wat !== undefined : (doe === 'start' || doe === 'mensen') && wat === undefined) return { doe, wat };
   }
   throw new Error(`Dit commando ken ik niet.\n${GEBRUIK}`);
 }
@@ -48,10 +48,8 @@ async function start(instellingen) {
   for (const signaal of ['SIGINT', 'SIGTERM']) process.once(signaal, () => hub.sluit().then(() => process.exit(0)));
   console.log(`Lobby-hub draait op ${instellingen.adres}`);
   console.log(`Luistert op ${instellingen.luister}:${poort}`);
-  console.log(`Toegang: ${toegangTekst(instellingen)}`);
+  console.log(`Een lobby starten: ${startTekst(instellingen)}`);
   for (const waarschuwing of instellingen.waarschuwingen) console.error(`Let op: ${waarschuwing}`);
-  const link = instellingen.codeVerplicht && hub.sleutels.beheerderslink();
-  if (link) console.log(`Zet jezelf erop met deze link (24 uur geldig, werkt één keer):\n${linkNaar(instellingen.adres, link.code)}`);
 }
 
 function beheer(instellingen, { doe, wat }) {
@@ -59,16 +57,21 @@ function beheer(instellingen, { doe, wat }) {
   const sleutels = maakSleutels(db);
   try {
     if (doe === 'host') {
-      const wie = wat === undefined ? null : persoonVan(wat.trim());
-      if (wat !== undefined && !wie) throw new Error('Dit is geen naam of e-mailadres.');
+      const wie = persoonVan(wat.trim());
+      if (!wie) throw new Error('Dit is geen naam of e-mailadres.');
+      const eigen = sleutels.lijst().filter((s) => s.wie === wie && s.laatstGebruiktOp !== null);
       const link = sleutels.maakLink({ wie, door: 'beheerder' });
-      console.log(`Hostlink${wie ? ` voor ${wie}` : ''} (24 uur geldig, werkt één keer):\n${linkNaar(instellingen.adres, link.code)}`);
+      console.log(`Persoonlijke link voor ${wie} (24 uur geldig, werkt één keer):\n${linkNaar(instellingen.adres, link.code)}`);
+      // Iedereen kiest zelf een naam. Zo ziet de beheerder of hij de goede voor zich heeft.
+      console.log(eigen.length
+        ? `Let op: ${wie} is er al, laatst gebruikt ${datumTijd(Math.max(...eigen.map((s) => s.laatstGebruiktOp)))}. Wie deze link gebruikt, wordt dezelfde persoon, met dezelfde lobby's. Vraag eerst na of dat klopt: een ander kan die naam ook gekozen hebben.`
+        : `Er is nog niemand die ${wie} heet.`);
     } else if (doe === 'mensen') {
       const lijst = sleutels.lijst();
       if (!lijst.length) console.log('Nog niemand.');
       for (const s of lijst) {
         const laatst = s.laatstGebruiktOp === null ? '-' : datumTijd(s.laatstGebruiktOp);
-        console.log([s.id, s.wie, s.host ? 'host' : 'gast', laatst, s.status].join('  '));
+        console.log([s.id, s.wie, laatst, s.status].join('  '));
       }
     } else {
       if (!sleutels.trekIn(wat)) throw new Error(`Er is geen geldige sleutel met id ${wat}.`);

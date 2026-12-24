@@ -59,10 +59,10 @@ export function verzoek(poort, { methode = 'GET', pad = '/', koppen = {}, body, 
   });
 }
 
-export async function startHub(t, env = {}, { klok = maakKlok(), tls } = {}) {
+export async function startHub(t, env = {}, { klok = maakKlok(), tls, grenzen } = {}) {
   const logregels = [];
   const instellingen = leesInstellingen({ LOBBY_POORT: '0', LOBBY_DATA: ':memory:', ...env });
-  const hub = maakHub(instellingen, { klok, log: (...delen) => logregels.push(delen.map(String).join(' ')) });
+  const hub = maakHub(instellingen, { klok, grenzen, log: (...delen) => logregels.push(delen.map(String).join(' ')) });
   const { poort } = await hub.luister();
   let dicht = false;
   const sluit = async () => {
@@ -147,19 +147,31 @@ export async function startHub(t, env = {}, { klok = maakKlok(), tls } = {}) {
     return r.tekst;
   }
 
-  // Eigenaar start de lobby; de rest wordt uitgenodigd en doet mee.
+  const binnen = async (wie, lobbyId, rol, door) => {
+    const uit = await meedoen(hub.sleutels.maakLink({ lobby: lobbyId, rol, door: door.email }).code, undefined, { sleutel: sleutel(wie) });
+    assert.equal(uit.ok, true, uit.tekst);
+  };
+
+  // Uitnodigen op naam kan alleen met iemand die je al uit een andere lobby kent.
+  const bekenden = new Set();
+  async function kennen(eigenaar, wie) {
+    const paar = `${eigenaar.email} ${wie.email}`;
+    if (bekenden.has(paar)) return;
+    bekenden.add(paar);
+    const id = await lobby(eigenaar, { naam: 'kennismaking', meepraten: [wie] });
+    await goed(eigenaar, 'sluit', { lobby: id });
+  }
+
+  // Eigenaar start de lobby; de rest doet mee met een link, of is alleen uitgenodigd.
   async function lobby(eigenaar, { naam = 'VER-12', doel = 'Verplaatsen bouwen', meepraten = [], meekijken = [], uitgenodigd = [] } = {}) {
     const tekst = await goed(eigenaar, 'start', { naam, doel, van: 'persoon' });
     const lobbyId = tekst.match(/Id: ([a-z2-7]{8})\./)?.[1];
     assert.ok(lobbyId, tekst);
-    const rollen = [['meepraten', meepraten], ['meekijken', meekijken], ['meepraten', uitgenodigd]];
-    for (const [rol, mensen] of rollen) {
-      for (const wie of mensen) {
-        // De hub moet iemand kennen om hem op adres uit te nodigen.
-        sleutel(wie);
-        await goed(eigenaar, 'nodig_uit', { lobby: lobbyId, wie: wie.email, rol });
-        if (mensen !== uitgenodigd) await goed(wie, 'join', { lobby: lobbyId });
-      }
+    for (const wie of meepraten) await binnen(wie, lobbyId, 'meepraten', eigenaar);
+    for (const wie of meekijken) await binnen(wie, lobbyId, 'meekijken', eigenaar);
+    for (const wie of uitgenodigd) {
+      await kennen(eigenaar, wie);
+      await goed(eigenaar, 'nodig_uit', { lobby: lobbyId, wie: wie.email });
     }
     return lobbyId;
   }
@@ -171,11 +183,16 @@ export async function startHub(t, env = {}, { klok = maakKlok(), tls } = {}) {
     assert.equal(r.isFout, false, r.tekst);
     return JSON.parse(r.tekst);
   };
-  const geweigerd = async (wie, tekst) => assert.deepEqual(await probeer(wie), { tekst, isFout: true });
+  const geweigerd = async (wie, tekst) => {
+    const r = await probeer(wie);
+    assert.equal(r.isFout, true, r.tekst);
+    if (tekst instanceof RegExp) assert.match(r.tekst, tekst);
+    else assert.equal(r.tekst, tekst);
+  };
 
   const status = async () => JSON.parse((await haal('/status.json')).tekst);
 
-  return { hub, instellingen, poort, klok, logregels, sluit, haal, sleutel, mcp, post, meedoen, roep, goed, mis, lobby, probeer, toegelaten, geweigerd, status };
+  return { hub, instellingen, poort, klok, logregels, sluit, haal, sleutel, kennen, mcp, post, meedoen, roep, goed, mis, lobby, probeer, toegelaten, geweigerd, status };
 }
 
 export const nummer = (tekst) => {

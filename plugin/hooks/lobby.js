@@ -1,9 +1,9 @@
 // De plugin: /lobby, en welke haken er zijn. Een gewone chat doet niets met de hub.
 import {
-  alsChatWisselt, andereChat, GEEN_TOEGANG, hubTool, koppel, koppeling, meld, Melding, naInkorten, nieuws, nieuwsBijBericht,
+  alsChatWisselt, chatStopt, GEEN_TOEGANG, hubTool, koppel, koppeling, meld, Melding, naInkorten, nieuws, nieuwsBijBericht,
   nieuwsTussendoor, ontkoppel, stemAf, vertelStraks,
 } from './chat.js';
-import { bekendeHubs, HubWeg, roep, sleutelVoor, wissel, zelfHosten } from './hub.js';
+import { bekendeHubs, HubWeg, roep, sleutelVoor, wissel } from './hub.js';
 import {
   begin, beurtBegint, beurtKlaar, bijBericht, mensDeedIets, opnieuw, rem, remMislukt, vanMens, zetWekken, zonderMens,
 } from './wekker.js';
@@ -15,14 +15,13 @@ let zelfGezegd = []; // de laatste berichten van de gebruiker in deze chat
 
 const NIETS = 'Er is niets veranderd. Typ /lobby met de link of code die je kreeg, of /lobby start en waar het over gaat.';
 const HUB_WEG = 'De lobby is nu niet bereikbaar. Probeer het over een minuut nog eens.';
-const HOST_NODIG = 'Een lobby starten mag hier alleen met een hostlink van de beheerder. Plak die achter /lobby. Meedoen kan wel met een gewone uitnodiging.';
 const GESTOPT = 'Deze chat hoort niet meer bij de lobby. Verder gaan kan altijd met /lobby.';
 const WAAROVER = 'Waar gaat het over? Typ het in één zin.';
 const PLAK = 'Plak de link of code die je kreeg.';
 
 function uitleg(fout) {
   if (fout instanceof Melding) return fout.message;
-  if (fout instanceof HubWeg) return HUB_WEG;
+  if (fout instanceof HubWeg) return fout.message || HUB_WEG;
   throw fout;
 }
 
@@ -107,7 +106,7 @@ async function vraagNaam($, als) {
   const heel = String(fullName ?? displayName ?? '').trim();
   const keuzes = [...new Set([heel.split(/\s+/)[0], heel, 'Gast', 'Collega'].filter(Boolean))].slice(0, 2);
   return $.ui.ask('Onder welke naam doe je mee? De anderen zien deze naam.', { header: 'Naam', options: keuzes })
-    .catch(() => meld('Er is nog niets gebeurd: er is geen naam gekozen. Typ /lobby met de link of code om het opnieuw te proberen. Claude mag de naam ook vragen en meegeven met "als".'));
+    .catch(() => meld('Er is nog niets gebeurd: er is geen naam gekozen. Typ /lobby om het opnieuw te proberen. Claude mag de naam ook vragen en meegeven met "als".'));
 }
 
 async function eisBekend($, hub) {
@@ -124,7 +123,7 @@ async function meedoen($, { hub, code }, als) {
   if (uit.reden === 'naam') uit = await wissel($, hub, '/meedoen', { code, naam: await vraagNaam($, als) });
   if (!uit.ok) meld(uit.tekst);
   if (!uit.lobby) {
-    return { tekst: `Gelukt, ${uit.wie}. Je kunt nu lobby's starten. Typ /lobby.`, context: 'Deze link is verwerkt: je gebruiker mag nu lobby\'s starten. Doe er verder niets mee.' };
+    return { tekst: `Gelukt, je bent hier ${uit.wie}. Typ /lobby om verder te gaan.`, context: 'Deze link is verwerkt. Doe er verder niets mee.' };
   }
   return { tekst: `Je doet mee in "${uit.lobby.naam}" als ${uit.wie}. Vraag je Claude gerust hoe het ervoor staat.`, context: await koppel($, hub, uit.lobby) };
 }
@@ -132,21 +131,22 @@ async function meedoen($, { hub, code }, als) {
 // Alle open lobby's en uitnodigingen, van elke hub waar deze computer een sleutel van heeft.
 async function mijnLobbys($) {
   const hubs = [...new Set([eigenHub, ...await bekendeHubs($)])];
+  const sessie = await $.session.id();
   const lijsten = await Promise.all(hubs.map(async (hub) => {
     if (!await sleutelVoor($, hub)) return { hub, host: false, lobbys: [] };
     try {
-      const uit = await roep($, hub, 'nieuws', { vorm: 'menu' }, 5000);
+      const uit = await roep($, hub, 'nieuws', { vorm: 'menu', sessie }, 5000);
       return uit.isFout ? { hub, host: false, lobbys: [] } : { hub, ...JSON.parse(uit.tekst) };
     } catch (fout) {
-      if (fout instanceof HubWeg) return { hub, weg: true, host: false, lobbys: [] };
+      if (fout instanceof HubWeg) return { hub, weg: fout, host: false, lobbys: [] };
       throw fout;
     }
   }));
   return {
-    lobbys: lijsten.flatMap(({ hub, lobbys }) => lobbys.map((l) => ({ ...l, hub }))).sort((a, b) => Number(b.uitgenodigd) - Number(a.uitgenodigd)),
+    lobbys: lijsten.flatMap(({ hub, lobbys }) => lobbys.map((l) => ({ ...l, hub })))
+      .sort((a, b) => b.uitgenodigd - a.uitgenodigd || (a.andereChat ?? false) - (b.andereChat ?? false)),
     hosts: lijsten.filter((l) => l.host).map((l) => l.hub),
-    gast: lijsten.some((l) => l.wie && !l.host),
-    weg: lijsten.some((l) => l.weg),
+    weg: lijsten.find((l) => l.weg)?.weg,
   };
 }
 
@@ -157,23 +157,29 @@ async function andereHub($, hosts) {
   return hosts[namen.indexOf(antwoord)] ?? meld(NIETS);
 }
 
-// Op welke hub mag deze gebruiker een lobby starten? In een besloten hub kan dat met een e-maildomein.
+// Op welke hub start deze gebruiker een lobby? Gewoon op die van de plugin. De eerste keer kiest hij een naam.
+// Alleen als de hub een lijst met e-maildomeinen heeft, vraagt hij ook een adres.
 async function hostHub($, als) {
-  const { hosts, weg: ergensWeg } = await mijnLobbys($);
+  const { hosts } = await mijnLobbys($);
   if (hosts.includes(eigenHub)) return eigenHub;
-  if (!await zelfHosten($, eigenHub).catch(() => false)) {
-    if (hosts.length) return andereHub($, hosts);
-    if (ergensWeg) throw new HubWeg();
-    meld(HOST_NODIG);
+  const wie = {};
+  let uit = await wissel($, eigenHub, '/host', wie);
+  if (uit.reden === 'email') {
+    wie.email = await vraagEmail($);
+    uit = await wissel($, eigenHub, '/host', wie);
   }
+  if (uit.reden === 'naam') uit = await wissel($, eigenHub, '/host', { ...wie, naam: await vraagNaam($, als) });
+  if (uit.ok) return eigenHub;
+  return uit.reden === 'domein' && hosts.length ? andereHub($, hosts) : meld(uit.tekst);
+}
+
+// Het adres gaat pas naar de hub na een ja. Een ander adres typen mag ook.
+async function vraagEmail($) {
   const { emailAddress: email } = await account($);
-  if (!email) meld(HOST_NODIG);
-  const ja = 'Ja, geef door';
-  const mag = await $.ui.ask(`Om hier een lobby te starten kijkt de lobby naar je e-mailadres (${email}). Mag dat?`, { header: 'Lobby', options: [ja, 'Nee'] }).catch(() => null);
-  if (mag !== ja) meld(NIETS);
-  const uit = await wissel($, eigenHub, '/host', { naam: await vraagNaam($, als), email });
-  if (!uit.ok) meld(uit.tekst);
-  return eigenHub;
+  const nee = 'Liever niet';
+  const antwoord = await $.ui.ask('Een lobby starten kan hier alleen met een e-mailadres van een bedrijf dat op de lijst staat. Welk adres mag de lobby daarvoor zien?',
+    { header: 'E-mail', options: [email ?? 'Ik typ het hieronder', nee] }).catch(() => nee);
+  return antwoord.includes('@') ? antwoord.trim() : meld(NIETS);
 }
 
 async function starten($, { naam, doel, van, als }) {
@@ -228,16 +234,18 @@ async function wekken($, e) {
 }
 
 // Laat Claude iets regelen dat de gebruiker met /lobby vroeg. Hij typte het zelf, dus het is zijn beurt.
-async function laatClaude($, text) {
+// In beeld staan alleen zijn eigen woorden. Wat Claude nog moet weten, gaat ongezien mee.
+async function laatClaude($, text, context) {
   mensDeedIets();
-  onthoudBericht(text);
+  onthoudBericht(`/lobby ${text}`);
+  const beurt = { text, asUser: true };
   try {
-    await $.prompt.submit({ text, consent: 'Typte /lobby' });
+    await $.prompt.submit({ ...beurt, consent: 'Typte /lobby' });
   } catch {
     // Dat mag alleen aan de computer zelf. Op afstand gaat het vlak nadat /lobby klaar is.
-    $.clock.after(50, () => $.prompt.submit({ text }));
+    $.clock.after(50, () => $.prompt.submit(beurt));
   }
-  return {};
+  return { context };
 }
 
 function kies($, vraag, options) {
@@ -246,39 +254,40 @@ function kies($, vraag, options) {
 
 const kort = (naam) => (naam.length > 40 ? `${naam.slice(0, 39)}…` : naam);
 
-// Hooguit vier keuzes per venster. Past het niet, dan staat de rest achter "Andere lobby".
-async function kiesLobby($, lobbys, vast) {
+const STARTEN = 'Lobby starten';
+const MET_LINK = 'Meedoen met een link';
+
+// Van wie hij is, en of je er in een andere chat al bij zit.
+const opschrift = (l) => `${l.uitgenodigd ? 'Meedoen' : 'Verder in'}: ${kort(l.naam)} (${[
+  `van ${l.rol === 'eigenaar' ? 'jou' : l.eigenaar}`, l.andereChat && 'al open in een andere chat'].filter(Boolean).join(', ')})`;
+
+// Hooguit vier keuzes per venster. Tot en met drie lobby's staan er meteen; wat niet past, staat een venster verder.
+async function kiesLobby($, lobbys) {
   const labels = new Map();
-  for (const l of lobbys) {
-    const label = `${l.uitgenodigd ? 'Meedoen' : 'Verder in'}: ${kort(l.naam)}`;
-    labels.set(labels.has(label) ? `${label} (${l.id})` : label, l);
-  }
+  for (const l of lobbys) labels.set(labels.has(opschrift(l)) ? `${opschrift(l)} ${l.id}` : opschrift(l), l);
   const namen = [...labels.keys()];
-  const plek = 4 - vast.length;
-  const past = namen.length <= plek;
-  const antwoord = await kies($, 'Wat wil je doen?', [...namen.slice(0, past ? plek : plek - 1), ...(past ? [] : ['Andere lobby']), ...vast]);
-  if (antwoord !== 'Andere lobby') return labels.get(antwoord) ?? antwoord;
-  const rest = namen.slice(plek - 1);
-  const tweede = await kies($, 'Welke lobby?', rest.length === 1 ? [rest[0], 'Laat maar'] : rest.slice(0, 4));
-  return tweede === 'Laat maar' ? meld(NIETS) : labels.get(tweede) ?? tweede;
+  if (namen.length <= 2) {
+    const antwoord = await kies($, 'Wat wil je doen?', [...namen, STARTEN, MET_LINK]);
+    return labels.get(antwoord) ?? antwoord;
+  }
+  const verderop = namen.length === 3 ? 'Lobby starten of een link plakken' : `Meer lobby's, starten of een link plakken`;
+  const antwoord = await kies($, 'Wat wil je doen?', [...namen.slice(0, 3), verderop]);
+  return antwoord === verderop ? kiesLobby($, lobbys.slice(3)) : labels.get(antwoord) ?? antwoord;
 }
 
 const NA_WAAROVER = 'De gebruiker koos in het menu "Lobby starten" en kreeg de vraag waar het over gaat. Zijn volgende bericht is het antwoord, tenzij het duidelijk iets anders is. Roep dan meteen ' + ZO_STARTEN + ' aan. Vraag niets extra.';
 const NA_PLAK = 'De gebruiker koos in het menu "Meedoen met een link". Staat er in zijn volgende bericht een link of code, roep dan meteen ' + ZO_MEEDOEN + ' aan. Vraag niets extra.';
 
-async function menuGewoon($) {
-  const { lobbys, hosts, gast, weg: ergensWeg } = await mijnLobbys($);
-  if (ergensWeg && !lobbys.length) throw new HubWeg();
-  // Een gast kan niet starten, behalve in een besloten hub waar dat met een e-maildomein mag.
-  const magStarten = hosts.length || !gast || await zelfHosten($, eigenHub);
-  const antwoord = await kiesLobby($, lobbys, [...(magStarten ? ['Lobby starten'] : []), 'Meedoen met een link']);
+async function menuGewoon($, k) {
+  const { lobbys: alle, weg: ergensWeg } = await mijnLobbys($);
+  if (ergensWeg && !alle.length) throw ergensWeg;
+  const antwoord = await kiesLobby($, alle.filter((l) => l.id !== k?.lobby || l.hub !== k.hub));
   if (typeof antwoord === 'object') return verder($, antwoord);
-  if (antwoord === 'Lobby starten') {
-    if (!hosts.length && !await zelfHosten($, eigenHub)) meld(HOST_NODIG);
-    onthoudBericht('Lobby starten');
+  if (antwoord === STARTEN) {
+    onthoudBericht(STARTEN);
     return { tekst: WAAROVER, context: NA_WAAROVER };
   }
-  if (antwoord === 'Meedoen met een link') return { tekst: PLAK, context: NA_PLAK };
+  if (antwoord === MET_LINK) return { tekst: PLAK, context: NA_PLAK };
   return opdracht($, antwoord);
 }
 
@@ -289,7 +298,7 @@ async function menuInLobby($, k) {
   const antwoord = await kies($, `Deze chat hoort bij "${kort(k.naam)}". Wat wil je doen?`, keuzes);
   if (antwoord === 'Stoppen in deze chat') return opdracht($, 'stop');
   if (antwoord === 'Hoe staat het ervoor?') return laatClaude($, 'Vertel me kort hoe het ervoor staat in de lobby, en wat er van mij nodig is.');
-  if (antwoord === 'Andere lobby') return menuGewoon($);
+  if (antwoord === 'Andere lobby') return menuGewoon($, k);
   if (antwoord !== 'Iemand uitnodigen') return opdracht($, antwoord);
   const uit = await roep($, k.hub, 'nodig_uit', { lobby: k.lobby });
   const regel = (kop) => new RegExp(`${kop}: (\\S+)`).exec(uit.tekst)?.[1];
@@ -306,7 +315,9 @@ async function opdracht($, tekst) {
     await ontkoppel($);
     return { tekst: GESTOPT, context: 'De gebruiker haalde deze chat uit de lobby. De lobbytools zijn hier weg.' };
   }
-  return laatClaude($, `Mijn vraag over de lobby: ${tekst}\n\n(Getypt achter /lobby. Starten: ${ZO_STARTEN}. Meedoen: ${ZO_MEEDOEN}. Verder gaan of stoppen: dezelfde tool met doe "verder" of "stoppen".)`);
+  return laatClaude($, tekst, `Het volgende bericht typte de gebruiker achter /lobby, dus het gaat over een lobby. ${await koppeling($)
+    ? 'Deze chat hoort al bij een lobby: gebruik daarvoor de lobbytools. Alleen als hij een nieuwe lobby wil: '
+    : 'Noemt hij een onderwerp of een plan, dan wil hij daar een lobby over starten. Vraag niets extra. Starten: '}${ZO_STARTEN}. Meedoen: ${ZO_MEEDOEN}. Verder gaan of stoppen: dezelfde tool met doe "verder" of "stoppen".`);
 }
 
 // Plakt iemand een uitnodiging los in een chat, dan weet Claude niet wat het is en opent hij hem als webpagina.
@@ -355,10 +366,8 @@ export function register(on, options) {
   });
 
   on('session.end', async ($, e, next) => {
-    if (e.reason === 'clear' || e.reason === 'resume') {
-      zelfGezegd = [];
-      await andereChat();
-    }
+    zelfGezegd = [];
+    await chatStopt($, e.sessionId).catch(() => {});
     return next(e);
   });
 
@@ -374,7 +383,7 @@ export function register(on, options) {
       const k = await koppeling($);
       const wat = e.args.trim();
       const uit = await (wat ? opdracht($, wat) : k ? menuInLobby($, k) : menuGewoon($));
-      return uit.tekst ? { text: uit.tekst, isTextDisplayOnly: true, ...(uit.context && { context: [uit.context] }) } : {};
+      return { ...(uit.tekst && { text: uit.tekst }), isTextDisplayOnly: true, ...(uit.context && { context: [uit.context] }) };
     } catch (fout) {
       return { text: uitleg(fout), isTextDisplayOnly: true };
     }

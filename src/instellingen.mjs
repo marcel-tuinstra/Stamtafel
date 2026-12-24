@@ -11,7 +11,7 @@ export { InstellingFout };
 
 const NAMEN = new Set([
   'LOBBY_ADRES', 'LOBBY_LUISTER', 'LOBBY_POORT', 'LOBBY_CERTIFICAAT', 'LOBBY_SLEUTEL', 'LOBBY_PROXIES',
-  'LOBBY_HTTP_IN_EIGEN_NETWERK', 'LOBBY_DOMEINEN', 'LOBBY_IP_ADRESSEN', 'LOBBY_CODE_VERPLICHT', 'LOBBY_DATA',
+  'LOBBY_HTTP_IN_EIGEN_NETWERK', 'LOBBY_DOMEINEN', 'LOBBY_IP_ADRESSEN', 'LOBBY_DATA',
 ]);
 const ADRES = /^https?:\/\/(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(:\d{1,5})?\/?$/i;
 const DOMEIN = /^([a-z0-9-]+\.)+[a-z0-9-]{2,63}$/;
@@ -25,6 +25,10 @@ function leesWaarden(env) {
   for (const [naam, ruw] of Object.entries(env)) {
     const waarde = String(ruw ?? '').trim();
     if (!naam.startsWith('LOBBY_') || !waarde) continue;
+    // Niet stil overslaan: wie hier ja had staan, zou zonder het te weten een open hub krijgen.
+    if (naam === 'LOBBY_CODE_VERPLICHT') {
+      stop('LOBBY_CODE_VERPLICHT bestaat niet meer. Haal hem weg. Wie een lobby mag starten, beperk je met LOBBY_DOMEINEN of LOBBY_IP_ADRESSEN.');
+    }
     if (!NAMEN.has(naam)) stop(`Onbekende instelling ${naam}.`);
     waarden[naam] = waarde;
   }
@@ -41,17 +45,16 @@ function leesAdres(tekst) {
   return { url, host };
 }
 
+// Leeg is elk domein, net als *.
 function leesDomeinen(tekst) {
-  if (!tekst) return { alle: false, lijst: [] };
-  if (tekst === '*') return { alle: true, lijst: [] };
+  if (!tekst || tekst === '*') return [];
   const delen = tekst.split(',').map((deel) => deel.trim()).filter(Boolean);
   if (!delen.length) stop(`LOBBY_DOMEINEN: "${tekst}" is geen domein.`);
-  const lijst = delen.map((deel) => {
+  return delen.map((deel) => {
     const domein = deel.replace(/^@/, '').toLowerCase();
     if (!DOMEIN.test(domein)) stop(`LOBBY_DOMEINEN: "${deel}" is geen domein.`);
     return domein;
   });
-  return { alle: false, lijst };
 }
 
 function leesCertificaat(waarden, host) {
@@ -87,8 +90,6 @@ export function leesInstellingen(env) {
 
   const bewustHttp = w.LOBBY_HTTP_IN_EIGEN_NETWERK ?? 'nee';
   if (!['ja', 'nee'].includes(bewustHttp)) stop('LOBBY_HTTP_IN_EIGEN_NETWERK moet ja of nee zijn.');
-  const codeKeuze = w.LOBBY_CODE_VERPLICHT ?? 'auto';
-  if (!['auto', 'ja', 'nee'].includes(codeKeuze)) stop('LOBBY_CODE_VERPLICHT moet auto, ja of nee zijn.');
 
   const { url, host } = leesAdres(w.LOBBY_ADRES ?? 'http://127.0.0.1:4817');
   if (w.LOBBY_LUISTER && !isIP(w.LOBBY_LUISTER)) stop('LOBBY_LUISTER moet een IP-adres zijn.');
@@ -127,19 +128,9 @@ export function leesInstellingen(env) {
 
   const tls = metCertificaat ? leesCertificaat(w, host) : null;
 
-  const geenDomeinen = !domeinen.alle && !domeinen.lijst.length;
-  if (geenDomeinen && codeKeuze === 'nee') stop('Zonder LOBBY_DOMEINEN kom je alleen met een uitnodiging binnen. Zet LOBBY_CODE_VERPLICHT niet op nee.');
-  if (bereik === 'openbaar' && domeinen.alle && codeKeuze === 'nee' && !ipLijst) {
-    stop('Zo kan iedereen op internet erin. Zet LOBBY_CODE_VERPLICHT=ja, een IP-lijst of LOBBY_DOMEINEN.');
-  }
-  const codeVerplicht = geenDomeinen || codeKeuze === 'ja' || (codeKeuze === 'auto' && bereik === 'openbaar' && !ipLijst);
-
   const waarschuwingen = [];
   if (manier === 'lan') waarschuwingen.push('Sleutels en berichten gaan onversleuteld over je netwerk.');
-  if (bereik === 'openbaar' && !codeVerplicht && !ipLijst) {
-    waarschuwingen.push('Het e-mailadres is te vervalsen. Wie een toegestaan domein kent, komt erin.');
-  }
-  if (bereik === 'eigen-netwerk' && domeinen.alle && !codeVerplicht) waarschuwingen.push('Iedereen in je netwerk kan erin.');
+  if (domeinen.length) waarschuwingen.push('Een e-mailadres is te verzinnen. Wie een toegestaan domein kent, kan een lobby starten.');
 
   const data = w.LOBBY_DATA ?? fileURLToPath(new URL('../data', import.meta.url));
   return {
@@ -153,7 +144,6 @@ export function leesInstellingen(env) {
     proxies,
     ipLijst,
     domeinen,
-    codeVerplicht,
     data: data === ':memory:' ? data : resolve(data),
     waarschuwingen,
   };

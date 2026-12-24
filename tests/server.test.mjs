@@ -81,7 +81,7 @@ test('geweigerde toegang geeft nooit 401 of 403 op /mcp', async (t) => {
     const roep = await h.mcp('tools/call', { name: 'lees', arguments: {} });
     assert.equal(roep.status, 200);
     assert.equal(roep.json.result.isError, true);
-    assert.match(roep.json.result.content[0].text, /^(Deze computer|Deze hub werkt alleen via|Je IP-adres)/);
+    assert.match(roep.json.result.content[0].text, /^(Deze computer|Deze hub werkt alleen via|Deze lobby werkt alleen vanaf)/);
     assert.ok(roep.json.result._meta['lobby/reden']);
     assert.equal(roep.koppen['www-authenticate'], undefined);
     const ontdek = await h.haal('/.well-known/oauth-protected-resource');
@@ -95,7 +95,7 @@ test('geweigerd IP op andere routes: 403', async (t) => {
     const koppen = { 'x-forwarded-for': '198.51.100.1', 'git-protocol': 'version=2' };
     const r = await h.haal(pad, { koppen });
     assert.equal(r.status, 403, pad);
-    assert.equal(r.tekst, 'Je IP-adres mag niet in deze hub.');
+    assert.equal(r.tekst, 'Deze lobby werkt alleen vanaf bepaalde netwerken, zoals dat van je werk. Jij zit nu op een ander netwerk. Verbind met dat netwerk of met de VPN en probeer het opnieuw.');
     assert.equal((await h.haal(pad, { koppen: { ...koppen, 'x-forwarded-for': '203.0.113.7' } })).status, 200, pad);
   }
 });
@@ -103,7 +103,7 @@ test('geweigerd IP op andere routes: 403', async (t) => {
 test('meer X-Forwarded-For-koppen tellen in volgorde', async (t) => {
   const h = await startHub(t, LIJST);
   await h.toegelaten(persoon('ben', { xff: ['198.51.100.1', '203.0.113.7'] }));
-  await h.geweigerd(persoon('ben', { xff: ['203.0.113.7', '198.51.100.1'] }), 'Je IP-adres mag niet in deze hub.');
+  await h.geweigerd(persoon('ben', { xff: ['203.0.113.7', '198.51.100.1'] }), 'Deze lobby werkt alleen vanaf bepaalde netwerken, zoals dat van je werk. Jij zit nu op een ander netwerk. Verbind met dat netwerk of met de VPN en probeer het opnieuw.');
 });
 
 test('andere koppen met een IP-adres gebruikt de hub niet', async (t) => {
@@ -137,7 +137,7 @@ test('statuspagina: alleen cijfers, geen namen, adressen, codes of sleutels', as
   const cijfers = await h.status();
   assert.deepEqual(cijfers, {
     verbonden: 2, lobbysOpen: 1, vragenOpen: 2, geweigerdVandaag: 1,
-    toegang: 'E-maildomein of uitnodiging', netwerk: 'Alleen eigen netwerk', verbinding: 'Niet versleuteld (http)', zelfHosten: true,
+    starten: 'Alleen met een e-mailadres van een vast domein', netwerk: 'Alleen eigen netwerk', verbinding: 'Niet versleuteld (http)',
   });
 
   const pagina = await h.haal('/');

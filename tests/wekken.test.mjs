@@ -92,6 +92,118 @@ test('precies één sessie per persoon en lobby', async (t) => {
   assert.equal((await wek(laptop2, 'ben-2')).hoort, false);
 });
 
+// Ben zit in drie chats: "ben-1", "ben-2" en "ben-3".
+async function drieChats(t) {
+  const o = await opzet(t);
+  const ander = await o.h.lobby(ben, { naam: 'schaak', meepraten: [milan] });
+  const bij = async (lobby, sessie, extra = {}) => JSON.parse(await o.h.goed(ben, 'nieuws', { lobby, vorm: 'wek', sessie, ...extra }));
+  for (const sessie of ['ben-2', 'ben-3']) await bij(o.lobby, sessie, { koppel: true });
+  const vraag = (tekst = 'met btw?') => o.doe(sanne, 'vraag', { tekst, van: 'persoon', voor: ben.email });
+  return { ...o, ander, bij, vraag };
+}
+
+test('kiest een chat een andere lobby, dan neemt een chat die er nog bij hoort het over', async (t) => {
+  const { lobby, ander, bij, vraag } = await drieChats(t);
+  await vraag('kwam binnen terwijl chat 3 er nog bij hoorde');
+  assert.equal((await bij(lobby, 'ben-1')).hoort, false);
+  await bij(ander, 'ben-3', { koppel: true });
+  const uit = await bij(lobby, 'ben-1');
+  assert.deepEqual([uit.hoort, uit.tot > 0, uit.van], [true, true, [sanne.email]]);
+  // Nog steeds precies één, en elke chat bij zijn eigen lobby.
+  assert.equal((await bij(lobby, 'ben-2')).hoort, false);
+  assert.deepEqual([(await bij(ander, 'ben-3')).hoort, (await bij(ander, 'ben-3')).tot], [true, 0]);
+});
+
+test('stopt een chat, dan neemt een andere het over, ook met een vraag van later', async (t) => {
+  const { lobby, bij, vraag, nieuws } = await drieChats(t);
+  // Een chat die er niet over gaat, haalt een ander niet weg.
+  await bij(lobby, 'ben-2', { los: true });
+  assert.equal((await bij(lobby, 'ben-1')).hoort, false);
+  await bij(lobby, 'ben-3', { los: true });
+  await vraag();
+  assert.equal((await bij(lobby, 'nooit-gekoppeld')).hoort, false);
+  assert.ok((await bij(lobby, 'ben-1')).tot > 0);
+  assert.match(await nieuws(ben, 'ben-1'), /met btw\?/);
+  assert.equal((await bij(lobby, 'ben-1')).tot, 0);
+});
+
+// Beide chats kijken elke 30 seconden, zo lang als gevraagd.
+async function kijken(h, minuten, ...chats) {
+  for (let i = 0; i < minuten * 2; i += 1) {
+    h.klok.verder(30_000);
+    for (const chat of chats) await chat();
+  }
+}
+
+test('een chat die wegvalt zonder iets te zeggen: na twee minuten neemt een andere het over', async (t) => {
+  const { h, lobby, bij, vraag } = await drieChats(t);
+  const [een, drie] = [() => bij(lobby, 'ben-1'), () => bij(lobby, 'ben-3')];
+  await vraag();
+  await kijken(h, 10, een, drie);
+  assert.deepEqual([(await een()).hoort, (await drie()).hoort], [false, true], 'die leeft nog');
+  await kijken(h, 1.5, een);
+  assert.equal((await een()).hoort, false);
+  await kijken(h, 0.5, een);
+  assert.ok((await een()).tot > 0);
+  assert.equal((await drie()).hoort, false);
+});
+
+test('sliepen ze allebei, dan houdt de chat zijn plek', async (t) => {
+  const { h, lobby, bij } = await drieChats(t);
+  const [een, drie] = [() => bij(lobby, 'ben-1'), () => bij(lobby, 'ben-3')];
+  await kijken(h, 3, een, drie);
+  h.klok.verder(8 * 60 * 60_000);
+  assert.equal((await een()).hoort, false);
+  assert.equal((await drie()).hoort, true);
+  await kijken(h, 3, een, drie);
+  assert.equal((await een()).hoort, false);
+});
+
+test('een chat die niet wakker kan worden, neemt niets over', async (t) => {
+  const { lobby, bij, vraag } = await drieChats(t);
+  await bij(lobby, 'ben-3', { los: true });
+  await vraag();
+  assert.equal((await bij(lobby, 'ben-1', { kan: false })).hoort, false);
+  assert.ok((await bij(lobby, 'ben-2')).tot > 0);
+});
+
+test('wat de vorige chat al verwerkte, wekt de volgende niet; een open vraag wel', async (t) => {
+  const { h, lobby, bij, doe, vraag, nieuws } = await drieChats(t);
+  const n = nummer(await doe(ben, 'vraag', { tekst: 'welke kleur?', van: 'persoon', voor: sanne.email }));
+  await doe(sanne, 'antwoord', { nummer: n, tekst: 'blauw', van: 'persoon' });
+  await nieuws(ben, 'ben-3');
+  await bij(lobby, 'ben-3', { los: true });
+  assert.deepEqual([(await bij(lobby, 'ben-1')).hoort, (await bij(lobby, 'ben-1')).tot], [true, 0]);
+  await bij(lobby, 'ben-3', { koppel: true });
+  await vraag('nog open');
+  await nieuws(ben, 'ben-3');
+  // Ook als hij wegvalt zonder iets te zeggen.
+  await kijken(h, 3, () => bij(lobby, 'ben-1'));
+  assert.ok((await bij(lobby, 'ben-1')).tot > 0);
+});
+
+test('overnemen maakt de rem niet los: een taak die een ander veranderde, zag de gebruiker nog niet', async (t) => {
+  const { doe, lobby, bij } = await drieChats(t);
+  const taak = async (tekst) => nummer(await doe(sanne, 'noteer', { soort: 'verdeling', tekst, van: 'persoon', wie: ben.email }));
+  const n = await taak('het scherm');
+  await bij(lobby, 'ben-3', { koppel: true });
+  await doe(ben, 'noteer', { soort: 'verdeling', nummer: n, stand: 'bezig', van: 'ai' });
+  assert.equal((await bij(lobby, 'ben-3', { opgepakt: n })).werk, true);
+  await taak('zet alles online');
+  assert.equal((await bij(lobby, 'ben-3')).werk, false);
+  await bij(lobby, 'ben-3', { los: true });
+  assert.deepEqual([(await bij(lobby, 'ben-1')).hoort, (await bij(lobby, 'ben-1')).werk], [true, false]);
+});
+
+test('het menu zegt of je er in een andere chat al bij zit', async (t) => {
+  const { h, lobby, ander, bij } = await drieChats(t);
+  const open = async (sessie) => Object.fromEntries(JSON.parse(await h.goed(ben, 'nieuws', { vorm: 'menu', sessie })).lobbys.map((l) => [l.id, l.andereChat]));
+  assert.deepEqual(await open('ben-1'), { [lobby]: true, [ander]: false });
+  assert.deepEqual(await open('ben-3'), { [lobby]: false, [ander]: false });
+  await bij(lobby, 'ben-3', { los: true });
+  assert.equal((await open('ben-1'))[lobby], false);
+});
+
 test('koppelen telt alles tot nu als gelezen', async (t) => {
   const { doe, wek, nieuws } = await opzet(t);
   await doe(ben, 'vraag', { tekst: 'welke kleur?', van: 'persoon', voor: sanne.email });
@@ -145,7 +257,7 @@ test('wat vervalt wekt ook, en een vraag voor wie er nog niet is wekt de eigenaa
   await doe(sanne, 'noteer', { soort: 'verdeling', nummer: n, vervallen: true, van: 'ai' });
   assert.deepEqual(await wakker(), { ben: true, sanne: false });
   await lees();
-  h.sleutel(persoon('eva'));
+  await h.kennen(ben, persoon('eva'));
   await doe(ben, 'nodig_uit', { wie: 'eva@voorbeeld.nl' });
   await doe(milan, 'vraag', { tekst: 'welke kleur?', van: 'ai', voor: 'eva@voorbeeld.nl' });
   assert.deepEqual(await wakker(), { ben: true, sanne: false });

@@ -25,16 +25,14 @@ test('standaardwaarden zijn lokaal en dicht', () => {
   assert.equal(i.tls, null);
   assert.equal(i.proxies, null);
   assert.equal(i.ipLijst, null);
-  assert.deepEqual(i.domeinen, { alle: false, lijst: [] });
-  assert.equal(i.codeVerplicht, true);
+  assert.deepEqual(i.domeinen, []);
   assert.match(i.data, /[/\\]data$/);
   assert.deepEqual(i.waarschuwingen, []);
 });
 
 test('lege waarden tellen als niet gezet en waarden worden getrimd', () => {
-  const i = leesInstellingen({ LOBBY_ADRES: '  ', LOBBY_DOMEINEN: '', LOBBY_CODE_VERPLICHT: ' ', LOBBY_POORT: ' 0 ' });
+  const i = leesInstellingen({ LOBBY_ADRES: '  ', LOBBY_DOMEINEN: '', LOBBY_POORT: ' 0 ' });
   assert.equal(i.adres, 'http://127.0.0.1:4817');
-  assert.equal(i.codeVerplicht, true);
   assert.equal(i.poort, 0);
 });
 
@@ -48,20 +46,14 @@ test('luisteradres en poort volgen de manier', () => {
 
 test('domeinen: lijst met of zonder @, en *', () => {
   assert.deepEqual(leesInstellingen({ LOBBY_DOMEINEN: '@voorbeeld.nl, voorbeeld.test' }).domeinen,
-    { alle: false, lijst: ['voorbeeld.nl', 'voorbeeld.test'] });
-  assert.equal(leesInstellingen({ LOBBY_DOMEINEN: '*' }).domeinen.alle, true);
+    ['voorbeeld.nl', 'voorbeeld.test']);
+  assert.deepEqual(leesInstellingen({ LOBBY_DOMEINEN: '*' }).domeinen, []);
 });
 
-test('wanneer is een code verplicht', () => {
-  const code = (env) => leesInstellingen(env).codeVerplicht;
-  assert.equal(code(DOMEIN), false, 'lokaal met domeinlijst');
-  assert.equal(code({ ...LAN, ...DOMEIN }), false, 'eigen netwerk met domeinlijst');
-  assert.equal(code({ ...PROXY, ...DOMEIN }), true, 'openbaar zonder IP-lijst');
-  assert.equal(code({ ...PROXY, LOBBY_DOMEINEN: '*' }), true, 'openbaar met *');
-  assert.equal(code({ ...PROXY, ...DOMEIN, LOBBY_IP_ADRESSEN: '203.0.113.0/24' }), false, 'openbaar met IP-lijst');
-  assert.equal(code({ ...PROXY, ...DOMEIN, LOBBY_CODE_VERPLICHT: 'nee' }), false, 'bewust uit');
-  assert.equal(code({ ...DOMEIN, LOBBY_CODE_VERPLICHT: 'ja' }), true);
-  assert.equal(code({ LOBBY_IP_ADRESSEN: '127.0.0.1' }), true, 'zonder domeinen altijd');
+test('een openbaar adres heeft geen beperking nodig', () => {
+  for (const extra of [{}, { LOBBY_DOMEINEN: '*' }, DOMEIN, { LOBBY_IP_ADRESSEN: '203.0.113.0/24' }]) {
+    assert.doesNotThrow(() => leesInstellingen({ ...PROXY, ...extra }));
+  }
 });
 
 describe('de hub start niet', () => {
@@ -71,7 +63,6 @@ describe('de hub start niet', () => {
 
   test('ja, nee en auto', () => {
     fout({ LOBBY_HTTP_IN_EIGEN_NETWERK: 'yes' }, 'LOBBY_HTTP_IN_EIGEN_NETWERK moet ja of nee zijn.');
-    fout({ LOBBY_CODE_VERPLICHT: 'soms' }, 'LOBBY_CODE_VERPLICHT moet auto, ja of nee zijn.');
   });
 
   test('vreemd adres, ook met tekens die in een shell iets doen', () => {
@@ -140,11 +131,8 @@ describe('de hub start niet', () => {
     fout({ LOBBY_LUISTER: '0.0.0.0' }, 'LOBBY_ADRES is lokaal, maar LOBBY_LUISTER staat open voor het netwerk.');
   });
 
-  test('zo open dat iedereen erin kan', () => {
-    fout({ LOBBY_CODE_VERPLICHT: 'nee' }, 'Zonder LOBBY_DOMEINEN kom je alleen met een uitnodiging binnen. Zet LOBBY_CODE_VERPLICHT niet op nee.');
-    const open = { ...PROXY, LOBBY_DOMEINEN: '*', LOBBY_CODE_VERPLICHT: 'nee' };
-    fout(open, 'Zo kan iedereen op internet erin. Zet LOBBY_CODE_VERPLICHT=ja, een IP-lijst of LOBBY_DOMEINEN.');
-    assert.doesNotThrow(() => leesInstellingen({ ...open, LOBBY_IP_ADRESSEN: '203.0.113.0/24' }));
+  test('een instelling die niet meer bestaat, zodat niemand ongemerkt een open hub krijgt', () => {
+    for (const waarde of ['auto', 'ja', 'nee']) fout({ LOBBY_CODE_VERPLICHT: waarde }, /^LOBBY_CODE_VERPLICHT bestaat niet meer\. Haal hem weg\./);
   });
 
   test('certificaat en sleutel', { skip: !heeft('openssl') && 'openssl ontbreekt' }, (t) => {
@@ -174,12 +162,8 @@ describe('waarschuwingen', () => {
     assert.ok(waarschuwingen(LAN).includes('Sleutels en berichten gaan onversleuteld over je netwerk.'));
   });
 
-  test('openbaar zonder code en zonder IP-lijst', () => {
-    assert.ok(waarschuwingen({ ...PROXY, ...DOMEIN, LOBBY_CODE_VERPLICHT: 'nee' })
-      .includes('Het e-mailadres is te vervalsen. Wie een toegestaan domein kent, komt erin.'));
-  });
-
-  test('elk domein zonder code in het eigen netwerk', () => {
-    assert.ok(waarschuwingen({ ...LAN, LOBBY_DOMEINEN: '*' }).includes('Iedereen in je netwerk kan erin.'));
+  test('een domeinlijst houdt niemand tegen die liegt', () => {
+    assert.ok(waarschuwingen(DOMEIN)[0].startsWith('Een e-mailadres is te verzinnen.'));
+    assert.deepEqual(waarschuwingen(PROXY), []);
   });
 });

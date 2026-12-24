@@ -63,7 +63,8 @@ export function statusPagina(gegevens, repo) {
     [gegevens.geweigerdVandaag, 'Geweigerd vandaag'],
   ].map(([getal, naam, uitleg]) => `<li><b>${veilig(getal)}</b>${veilig(naam)}${uitleg ? `<small>${veilig(uitleg)}</small>` : ''}</li>`);
   const feiten = [
-    ['Toegang', gegevens.toegang],
+    ['Een lobby starten', gegevens.starten],
+    ['Meedoen', 'Alleen met een uitnodiging'],
     ['Netwerk', gegevens.netwerk],
     ['Verbinding', gegevens.verbinding],
   ].map(([naam, waarde]) => `<div><dt>${naam}</dt><dd>${veilig(waarde)}</dd></div>`);
@@ -73,7 +74,7 @@ export function statusPagina(gegevens, repo) {
 <dl>${feiten.join('')}</dl>
 <section>
 <a class="btn" href="${veilig(repo.link)}">Zet in Claude</a>
-<p class="klein">De Claude-app opent met een ingevuld bericht. Druk op Enter. Typ daarna /lobby.</p>
+<p class="klein">De Claude-app opent met een ingevuld bericht. Druk op Enter. Typ daarna /lobby en zeg waar het over gaat. Je krijgt een link om anderen uit te nodigen.</p>
 </section>
 <section>
 <h2>Of zelf in een terminal</h2>

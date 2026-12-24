@@ -4,10 +4,7 @@ import { ipSleutel, klantIp, maakIpLijst, normaalIp, THUISREEKSEN } from './netw
 
 const KWARTIER = 15 * 60 * 1000;
 
-export function toegangTekst({ domeinen, codeVerplicht }) {
-  if (codeVerplicht) return 'Alleen met een uitnodiging';
-  return domeinen.alle ? 'Iedereen die de hub kan bereiken' : 'E-maildomein of uitnodiging';
-}
+export const startTekst = ({ domeinen }) => (domeinen.length ? 'Alleen met een e-mailadres van een vast domein' : 'Iedereen die hier kan komen');
 
 export function netwerkTekst({ ipLijst, bereik }) {
   if (ipLijst) return 'Vaste lijst van IP-adressen';
@@ -57,8 +54,8 @@ export function maakToegang({ instellingen, db, sleutels, klok, log }) {
 
   const teksten = {
     proxy: `Deze hub werkt alleen via ${adres}.`,
-    ip_onbekend: 'Je IP-adres is niet vast te stellen. De beheerder moet de proxy nakijken.',
-    ip: 'Je IP-adres mag niet in deze hub.',
+    ip_onbekend: 'Deze lobby werkt alleen vanaf bepaalde netwerken, en kan niet zien op welk netwerk jij zit. Dat ligt niet aan jou. Meld het aan degene die de lobby-server beheert: de proxy geeft geen IP-adres door.',
+    ip: 'Deze lobby werkt alleen vanaf bepaalde netwerken, zoals dat van je werk. Jij zit nu op een ander netwerk. Verbind met dat netwerk of met de VPN en probeer het opnieuw.',
     sleutel: 'Deze computer heeft geen toegang meer. Vraag om een nieuwe link en plak die achter /lobby.',
   };
 

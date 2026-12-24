@@ -48,6 +48,7 @@ let weg = 0; // de hub was weg: tot dan niet opnieuw proberen
 let gemeld = false; // één melding per storing
 let instructiesNodig = false; // na het inkorten van een gesprek is Claude ze kwijt
 let straks = null; // wat Claude nog moet weten, bij het volgende bericht
+let hier = null; // de koppeling van deze chat: bij /clear is die uit $.state al weg voordat wij het horen
 let bijWissel = () => {};
 
 // Wie wil weten dat dit een andere chat of een andere lobby werd.
@@ -57,7 +58,9 @@ export function alsChatWisselt(doe) {
 
 export async function koppeling($) {
   const { value } = await $.state.get(KOPPEL);
-  return value && value.sessie === await $.session.id() ? value : null;
+  const k = value && value.sessie === await $.session.id() ? value : null;
+  if (k) hier = k;
+  return k;
 }
 
 async function haalWeg() {
@@ -80,17 +83,39 @@ export async function stemAf($) {
   return k;
 }
 
-export async function ontkoppel($) {
+async function laatLos($) {
+  hier = null;
   await $.state.set(KOPPEL, null, { lasts: 'transcript' });
   await haalWeg();
   bijWissel();
+}
+
+export async function ontkoppel($) {
+  const k = await koppeling($);
+  await laatLos($);
+  await meldAf($, k);
+}
+
+// Zeg de hub dat deze chat er niet meer bij hoort: dan wordt een andere chat van dezelfde gebruiker wakker.
+// Lukt het niet, dan merkt de hub het na twee minuten zelf.
+async function meldAf($, k, geduld = GEDULD) {
+  if (k) await roep($, k.hub, 'nieuws', { sessie: k.sessie, lobby: k.lobby, vorm: 'wek', los: true }, geduld).catch(() => {});
+}
+
+// Deze chat gaat dicht, of het venster gaat verder als een andere chat. De koppeling blijft voor als hij hervat wordt.
+export async function chatStopt($, sessie) {
+  const k = hier;
+  hier = null;
+  await andereChat();
+  // Claude Code geeft hier samen anderhalve seconde voor.
+  if (k?.sessie === sessie) await meldAf($, k, 1000);
 }
 
 // Nieuws voor deze chat. Mag het niet meer, dan hoort de chat er niet meer bij en zeggen we dat één keer.
 export async function nieuws($, k, invoer, timeoutMs) {
   const uit = await roep($, k.hub, 'nieuws', { sessie: k.sessie, lobby: k.lobby, ...invoer }, timeoutMs);
   if (uit.isFout) {
-    await ontkoppel($);
+    await laatLos($);
     const reden = uit.reden === 'sleutel' ? GEEN_TOEGANG : NIET_MEER;
     $.ui.log(reden);
     // Anders vertelt Claude uit het gesprek van eerder dat zijn gebruiker nog meedoet.
@@ -118,7 +143,11 @@ export async function koppel($, hub, lobby) {
   const erbij = await roep($, hub, 'nieuws', { sessie: k.sessie, lobby: k.lobby, vorm: 'wek', koppel: true });
   const dossier = erbij.isFout ? erbij : await roep($, hub, 'lees', { lobby: k.lobby });
   if (dossier.isFout) meld(dossier.reden === 'sleutel' ? GEEN_TOEGANG : dossier.tekst);
+  const vorige = await koppeling($);
   await $.state.set(KOPPEL, k, { lasts: 'transcript' });
+  // Binnen één hub ziet die zelf dat de chat van lobby wisselt.
+  hier = k;
+  if (vorige && vorige.hub !== hub) await meldAf($, vorige);
   bijWissel();
   await stemAf($);
   laatst = await $.clock.now();
@@ -215,7 +244,7 @@ export function naInkorten() {
 }
 
 // Na /clear en /resume gaat hetzelfde venster verder als een andere chat.
-export async function andereChat() {
+async function andereChat() {
   await haalWeg();
   bijWissel();
   straks = null;

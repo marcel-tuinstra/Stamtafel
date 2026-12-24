@@ -158,8 +158,14 @@ const TUSSENDOOR = 'Dit kwam binnen terwijl je werkt. Ga door met je opdracht. W
 // De uitleg is voor een AI die doorwerkt. bericht: het komt mee met een bericht van de gebruiker, dan hoort de herinnering erbij.
 export function nieuwsTussendoor(ctx, lobby, sessie, bericht = false) {
   const { tekst, tot } = haal(ctx, lobby, sessieId(sessie), { herinneren: bericht });
-  return { tekst, tot, uitleg: TUSSENDOOR };
+  return { tekst, tot: volgnummer(ctx.db, lobby, tot), uitleg: TUSSENDOOR };
 }
+
+// Naar buiten gaat het nummer binnen de lobby. Het echte nummer telt de hele hub, en verraadt hoe druk het bij anderen is.
+export const volgnummer = (db, lobby, id) =>
+  db.prepare('SELECT count(*) AS n FROM gebeurtenissen WHERE lobby_id = ? AND id <= ?').get(lobby.id, id).n;
+export const idVan = (db, lobby, nummer) =>
+  db.prepare('SELECT max(id) AS id FROM (SELECT id FROM gebeurtenissen WHERE lobby_id = ? ORDER BY id LIMIT ?)').get(lobby.id, nummer).id ?? 0;
 
 const moetHerinneren = ({ db, nu, email }, lobby, vorige) =>
   heeftWerk(db, email, lobby.id) && (!vorige?.herinnerd_op || nu - vorige.herinnerd_op >= 60 * MINUUT);

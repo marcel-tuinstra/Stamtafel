@@ -172,7 +172,7 @@ export function maakPluginRepo({ adres, map }) {
   const { prompt, link } = bericht('Zet de lobby in mijn Claude.', [
     '1. Heb je de tool mcp__lobby__lobby? Dan staat hij er al: zeg alleen "Gelukt. Typ /lobby."',
     installeer,
-    '3. Zeg daarna alleen: "Gelukt. Begin een nieuwe chat en typ /lobby."',
+    '3. Zeg daarna alleen: "Gelukt. Typ /lobby om te beginnen. Kent Claude dat nog niet? Begin dan eerst een nieuwe chat."',
   ]);
 
   const uitnodiging = (code) => bericht(`Ik ben uitgenodigd voor een lobby: ${linkNaar(adres, code)}`, [

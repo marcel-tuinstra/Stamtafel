@@ -13,9 +13,10 @@ export function uitnodigingsPagina(zicht, { repo, nu }) {
     const { status, tekst } = linkFout(zicht.reden, zicht.max);
     return { status, ...maakPagina('Deze link werkt niet', `<h1>Deze link werkt niet</h1>\n<p>${veilig(tekst)}</p>`, KOP) };
   }
-  const { code, lobby, door, verlooptOp } = zicht;
-  const titel = lobby ? `${hostNaam(door)} nodigt je uit` : "Jij mag hier lobby's starten";
-  const onder = lobby ? `Het gaat over: ${lobby.naam}` : 'Zet de lobby in je eigen Claude.';
+  // Zonder lobby is het een persoonlijke link: daarmee krijgt iemand zijn plek terug, bijvoorbeeld op een nieuwe computer.
+  const { code, lobby, door, wie, verlooptOp } = zicht;
+  const titel = lobby ? `${hostNaam(door)} nodigt je uit` : `Dit is de link van ${hostNaam(wie)}`;
+  const onder = lobby ? `Het gaat over: ${lobby.naam}` : `Ben jij ${hostNaam(wie)}? Dan ga je hiermee op deze computer verder in je lobby's.`;
   const { prompt, link } = repo.uitnodiging(code);
 
   return {
@@ -27,7 +28,7 @@ export function uitnodigingsPagina(zicht, { repo, nu }) {
 <ol>
 <li>Claude opent met een ingevuld bericht. Druk op Enter.</li>
 <li>Vraagt Claude of hij iets mag uitvoeren? Dat is het installeren van de lobby. Sta het toe.</li>
-<li>${lobby ? 'Kies je naam. Klaar.' : 'Kies je naam. Typ daarna /lobby om te beginnen.'}</li>
+<li>${lobby ? 'Kies je naam. Klaar.' : 'Klaar. Typ /lobby om verder te gaan.'}</li>
 </ol>
 <section>
 <h2>Nog geen Claude-app?</h2>
