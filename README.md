@@ -15,7 +15,7 @@ Je krijgt een link van iemand die een lobby startte.
 
 1. Klik op de link en dan op `Meedoen in Claude`. Claude opent met een ingevuld bericht.
 2. Druk op Enter. Vraagt Claude of hij iets mag uitvoeren, sta dat dan toe. Zo komt de lobby op je computer.
-3. Kies je naam.
+3. Kies je naam. Vraagt Claude ook welk e-mailadres de ander van je kent, kies dat dan. Zet die persoon je daarna op de lijst van een nieuwe lobby, dan zie je die vanzelf. Liever niet? Dan doe je gewoon mee op naam.
 
 Heb je de lobby al in Claude, typ dan `/lobby` met de link of de code erachter. Komt de uitnodiging van een andere hub dan je eigen, gebruik dan de hele link.
 
@@ -25,10 +25,17 @@ Dat mag iedereen die de plugin heeft. Heb je die nog niet, open dan het adres va
 
 1. Typ `/lobby`.
 2. Kies `Lobby starten`.
-3. Zeg in één zin waar het over gaat.
+3. Zeg in één zin waar het over gaat. Wil je mensen erbij, noem dan hun e-mailadres.
 4. Kies je naam. Dat hoeft alleen de eerste keer.
 
 Je krijgt meteen een link om te delen, met een korte code erbij. In één keer kan ook: `/lobby een nieuwe folder maken`.
+
+**Mensen op je lijst.** Noem je `ben@voorbeeld.nl`, dan zijn er twee mogelijkheden:
+
+- Je kent dit adres al: Ben gaf het op toen hij met jouw link meedeed. Dan staat de nieuwe lobby vanzelf in zijn menu achter `/lobby`.
+- Je kent dit adres nog niet. Stuur hem dan deze ene keer de link. Geeft hij zijn adres op, dan hoeft dat daarna niet meer.
+
+Claude zegt erbij welke van de twee het is. Deed Ben al eens mee zonder zijn adres te geven? Zeg dan "Ben is ben@voorbeeld.nl", of nodig hem uit op zijn naam. Ook dan is er geen link nodig. Een lijst maken kan ook later, in een lobby die al loopt.
 
 Doet er iemand mee, dan zie je dat in je chat. In gewone taal vraag je Claude om iemand weg te halen, een nieuwe link te maken of de lobby te sluiten.
 
@@ -155,7 +162,15 @@ De hub laat dan alleen adressen uit je eigen netwerk toe. Een doorgezette poort 
 
 **Een uitnodiging is een link.** Hij geldt voor één lobby, 24 uur lang, voor hooguit 10 mensen. De eigenaar kan hem intrekken. Wie de link heeft, kan meedoen. Stuur hem dus alleen naar wie erbij hoort.
 
-**Daarna telt de sleutel.** Bij het meedoen krijgt de computer een eigen geheime sleutel, buiten het gesprek om. De rechten hangen daaraan, nooit aan een naam of e-mailadres dat iemand opgeeft. Kiest iemand jouw naam, dan maakt de hub er `ben-2` van. De sleutel staat in een bestand van Claude Code dat alleen jij kunt lezen. Dat bestand is niet versleuteld.
+**Daarna telt de sleutel.** Bij het meedoen krijgt de computer een eigen geheime sleutel, buiten het gesprek om. De rechten hangen daaraan. Een naam of e-mailadres opgeven is niet genoeg: een adres telt alleen als de host het op zijn lijst zette, en alleen samen met een link van die host. Kiest iemand jouw naam, dan maakt de hub er `ben-2` van. De sleutel staat in een bestand van Claude Code dat alleen jij kunt lezen. Dat bestand is niet versleuteld.
+
+**Een adres op je lijst** geldt alleen voor jou. Zet een vreemde `ben@voorbeeld.nl` op zijn eigen lijst, dan levert dat hem bij jouw lobby's niets op. Wie met jouw link als eerste een adres van je lijst opgeeft, is voor jou voortaan die persoon. Een tweede met hetzelfde adres neemt het niet over. Vraag je Claude "Is iedereen er al?", dan hoor je:
+
+- wie nog niet binnen is;
+- wie binnenkwam zonder adres van je lijst, zolang er nog iemand ontbreekt;
+- wie een adres opgaf dat al van een ander is.
+
+Klopt er iets niet, zeg dan "Kees is kim@voorbeeld.nl" of "dat is Ben niet". Haal je een adres van de lijst, dan is die persoon ook uit de lobby. Alleen jij ziet de adressen op je lijst.
 
 **Een gast** kan alleen in de lobby waarvoor hij is uitgenodigd.
 
@@ -166,7 +181,9 @@ De hub laat dan alleen adressen uit je eigen netwerk toe. Een doorgezette poort 
 | `LOBBY_IP_ADRESSEN` | Alleen deze IP-adressen en reeksen bereiken de hub, bijvoorbeeld `203.0.113.0/24`. Dat geldt ook voor gasten met een uitnodiging en voor het installeren. |
 | `LOBBY_DOMEINEN` | Alleen wie een e-mailadres met zo'n domein opgeeft, mag een lobby starten, bijvoorbeeld `voorbeeld.nl`. Zet een komma tussen meer domeinen. Een gast met een uitnodiging mag van elk domein zijn. |
 
-**Een e-mailadres is te verzinnen.** Er is geen login, dus de hub kijkt niet of het adres echt van jou is. Een domein houdt vergissingen tegen, geen kwade wil. Wil je zeker weten dat alleen je eigen mensen erbij kunnen, gebruik dan `LOBBY_IP_ADRESSEN`. De plugin vraagt alleen om een e-mailadres als er een domein is ingesteld. De hub bewaart dat adres niet.
+**Een e-mailadres is te verzinnen.** Er is geen login, dus de hub kijkt niet of het adres echt van jou is. Een domein houdt vergissingen tegen, geen kwade wil. Wil je zeker weten dat alleen je eigen mensen erbij kunnen, gebruik dan `LOBBY_IP_ADRESSEN`. Een adres op je lijst werkt net zo: het geldt pas samen met jouw link.
+
+**Wanneer vraagt de plugin om je e-mailadres?** In twee gevallen, en het gaat pas naar de hub als je het kiest. Bij het starten, als er een domein is ingesteld: dat adres bewaart de hub niet. En bij het meedoen, als degene die je uitnodigt nog op een adres wacht: staat jouw adres op die lijst, dan onthoudt de hub het, alleen voor die persoon.
 
 Wie één keer een goed adres opgaf, mag blijven starten, ook als je de lijst later verandert. Haal zo iemand weg met `lobby weg`.
 
@@ -185,7 +202,7 @@ Is een grens bereikt, dan krijgt alleen iets nieuws een nette weigering. Lobby's
 
 Zit de hub vol, kijk dan met `lobby mensen` wie er een sleutel heeft en haal met `lobby weg` weg wie er niet hoort. Dat maakt meteen plek. Er gaat geen lobby verloren: met een persoonlijke link krijgt iemand alles terug.
 
-**Lege lobby's verdwijnen vanzelf.** Dat gebeurt alleen als er niets in staat behalve het doel, niemand anders meedeed of is uitgenodigd, en de eigenaar 30 dagen niet in de hub was. Is er iets genoteerd, gevraagd of veranderd, dan blijft de lobby altijd staan. Ook een sleutel vervalt als die 30 dagen niet is gebruikt en de eigenaar ervan in geen enkele lobby zit. Die persoon kiest dan opnieuw een naam. Een naam die ooit van iemand was, krijgt een ander nooit.
+**Lege lobby's verdwijnen vanzelf.** Dat gebeurt alleen als er niets in staat behalve het doel, niemand anders meedeed, is uitgenodigd of op de lijst staat, en de eigenaar 30 dagen niet in de hub was. Is er iets genoteerd, gevraagd of veranderd, dan blijft de lobby altijd staan. Ook een sleutel vervalt als die 30 dagen niet is gebruikt en de eigenaar ervan in geen enkele lobby zit. Die persoon kiest dan opnieuw een naam. Een naam die ooit van iemand was, krijgt een ander nooit.
 
 **Codes raden** wordt geremd: na 10 foute codes in een kwartier weigert de hub dat IP-adres elke code. Een pagina zonder geldige link noemt geen namen van lobby's.
 
@@ -265,7 +282,7 @@ In de chat praat je gewoon met Claude. Die kiest zelf wat er in de lobby moet ge
 |---|---|
 | Kiezen uit een menu | `/lobby` |
 | Starten | "Zet een lobby op voor het offertesjabloon." of `/lobby offertesjabloon` |
-| Iemand uitnodigen | "Geef me de link nog eens." |
+| Iemand uitnodigen | "Zet ben@voorbeeld.nl erbij." of "Geef me de link nog eens." |
 | Iemand weghalen | "Haal Sanne uit de lobby." |
 | Iets vragen | "Vraag Ben of de bedragen met of zonder btw zijn." |
 | Beslissen (alleen de eigenaar) | "Zonder btw, en de btw apart onderaan." |

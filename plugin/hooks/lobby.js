@@ -16,7 +16,7 @@ let zelfGezegd = []; // de laatste berichten van de gebruiker in deze chat
 const NIETS = 'Er is niets veranderd. Typ /lobby met de link of code die je kreeg, of /lobby start en waar het over gaat.';
 const HUB_WEG = 'De lobby is nu niet bereikbaar. Probeer het over een minuut nog eens.';
 const GESTOPT = 'Deze chat hoort niet meer bij de lobby. Verder gaan kan altijd met /lobby.';
-const WAAROVER = 'Waar gaat het over? Typ het in één zin.';
+const WAAROVER = 'Waar gaat het over? Typ het in één zin. Wil je mensen erbij, noem dan hun e-mailadres.';
 const PLAK = 'Plak de link of code die je kreeg.';
 
 function uitleg(fout) {
@@ -79,6 +79,7 @@ const KIES_TOOL = {
       doel: { type: 'string', description: 'Bij starten: waar het over gaat, in de woorden van je gebruiker. Weet je het niet, vraag het.' },
       naam: { type: 'string', description: 'Bij starten: een korte naam voor de lobby. Kies hem zelf uit het doel.' },
       van: { type: 'string', enum: ['persoon', 'ai'], description: 'Bij starten: "persoon" als je gebruiker het doel zelf zei, anders "ai".' },
+      mensen: { type: 'string', description: 'Bij starten: alleen wie je gebruiker zelf noemt om uit te nodigen. E-mailadressen of namen, met komma\'s ertussen.' },
       link: { type: 'string', description: 'Bij meedoen: de link of code, precies zoals je gebruiker hem gaf.' },
       lobby: { type: 'string', description: 'Bij verder: id of naam van de lobby.' },
       als: { type: 'string', description: 'De naam waaronder je gebruiker wil meedoen. Alleen als die hem zelf noemde.' },
@@ -87,7 +88,7 @@ const KIES_TOOL = {
 };
 
 // Claude ziet de velden van deze tool pas als hij hem opzoekt. Daarom staan ze erbij als hij hem nodig heeft.
-const ZO_STARTEN = 'mcp__lobby__lobby met {"doe":"starten","doel":"<waar het over gaat, in de woorden van de gebruiker>","naam":"<korte naam, kies zelf>","van":"persoon"}';
+const ZO_STARTEN = 'mcp__lobby__lobby met {"doe":"starten","doel":"<waar het over gaat, in de woorden van de gebruiker>","naam":"<korte naam, kies zelf>","van":"persoon","mensen":"<wie de gebruiker noemt om mee te doen: e-mailadressen of namen, met komma\'s ertussen; noemt hij niemand, laat dit veld dan weg>"}';
 const ZO_MEEDOEN = 'mcp__lobby__lobby met {"doe":"meedoen","link":"<de link of code>"}';
 
 // De voornaam en de hele naam uit het account op deze computer, als keuzes. Het gaat pas naar de hub als de gebruiker kiest.
@@ -116,11 +117,32 @@ async function eisBekend($, hub) {
   if (antwoord !== ja) meld(NIETS);
 }
 
+// Alleen als degene die uitnodigt nog op een e-mailadres wacht. Wegklikken mag: dan doet hij gewoon mee op naam.
+async function vraagAdres($, van) {
+  const wie = String(van ?? '').replace(/[^\p{L}\p{N}@._+-]/gu, '').slice(0, 60) || 'Degene die je uitnodigt';
+  const { emailAddress: email } = await account($);
+  const nee = 'Liever niet';
+  const antwoord = await $.ui.ask(`${wie} heeft mensen op e-mailadres uitgenodigd. Welk adres kent ${wie} van jou? Dan zie je volgende lobby's vanzelf.`,
+    { header: 'E-mail', options: [email ?? 'Ik typ het hieronder', nee] }).catch(() => undefined);
+  if (antwoord === nee) return '';
+  // Geen adres en geen nee: dan mag de vraag een volgende keer nog eens komen.
+  return antwoord?.includes('@') ? antwoord.trim() : undefined;
+}
+
 async function meedoen($, { hub, code }, als) {
   await eisBekend($, hub);
   // Eerst zonder naam: zo merkt iemand meteen of de link werkt, en is een naam alleen de eerste keer nodig.
-  let uit = await wissel($, hub, '/meedoen', { code });
-  if (uit.reden === 'naam') uit = await wissel($, hub, '/meedoen', { code, naam: await vraagNaam($, als) });
+  // email null: deze plugin kan het adres vragen, als de hub het nodig heeft.
+  const wie = { code, email: null };
+  let uit = await wissel($, hub, '/meedoen', wie);
+  if (uit.reden === 'naam') {
+    wie.naam = await vraagNaam($, als);
+    uit = await wissel($, hub, '/meedoen', wie);
+  }
+  if (uit.reden === 'email') {
+    wie.email = await vraagAdres($, uit.van);
+    uit = await wissel($, hub, '/meedoen', wie);
+  }
   if (!uit.ok) meld(uit.tekst);
   if (!uit.lobby) {
     return { tekst: `Gelukt, je bent hier ${uit.wie}. Typ /lobby om verder te gaan.`, context: 'Deze link is verwerkt. Doe er verder niets mee.' };
@@ -182,13 +204,17 @@ async function vraagEmail($) {
   return antwoord.includes('@') ? antwoord.trim() : meld(NIETS);
 }
 
-async function starten($, { naam, doel, van, als }) {
+async function starten($, { naam, doel, van, mensen, als }) {
   if (!doel?.trim()) meld(`Veld "doel" ontbreekt. Gebruik ${ZO_STARTEN}. Weet je het doel niet, vraag het je gebruiker.`);
   const hub = await hostHub($, als);
-  const uit = await roep($, hub, 'start', { naam: naam?.trim() || doel.trim().slice(0, 40), doel, van: van ?? 'ai' });
+  const wat = { naam: naam?.trim() || doel.trim().slice(0, 40), doel, van: van ?? 'ai' };
+  let uit = await roep($, hub, 'start', { ...wat, ...(mensen?.trim() && { mensen }) });
+  // Een oudere hub kent geen lijst: dan gaat het met de link.
+  const zonderLijst = uit.isFout && uit.tekst.includes('Veld "mensen" ken ik niet');
+  if (zonderLijst) uit = await roep($, hub, 'start', wat);
   if (uit.isFout) meld(uit.reden === 'sleutel' ? GEEN_TOEGANG : uit.tekst);
   const id = /Id: ([a-z0-9]{8})\./.exec(uit.tekst)[1];
-  return `${uit.tekst}\n\n${await koppel($, hub, { id, naam: naam ?? doel })}`;
+  return `${uit.tekst}${zonderLijst ? '\nMensen op een lijst zetten kan hier nog niet. Zeg tegen je gebruiker dat iedereen de link nodig heeft.' : ''}\n\n${await koppel($, hub, { id, naam: naam ?? doel })}`;
 }
 
 async function verder($, lobby) {
@@ -303,7 +329,7 @@ async function menuInLobby($, k) {
   const uit = await roep($, k.hub, 'nodig_uit', { lobby: k.lobby });
   const regel = (kop) => new RegExp(`${kop}: (\\S+)`).exec(uit.tekst)?.[1];
   if (uit.isFout) meld(uit.tekst);
-  return { tekst: `Stuur deze link naar wie mee mag doen:\n${regel('Link om te delen')}\n\nOf geef de code ${regel('Code')}. Allebei werken ze hooguit 24 uur. Een nieuwe maken kan altijd: vraag het je Claude.` };
+  return { tekst: `Stuur deze link naar wie mee mag doen:\n${regel('Link om te delen')}\n\nOf geef de code ${regel('Code')}. Allebei werken ze hooguit 24 uur. Een nieuwe maken kan altijd: vraag het je Claude.\n\nWie je al kent, hoeft geen link. Noem je Claude dan de naam of het e-mailadres.` };
 }
 
 // Wat er achter /lobby staat, of wat iemand in het venster zelf typte.

@@ -44,9 +44,10 @@ test('een vreemde kan niet uitvinden of lastigvallen wie er nog meer zijn', asyn
   h.sleutel(persoon('sanne'));
   const { sleutel } = await begin(h, { naam: 'Eva' });
   const lobby = /Id: (\w+)\./.exec(await h.goed(mens(sleutel), 'start', LOBBY))[1];
-  for (const wie of ['sanne@voorbeeld.nl', 'niemand@voorbeeld.nl']) {
-    assert.equal(await h.mis(mens(sleutel), 'nodig_uit', { lobby, wie }), `Fout: Ik ken hier geen "${wie}". Deel de link met diegene.`);
-  }
+  const [bekend, onbekend] = await Promise.all(['sanne@voorbeeld.nl', 'kim@voorbeeld.nl']
+    .map(async (wie) => (await h.goed(mens(sleutel), 'nodig_uit', { lobby, wie })).replaceAll(wie, 'X')));
+  assert.equal(bekend, onbekend);
+  assert.deepEqual((await h.toegelaten(persoon('sanne'))).lobbys, []);
 });
 
 describe('met een beperking', () => {

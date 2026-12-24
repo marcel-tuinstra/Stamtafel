@@ -179,7 +179,7 @@ test('de tool geeft een link en code om te delen, en kent alleen wie er al is', 
   assert.match(await h.goed(ben, 'nodig_uit', { lobby }), /Werkt nog 22 uur/);
   assert.doesNotMatch(await h.goed(ben, 'nodig_uit', { lobby, nieuw: true }), new RegExp(code));
   assert.equal(h.hub.sleutels.bekijk(code).reden, 'ingetrokken');
-  assert.equal(await h.mis(ben, 'nodig_uit', { lobby, wie: 'eva' }), 'Fout: Ik ken hier geen "eva". Deel de link met diegene.');
+  assert.match(await h.goed(ben, 'nodig_uit', { lobby, wie: 'eva' }), /^eva ken je hier nog niet\. Zeg tegen je gebruiker: stuur eva deze ene keer de link[^]*\/u\//);
 
   // Werk voor wie er nog niet is: alleen de eigenaar, en het is voor wie onder die naam binnenkomt.
   const uit = await h.goed(ben, 'noteer', { lobby, soort: 'verdeling', tekst: 'de folder', wie: 'Eva', van: 'persoon' });
@@ -187,7 +187,7 @@ test('de tool geeft een link en code om te delen, en kent alleen wie er al is', 
   assert.match(await h.goed(ben, 'lees', { lobby }), /eva \(doet nog niet mee\)/);
   const eva = await h.meedoen(h.hub.sleutels.linkVan(lobby).code, 'Eva');
   assert.equal(eva.wie, 'eva');
-  assert.equal(await h.mis(gast(eva.sleutel), 'vraag', { lobby, tekst: 'x', voor: 'niemand', van: 'ai' }), 'Fout: niemand doet niet mee in deze lobby.');
+  assert.equal(await h.mis(gast(eva.sleutel), 'vraag', { lobby, tekst: 'x', voor: 'kim', van: 'ai' }), 'Fout: kim doet niet mee in deze lobby.');
 });
 
 test('klaargezet werk komt ook aan als de naam in deze hub al bezet is', async (t) => {

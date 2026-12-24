@@ -2,6 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 
 const HUB = 'http://127.0.0.1:4817'
 const LINK = `${HUB}/u/K7QM-2XRD`
+const WAAROVER = 'Waar gaat het over? Typ het in één zin. Wil je mensen erbij, noem dan hun e-mailadres.'
 const TOOLS = ['start', 'join', 'lees', 'nodig_uit', 'noteer', 'vraag', 'antwoord', 'besluit', 'sluit', 'nieuws'].map((name) => ({
   name, description: name, inputSchema: { type: 'object', properties: { lobby: { type: 'string' }, soort: {}, nummer: {}, stand: {}, van: {}, wie: {}, tekst: {} }, required: ['lobby'] },
 }))
@@ -16,7 +17,7 @@ async function opzet($: any, on: any, { lobby = true, sleutel = true, noteer = '
     tools: [] as string[], keuzes: [] as string[], gevraagd: [] as any[], menu: { wie: 'ben', host: true, lobbys: [] as any[] }, meedoen: null as any, weiger: null as any,
     // Wat de hub op /host zegt: eerst om een naam vragen.
     host: (b: any) => (b.naam ? { ok: true, sleutel: 'x', wie: 'sanne', lobby: null } : { ok: false, reden: 'naam', tekst: '' }) as any,
-    check: 'allow', menuElders: null as any,
+    oud: false, check: 'allow', menuElders: null as any,
     kast: new Map<string, any>(sleutel ? [[`sleutel ${HUB}`, { sleutel: 'lob_geheim' }]] : []), koppeling: undefined as any, afgehandeld: undefined as any, gesprek,
   }
   const rpc = (body: any) => {
@@ -26,6 +27,7 @@ async function opzet($: any, on: any, { lobby = true, sleutel = true, noteer = '
     s.vragen.push({ tool: name, ...a })
     const tekst = (t: string, extra = {}) => ({ content: [{ type: 'text', text: t }], ...extra })
     if (s.reden) return tekst('mag niet', { isError: true, _meta: { 'lobby/reden': s.reden } })
+    if (name === 'start' && s.oud && a.mensen) return tekst('Fout: Veld "mensen" ken ik niet.', { isError: true })
     if (name === 'start') return tekst(`Lobby "x" gestart. Id: abcd2345. Jij bent eigenaar.\nLink om te delen: ${LINK}\nCode: K7QM-2XRD`)
     if (name === 'nodig_uit') return tekst(`Link om te delen: ${LINK}\nCode: K7QM-2XRD`)
     if (name === 'lees') return tekst('HET DOSSIER')
@@ -126,6 +128,30 @@ test('meedoen met een link: naam kiezen, sleutel in het kastje, en die komt nerg
   await mens()
   expect(s.context.at(-1)).toEqual(['NIEUWS'])
   expect(s.vragen.at(-1)).toEqual({ tool: 'nieuws', sessie: 's1', lobby: 'abcd2345', vorm: 'tussendoor', bericht: true, gezien: 9 })
+})
+
+test('wacht de host op een e-mailadres, dan vraagt hij dat één keer; nee en wegklikken mag', async ($, on) => {
+  const { s, typ, tool } = await opzet($, on, { lobby: false, sleutel: false })
+  s.meedoen = (b: any) => (!b.naam ? { ok: false, reden: 'naam', tekst: '?' }
+    : b.email === null ? { ok: false, reden: 'email', tekst: '?', van: 'milan' }
+      : { ok: true, wie: 'sanne', host: false, lobby: { id: 'abcd2345', naam: 'Folder', rol: 'meepraten' } })
+  const stuurde = () => JSON.parse(s.http.filter((e: any) => e.url.endsWith('/meedoen')).at(-1).init.body)
+  s.keuzes = ['Sanne', 'sanne@voorbeeld.nl']
+  expect((await typ(LINK)).text).toContain('Je doet mee in "Folder"')
+  expect(s.gevraagd[1]).toEqual(['milan heeft mensen op e-mailadres uitgenodigd. Welk adres kent milan van jou? Dan zie je volgende lobby\'s vanzelf.', 'sanne@voorbeeld.nl', 'Liever niet'])
+  expect(stuurde()).toEqual({ code: 'K7QM-2XRD', naam: 'Sanne', email: 'sanne@voorbeeld.nl' })
+  s.keuzes = ['Sanne', 'Liever niet']
+  await typ(LINK)
+  expect(stuurde().email).toBe('')
+  s.keuzes = ['Sanne']
+  expect((await typ(LINK)).text).toContain('Je doet mee in "Folder"')
+  expect('email' in stuurde()).toBe(false)
+  // Wie de gebruiker noemt, gaat mee bij het starten.
+  await tool('lobby', { doe: 'starten', doel: 'x', als: 'Sanne', mensen: 'ben@voorbeeld.nl, kim' })
+  expect(s.vragen.find((v) => v.tool === 'start').mensen).toBe('ben@voorbeeld.nl, kim')
+  // Een oudere hub kent dat veld niet: dan start de lobby toch.
+  s.oud = true
+  expect(await tool('lobby', { doe: 'starten', doel: 'x', mensen: 'kim' })).toContain('dat iedereen de link nodig heeft')
 })
 
 test('geïnstalleerd via de knop: dezelfde chat vraagt de naam en doet mee, één keer', async ($, on) => {
@@ -248,7 +274,7 @@ test('het menu: uitnodigingen eerst, hooguit vier keuzes, en wegklikken verander
   expect((await typ()).text).toContain('Er is niets veranderd.')
   expect(s.gevraagd[0]).toEqual(['Wat wil je doen?', 'Meedoen: Drie (van ben)', 'Verder in: Een (van ben)', 'Verder in: Twee (van ben)', 'Lobby starten of een link plakken'])
   s.keuzes = ['Lobby starten of een link plakken', 'Lobby starten']
-  expect((await typ()).text).toBe('Waar gaat het over? Typ het in één zin.')
+  expect((await typ()).text).toBe(WAAROVER)
   expect(s.gevraagd.at(-1)).toEqual(['Wat wil je doen?', 'Lobby starten', 'Meedoen met een link'])
   s.keuzes = ['Verder in: Twee (van ben)']
   expect((await typ()).text).toBe('Deze chat hoort nu bij "Twee". Vraag je Claude gerust hoe het ervoor staat.')
@@ -285,7 +311,7 @@ test('installeren, /lobby, waar het over gaat, een naam, en dan de link', async 
   s.keuzes = ['Lobby starten']
   const uit = await typ()
   expect(s.gevraagd[0]).toEqual(['Wat wil je doen?', 'Lobby starten', 'Meedoen met een link'])
-  expect(uit.text).toBe('Waar gaat het over? Typ het in één zin.')
+  expect(uit.text).toBe(WAAROVER)
   expect(uit.context[0]).toContain('starten')
   expect(s.http).toHaveLength(0)
   s.keuzes = ['Sanne']

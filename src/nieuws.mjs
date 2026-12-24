@@ -69,9 +69,21 @@ export const jijBent = (email) => `Jij bent ${email}.`;
 
 export const standRegels = (db, email) => [jijBent(email), ...overzicht(db, email)];
 
+// Alleen de eigenaar ziet de adressen op zijn lijst. Zo merkt hij meteen of de goede binnenkwam.
+const lijstBij = (db, lobby, email) => (lobby.eigenaar === email ? db.prepare('SELECT adres, wie, ook FROM lijst WHERE lobby_id = ?').all(lobby.id) : []);
+
+function bijLijst(wie, lijst) {
+  const zijn = lijst.find((r) => r.wie === wie);
+  const ook = lijst.find((r) => r.ook?.split(', ').includes(wie));
+  if (zijn) return ` (op je lijst als ${zijn.adres})`;
+  if (ook) return ` (gaf ${ook.adres} op, maar dat is al van ${ook.wie ?? 'een ander'})`;
+  return lijst.some((r) => !r.wie) ? ' (zonder adres van je lijst)' : '';
+}
+
 // Eén bericht, zonder de naam van de lobby. Wat de hub zegt, staat vóór de vrije tekst.
-function berichtTekst(g, email) {
-  if (g.soort === 'meedoen' || g.soort === 'gesloten') return `${g.soort} door ${g.door}`;
+function berichtTekst(g, email, lijst = []) {
+  if (g.soort === 'meedoen') return `meedoen door ${g.door}${bijLijst(g.door, lijst)}`;
+  if (g.soort === 'gesloten') return `gesloten door ${g.door}`;
   const voor = g.voor_email ? `, voor ${g.voor_email === email ? 'jou' : g.voor_email}` : '';
   return `${g.soort} #${g.nummer} van ${g.door} (${g.van})${voor}${g.ingekort ? ' [ingekort]' : ''}: ${g.tekst}`;
 }
@@ -82,12 +94,13 @@ function rangVan(g, email) {
 }
 
 function berichtenSinds({ db, email, computerId }, lobby, sinds) {
+  const lijst = lijstBij(db, lobby, email);
   return db.prepare(`SELECT id AS volg, soort, nummer, tekst, van, door, voor_email, ingekort FROM gebeurtenissen
     WHERE lobby_id = :lobby AND id > :sinds AND NOT (door = :email AND computer_id = :computer) ORDER BY id`)
     .all({ lobby: lobby.id, sinds, email, computer: computerId })
     .map((g) => ({
       rang: rangVan(g, email), volg: g.volg, bericht: true, ingekort: g.ingekort === 1,
-      tekst: `"${lobby.naam}" (${lobby.id}): ${berichtTekst(g, email)}`,
+      tekst: `"${lobby.naam}" (${lobby.id}): ${berichtTekst(g, email, lijst)}`,
     }));
 }
 
@@ -96,10 +109,11 @@ const INGEKORT = '[ingekort]: lees met nummer geeft de hele tekst zoals die nu i
 // Alle berichten van één lobby vanaf een volgnummer, ook je eigen. Zo is terug te lezen wat niet in het nieuws paste.
 export function berichtenVanaf({ db, email }, lobby, vanaf) {
   const rijen = db.prepare('SELECT * FROM gebeurtenissen WHERE lobby_id = ? ORDER BY id LIMIT -1 OFFSET ?').all(lobby.id, vanaf - 1);
+  const lijst = lijstBij(db, lobby, email);
   const getoond = [];
   let tekens = 0;
   for (const g of rijen) {
-    const tekst = `[${vanaf + getoond.length}] ${berichtTekst(g, email)}`;
+    const tekst = `[${vanaf + getoond.length}] ${berichtTekst(g, email, lijst)}`;
     if (getoond.length >= MAX_BERICHTEN || tekens + tekst.length > MAX_TEKENS) break;
     tekens += tekst.length;
     getoond.push(tekst);

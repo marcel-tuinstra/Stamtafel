@@ -18,7 +18,7 @@ const domeinVan = (email) => email.slice(email.indexOf('@') + 1);
 export const domeinToegestaan = (domeinen, email) => !domeinen.length || domeinen.includes(domeinVan(email));
 
 // Die gebruikt de hub zelf. Niemand heet zo zonder nummer erachter.
-export const BEZETTE_NAMEN = new Set(['hub', 'lobby', 'claude', 'ai', 'persoon', 'iedereen', 'eigenaar', 'beheerder']);
+export const BEZETTE_NAMEN = new Set(['hub', 'lobby', 'claude', 'ai', 'persoon', 'iedereen', 'eigenaar', 'beheerder', 'niemand']);
 
 // Een naam zoals de hub hem schrijft: klein, met streepjes. Leeg als er geen letter of cijfer in zit.
 export function naamVan(tekst) {

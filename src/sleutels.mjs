@@ -1,7 +1,8 @@
 // Links en sleutels: een link laat iemand binnen, een sleutel zegt daarna wie dat is.
 import { createHash, randomInt } from 'node:crypto';
+import { hoortErbij, moetAdres, noemtAdres } from './adresboek.mjs';
 import { GRENS_TEKST } from './grenzen.mjs';
-import { BEZETTE_NAMEN, naamVan, willekeurig } from './namen.mjs';
+import { BEZETTE_NAMEN, naamVan, normaalEmail, willekeurig } from './namen.mjs';
 import { geldigeLink, komtBinnen, lobbyVol, nieuweLink, toonCode, transactie, trekLinksIn } from './opslag.mjs';
 
 // Zo leest de hub wat iemand overtypt: een O is een nul, een I of L een een.
@@ -21,6 +22,8 @@ const NIET_GELUKT = {
   hub_vol: [429, GRENS_TEKST.hub_vol],
   // Geen fout van de link: de plugin vraagt de naam en probeert het opnieuw.
   naam: [200, 'Onder welke naam doe je mee?'],
+  // Ook geen fout: de eigenaar wacht op iemand van zijn lijst.
+  email: [200, 'Met welk e-mailadres ben je uitgenodigd?'],
 };
 
 // Dezelfde zinnen op de pagina en in de chat. Nooit de naam van een lobby.
@@ -31,7 +34,7 @@ export function linkFout(reden, max) {
 }
 
 export function maakSleutels(db, { klok = Date.now } = {}) {
-  const zoekLink = (code) => db.prepare(`SELECT k.*, l.naam, l.status FROM links k
+  const zoekLink = (code) => db.prepare(`SELECT k.*, l.naam, l.status, l.eigenaar FROM links k
     LEFT JOIN lobbys l ON l.id = k.lobby_id WHERE k.code = ?`).get(leesCode(code));
 
   // Waarom een link niet werkt, of null. Sluiten trekt de links ook in, dus dat gaat voor.
@@ -85,7 +88,8 @@ export function maakSleutels(db, { klok = Date.now } = {}) {
   // Hosten hoort bij de persoon, dus bij al zijn computers.
   const maakHost = (wie) => db.prepare('UPDATE sleutels SET host = 1 WHERE wie = ?').run(wie);
 
-  function wissel({ code, sleutel, naam, magErbij }) {
+  // email: niet meegestuurd is een oude plugin of een weggeklikte vraag, null is nog niet gevraagd, leeg is liever niet.
+  function wissel({ code, sleutel, naam, email, magErbij }) {
     const link = zoekLink(code);
     const reden = waaromNiet(link);
     const nee = (waarom) => ({ ok: false, reden: waarom, max: link?.max });
@@ -107,11 +111,15 @@ export function maakSleutels(db, { klok = Date.now } = {}) {
       if (!naamVan(naam)) return nee('naam');
     }
 
+    if (!reden && email === null && moetAdres(db, link, houder?.wie)) return { ...nee('email'), van: link.eigenaar };
+
     const nieuw = !houder || (link.wie && link.wie !== houder.wie) ? nieuweSleutel(link.wie ?? vrijeNaam(naam), false) : null;
     const { id, wie } = nieuw ?? houder;
     let lobby = null;
     if (link.lobby_id) {
-      const rol = komtBinnen({ db, nu: klok(), email: wie, computerId: id }, link.lobby_id, link.rol);
+      const opLijst = !reden && typeof email === 'string' ? noemtAdres(db, klok(), link, wie, normaalEmail(email)) : null;
+      const rol = komtBinnen({ db, nu: klok(), email: wie, computerId: id }, link.lobby_id, opLijst ?? link.rol);
+      if (!reden) hoortErbij(db, link.lobby_id, wie);
       lobby = { id: link.lobby_id, naam: link.naam, rol };
     } else {
       maakHost(wie);

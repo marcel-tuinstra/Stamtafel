@@ -78,7 +78,7 @@ test('werk en vragen kunnen al naar wie is uitgenodigd, maar die ziet ze pas na 
   assert.match(dossier, new RegExp(`#${taak} .*ben@voorbeeld\\.nl \\[te doen\\]: de API`));
   assert.match(dossier, /voor ben@voorbeeld\.nl: welk formaat\?/);
   assert.equal(await h.mis(sanne, 'noteer', { lobby, soort: 'verdeling', tekst: 'x', wie: 'vreemd@voorbeeld.nl', van: 'persoon' }),
-    'Fout: vreemd@voorbeeld.nl doet niet mee in deze lobby.');
+    'Fout: vreemd@voorbeeld.nl doet nog niet mee. Gebruik hier een voornaam: wie onder die naam binnenkomt, krijgt het.');
 });
 
 test('komt iemand niet, dan sluit het antwoord van de eigenaar de vraag', async (t) => {
@@ -204,8 +204,12 @@ test('een gesloten lobby kun je alleen lezen', async (t) => {
 test('uitnodigen: niet jezelf, en niet wie je nog niet kent', async (t) => {
   const { h, lobby } = await opzet(t);
   assert.equal(await h.mis(sanne, 'nodig_uit', { lobby, wie: sanne.email, rol: 'meekijken' }), 'Fout: Je bent zelf de eigenaar.');
-  assert.equal(await h.mis(sanne, 'nodig_uit', { lobby, wie: 'eva@voorbeeld.nl' }), 'Fout: Ik ken hier geen "eva@voorbeeld.nl". Deel de link met diegene.');
+  const uit = await h.goed(sanne, 'nodig_uit', { lobby, wie: 'eva@voorbeeld.nl' });
+  assert.match(uit, /^eva@voorbeeld\.nl ken je hier nog niet\. Zeg tegen je gebruiker: stuur eva@voorbeeld\.nl deze ene keer de link/);
+  assert.match(uit, /\/u\//);
+  // Alleen de eigenaar ziet wie er op de lijst staat.
+  assert.match(await h.goed(sanne, 'lees', { lobby }), /eva@voorbeeld\.nl: nog niet binnen/);
   assert.equal(await h.mis(sanne, 'start', { naam: 'Twee', doel: 'x', van: 'persoon', uitnodigen: [] }), 'Fout: Veld "uitnodigen" ken ik niet.');
   assert.equal((await h.status()).lobbysOpen, 1);
-  assert.doesNotMatch(await h.goed(sanne, 'lees', { lobby }), /eva@/);
+  assert.equal(await h.mis(eva, 'lees', { lobby }), GEEN_TOEGANG);
 });

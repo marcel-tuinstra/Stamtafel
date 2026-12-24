@@ -18,7 +18,7 @@ export class LobbyFout extends Error {
   name = 'LobbyFout';
 }
 
-const fout = (tekst) => {
+export const fout = (tekst) => {
   throw new LobbyFout(tekst);
 };
 
@@ -84,6 +84,13 @@ CREATE TABLE IF NOT EXISTS wekkers (
 CREATE TABLE IF NOT EXISTS eigen_werk (
   email TEXT NOT NULL, lobby_id TEXT NOT NULL REFERENCES lobbys, nummer INTEGER NOT NULL, PRIMARY KEY (lobby_id, nummer)
 ) STRICT;
+CREATE TABLE IF NOT EXISTS lijst (
+  lobby_id TEXT NOT NULL REFERENCES lobbys ON DELETE CASCADE, adres TEXT NOT NULL, rol TEXT NOT NULL CHECK (rol IN ('meepraten', 'meekijken')),
+  wie TEXT, vanzelf INTEGER NOT NULL DEFAULT 0 CHECK (vanzelf IN (0, 1)), ook TEXT, PRIMARY KEY (lobby_id, adres)
+) STRICT;
+CREATE TABLE IF NOT EXISTS adresboek (
+  eigenaar TEXT NOT NULL, wie TEXT NOT NULL, adres TEXT NOT NULL, sinds INTEGER NOT NULL, PRIMARY KEY (eigenaar, wie, adres)
+) STRICT;
 CREATE TABLE IF NOT EXISTS weigeringen (
   dag TEXT NOT NULL, sleutel TEXT NOT NULL, PRIMARY KEY (dag, sleutel)
 ) STRICT;
@@ -98,6 +105,8 @@ CREATE INDEX IF NOT EXISTS antwoorden_vraag ON antwoorden (lobby_id, vraag_numme
 CREATE INDEX IF NOT EXISTS links_lobby ON links (lobby_id);
 CREATE INDEX IF NOT EXISTS gelezen_lobby ON gelezen (lobby_id);
 CREATE INDEX IF NOT EXISTS wekkers_lobby ON wekkers (lobby_id);
+CREATE INDEX IF NOT EXISTS lijst_adres ON lijst (adres);
+CREATE UNIQUE INDEX IF NOT EXISTS adresboek_adres ON adresboek (eigenaar, adres) WHERE adres <> '';
 `;
 
 export function transactie(db, werk) {
@@ -261,7 +270,7 @@ const eisOpen = (lobby) => {
 };
 
 // Kies de lobby en controleer in één keer of je dit mag.
-function voorSchrijven(ctx, verwijzing, rol) {
+export function voorSchrijven(ctx, verwijzing, rol) {
   const lobby = kiesLobby(ctx, verwijzing);
   eisRol(lobby, rol);
   eisOpen(lobby);
@@ -274,7 +283,10 @@ function eisDeelnemer({ db, email }, lobby, wie) {
   const rij = db.prepare('SELECT rol FROM deelnemers WHERE lobby_id = ? AND email = ?').get(lobby.id, wie);
   if (rij?.rol === 'meekijken') fout(`${wie} kijkt alleen mee en kan dit niet oppakken.`);
   if (rij) return null;
-  if (lobby.eigenaar !== email || wie.includes('@') || BEZETTE_NAMEN.has(wie)) fout(`${wie} doet niet mee in deze lobby.`);
+  if (lobby.eigenaar === email && wie.includes('@')) {
+    fout(`${wie} doet nog niet mee. Gebruik hier een voornaam: wie onder die naam binnenkomt, krijgt het.`);
+  }
+  if (lobby.eigenaar !== email || BEZETTE_NAMEN.has(wie)) fout(`${wie} doet niet mee in deze lobby.`);
   return wie;
 }
 
@@ -319,11 +331,17 @@ function zoekSoort(ctx, lobby, nummer, soort) {
   return regel;
 }
 
-// De hub kent iemand als er een sleutel voor is. Je moet hem ook zelf kennen, van een lobby waar je samen in zat:
+// De hub kent iemand als er een sleutel voor is. Je moet hem ook zelf kennen, van een lobby waar je samen in zat of uit je adresboek:
 // iedereen mag hier een lobby starten, en een vreemde hoort niet wie er nog meer zijn.
-const kent = ({ db, email }, wie) => Boolean(db.prepare('SELECT 1 FROM sleutels WHERE wie = ? AND ingetrokken_op IS NULL').get(wie))
+export const kent = ({ db, email }, wie) => Boolean(db.prepare('SELECT 1 FROM sleutels WHERE wie = ? AND ingetrokken_op IS NULL').get(wie))
   && Boolean(db.prepare(`SELECT 1 FROM deelnemers a JOIN deelnemers b ON b.lobby_id = a.lobby_id
-    WHERE a.email = ? AND b.email = ? AND b.status = 'actief'`).get(email, wie));
+    WHERE a.email = :ik AND b.email = :wie AND b.status = 'actief'
+    UNION ALL SELECT 1 FROM adresboek WHERE eigenaar = :ik AND wie = :wie AND adres <> ''`).get({ ik: email, wie }));
+
+// Heet iemand die je kent hier net anders, zoals ben-2? Alleen uit je eigen lobby's.
+export const lijktOp = ({ db, email }, naam) => db.prepare(`SELECT DISTINCT b.email AS wie FROM deelnemers a
+  JOIN deelnemers b ON b.lobby_id = a.lobby_id AND b.status = 'actief' AND b.email <> a.email WHERE a.email = ? ORDER BY b.email`).all(email)
+  .map((d) => d.wie).filter((wie) => wie.startsWith(`${naam}-`) && /^\d+$/.test(wie.slice(naam.length + 1))).slice(0, 3);
 
 function zetDeelnemer(ctx, lobby, { wie, rol }) {
   const { db, nu } = ctx;
@@ -331,6 +349,7 @@ function zetDeelnemer(ctx, lobby, { wie, rol }) {
   if (rol === 'geen') {
     const { changes } = db.prepare('DELETE FROM deelnemers WHERE lobby_id = ? AND email = ?').run(lobby.id, wie);
     if (!changes) fout(`${wie} staat niet in deze lobby.`);
+    db.prepare('DELETE FROM lijst WHERE lobby_id = ? AND wie = ?').run(lobby.id, wie);
     // Anders is diegene met een oude link zo weer binnen.
     trekLinksIn(db, nu, lobby.id);
     return { wie, rol, was: 'weg' };
@@ -392,15 +411,18 @@ export function join(ctx, { lobby: verwijzing }) {
   return { ...lobby, deelname: 'actief' };
 }
 
+export const nodigLinkUit = ({ db, nu, email }, lobby, rol = 'meepraten') =>
+  geldigeLink(db, nu, lobby.id, rol) ?? nieuweLink(db, nu, { lobby: lobby.id, rol, door: email });
+
 // Zonder wie: de link om te delen. Met wie: iemand die de hub al kent uitnodigen, een rol wijzigen of weghalen.
 export function nodigUit(ctx, { lobby: verwijzing, wie, rol, nieuw }) {
-  const { db, nu, email } = ctx;
+  const { db, nu } = ctx;
   const lobby = voorSchrijven(ctx, verwijzing, 'eigenaar');
   if (!wie) {
     if (rol === 'geen') fout('Veld "wie" ontbreekt.');
     const als = rol ?? 'meepraten';
     if (nieuw) trekLinksIn(db, nu, lobby.id, als);
-    return { link: geldigeLink(db, nu, lobby.id, als) ?? nieuweLink(db, nu, { lobby: lobby.id, rol: als, door: email }) };
+    return { link: nodigLinkUit(ctx, lobby, als) };
   }
   if (nieuw) fout('Veld "nieuw" klopt niet.');
   const uit = zetDeelnemer(ctx, lobby, { wie, rol: rol ?? 'meepraten' });
