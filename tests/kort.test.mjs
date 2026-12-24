@@ -13,7 +13,7 @@ async function opzet(t) {
   const lobby = await h.lobby(sanne, { meepraten: [ben, milan] });
   const doe = (wie, tool, args) => h.goed(wie, tool, { lobby, ...args });
   const mis = (wie, tool, args) => h.mis(wie, tool, { lobby, ...args });
-  const nieuws = (wie, sessie = 's1') => h.goed(wie, 'nieuws', { sessie });
+  const nieuws = (wie, sessie = 's1') => h.goed(wie, 'nieuws', { lobby, sessie });
   return { h, lobby, doe, mis, nieuws };
 }
 
@@ -63,8 +63,9 @@ test('wat niet in het nieuws past, is met vanaf terug te lezen zonder gaten', as
   await nieuws(ben);
   for (let i = 1; i <= 30; i++) await doe(sanne, 'vraag', { tekst: `v${i}.`, van: 'ai' });
   await h.goed(milan, 'vraag', { lobby: tweede, tekst: 'elders', van: 'ai' });
-  // Een uitnodiging telt niet mee in de nummering.
-  await doe(sanne, 'nodig_uit', { email: eva.email });
+  // Een uitnodiging is geen bericht en telt niet mee in de nummering.
+  h.sleutel(eva);
+  await doe(sanne, 'nodig_uit', { wie: eva.email });
   const tekst = await nieuws(ben);
   const [, aantal, id, vanaf] = tekst.match(/^En nog (\d+) berichten\. Lees ze met lees: lobby ([a-z2-7]{8}) vanaf (\d+)\.$/m);
   assert.equal(id, lobby);
@@ -90,16 +91,10 @@ test('wat niet in het nieuws past, is met vanaf terug te lezen zonder gaten', as
   assert.equal(await mis(ben, 'lees', { vanaf: 1, nummer: 1 }), 'Fout: Kies één van nummer, vanaf en wat.');
 });
 
-test('ook lobby\'s en uitnodigingen die niet passen worden genoemd en zijn op te vragen', async (t) => {
-  const { h, nieuws } = await opzet(t);
+test('de lijst van lees noemt al je lobby\'s en uitnodigingen', async (t) => {
+  const { h } = await opzet(t);
   for (let i = 0; i < 7; i++) await h.goed(ben, 'start', { naam: `eigen ${i}.`, doel: 'x', van: 'ai' });
-  for (let i = 0; i < 5; i++) {
-    await h.goed(milan, 'start', { naam: `gast ${i}.`, doel: 'x', van: 'ai', uitnodigen: [{ email: ben.email }, { email: eva.email }] });
-  }
-  const tekst = await nieuws(ben);
-  assert.equal(tekst.match(/\| Lobby "/g).length, 5);
-  assert.equal(tekst.match(/\| Uitnodiging: /g).length, 3);
-  assert.match(tekst, /^En nog 5 lobby's of uitnodigingen\. Lees ze met lees, wat "lobbys"\.$/m);
+  for (let i = 0; i < 5; i++) await h.lobby(milan, { naam: `gast ${i}.`, uitgenodigd: [ben, eva] });
   const lijst = await h.goed(ben, 'lees', { wat: 'lobbys' });
   assert.equal(lijst.match(/\| Lobby "/g).length, 8);
   assert.equal(lijst.match(/\| Uitnodiging: /g).length, 5);
@@ -287,7 +282,7 @@ test('een database van versie 1 werkt door, met wat erin stond', (t) => {
   oud.close();
   for (let i = 0; i < 2; i++) {
     const db = openOpslag(map);
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 4);
     assert.deepEqual(db.prepare('SELECT ingekort FROM gebeurtenissen ORDER BY id').all().map((r) => r.ingekort), [0, 1, 0, 1]);
     assert.doesNotThrow(() => db.prepare('SELECT vervangt FROM regels').all());
     db.close();

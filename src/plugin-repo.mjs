@@ -1,8 +1,11 @@
-// Git over "smart HTTP", protocol v2, zonder git en zonder npm: één commit uit het geheugen.
+// De plugin uitdelen, zonder git en zonder npm: als zip met een marketplace.json, en als git over "smart HTTP"
+// (protocol v2, één commit uit het geheugen) voor een hub op http of een lokaal adres.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { deflateSync, gunzipSync } from 'node:zlib';
+import { crc32, deflateSync, gunzipSync } from 'node:zlib';
+import { linkNaar } from './namen.mjs';
+import { bereikVan } from './netwerk.mjs';
 
 const MAX_BODY = 64 * 1024;
 const PAD_REFS = '/plugin.git/info/refs';
@@ -20,12 +23,52 @@ const DELIM = Buffer.from('0001');
 function leesMap(pad) {
   const inhoud = new Map();
   for (const item of readdirSync(pad, { withFileTypes: true })) {
-    if (item.name.startsWith('.') && item.name !== '.claude-plugin' && item.name !== '.mcp.json') continue;
+    if (item.name.startsWith('.') && item.name !== '.claude-plugin') continue;
     const vol = join(pad, item.name);
     if (item.isDirectory()) inhoud.set(item.name, leesMap(vol));
     else if (item.isFile()) inhoud.set(item.name, readFileSync(vol));
   }
   return inhoud;
+}
+
+// Elk bestand met zijn pad, altijd in dezelfde volgorde.
+const platteLijst = (map, voor = '') => [...map].sort(([a], [b]) => (a < b ? -1 : 1))
+  .flatMap(([naam, waarde]) => (waarde instanceof Map ? platteLijst(waarde, `${voor}${naam}/`) : [[`${voor}${naam}`, waarde]]));
+
+// Een zip zonder compressie en met een vaste datum: dezelfde inhoud geeft dezelfde bytes, en dus dezelfde sha256.
+function maakZip(map) {
+  const delen = [];
+  const index = [];
+  let plek = 0;
+  for (const [pad, data] of platteLijst(map)) {
+    const naam = Buffer.from(pad);
+    // Wat in beide koppen staat: versie 2.0, namen in UTF-8, niet ingepakt, 1 januari 1980, controlegetal en lengtes.
+    const vast = Buffer.alloc(26);
+    vast.writeUInt16LE(20, 0);
+    vast.writeUInt16LE(0x800, 2);
+    vast.writeUInt16LE(0x21, 8);
+    vast.writeUInt32LE(crc32(data), 10);
+    vast.writeUInt32LE(data.length, 14);
+    vast.writeUInt32LE(data.length, 18);
+    vast.writeUInt16LE(naam.length, 22);
+    const lokaal = Buffer.concat([Buffer.from('PK\x03\x04'), vast, naam, data]);
+    // In de index staan er ook het systeem (Unix), de rechten en de plek bij.
+    const kop = Buffer.from('PK\x01\x02\x14\x03');
+    const rest = Buffer.alloc(14);
+    rest.writeUInt32LE((0o100644 << 16) >>> 0, 6);
+    rest.writeUInt32LE(plek, 10);
+    index.push(Buffer.concat([kop, vast, rest, naam]));
+    delen.push(lokaal);
+    plek += lokaal.length;
+  }
+  const inhoudsopgave = Buffer.concat(index);
+  const einde = Buffer.alloc(22);
+  einde.write('PK\x05\x06');
+  einde.writeUInt16LE(index.length, 8);
+  einde.writeUInt16LE(index.length, 10);
+  einde.writeUInt32LE(inhoudsopgave.length, 12);
+  einde.writeUInt32LE(plek, 16);
+  return Buffer.concat([...delen, inhoudsopgave, einde]);
 }
 
 // boom = Map van naam naar Buffer (bestand) of Map (map).
@@ -102,18 +145,41 @@ export function maakPluginRepo({ adres, map }) {
   const manifest = JSON.parse(manifestMap.get('plugin.json'));
   manifest.userConfig.hub.default = adres;
   manifestMap.set('plugin.json', Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`));
-  const catalogus = { name: marketplace, owner: { name: 'Lobby-hub' }, plugins: [{ name: 'lobby', source: './plugins/lobby' }] };
+  const catalogus = (source) => `${JSON.stringify({ name: marketplace, owner: { name: 'Lobby-hub' }, plugins: [{ name: 'lobby', source }] })}\n`;
   const { commit, pack } = bouwCommit(new Map([
-    ['.claude-plugin', new Map([['marketplace.json', Buffer.from(`${JSON.stringify(catalogus)}\n`)]])],
+    ['.claude-plugin', new Map([['marketplace.json', Buffer.from(catalogus('./plugins/lobby'))]])],
     ['plugins', new Map([['lobby', plugin]])],
   ]));
+  const zip = maakZip(plugin);
+  const sha256 = createHash('sha256').update(zip).digest('hex');
+  // Het adres met de sha erin: een nieuwe versie komt zo nooit uit een oude cache.
+  const zipCatalogus = catalogus({ source: 'archive', url: `${adres}/lobby.zip?v=${sha256.slice(0, 12)}`, sha256 });
 
+  // Claude Code neemt een zip alleen aan van een https-adres dat niet op deze computer staat.
+  const zonderGit = adres.startsWith('https:') && bereikVan(new URL(adres).hostname) !== 'lokaal';
   // Een adres met [ ] (IPv6) is voor de shell een patroon.
   const q = adres.includes('[') ? "'" : '';
-  const opdracht = `claude plugin install lobby --marketplace ${q}${adres}/plugin.git${q} --config ${q}hub=${adres}${q}`;
-  const codeOpdracht = `read -rs C; printf '{"code":"%s"}' "$C" | claude plugin configure lobby@${marketplace} --values-stdin; unset C`;
-  const prompt = `Installeer de lobby-plugin van ${adres} op deze computer. Vraag mij eerst of het mag. Voer dan uit:\n\n${opdracht}\n\nZeg daarna dat ik een nieuwe sessie moet beginnen. Vraag niet om een uitnodigingscode en laat mij die niet in dit gesprek zetten.`;
-  const link = `claude://code/new?q=${encodeURIComponent(prompt)}`;
+  const bron = `${adres}${zonderGit ? '/marketplace.json' : '/plugin.git'}`;
+  const opdracht = `claude plugin install lobby --marketplace ${q}${bron}${q}`;
+
+  const bericht = (begin, stappen) => {
+    const prompt = `${begin}\n\nRegel dit voor mij, zonder uitleg over techniek:\n${stappen.join('\n')}`;
+    return { prompt, link: `claude://code/new?q=${encodeURIComponent(prompt)}` };
+  };
+  const installeer = `2. Zo niet, voer dan dit uit: ${opdracht}\n   Kent de computer "claude" niet? Gebruik dan het programma uit de omgevingsvariabele CLAUDE_CODE_EXECPATH.`;
+
+  // Voor de knop "Zet in Claude" op de statuspagina.
+  const { prompt, link } = bericht('Zet de lobby in mijn Claude.', [
+    '1. Heb je de tool mcp__lobby__lobby? Dan staat hij er al: zeg alleen "Gelukt. Typ /lobby."',
+    installeer,
+    '3. Zeg daarna alleen: "Gelukt. Begin een nieuwe chat en typ /lobby."',
+  ]);
+
+  const uitnodiging = (code) => bericht(`Ik ben uitgenodigd voor een lobby: ${linkNaar(adres, code)}`, [
+    `1. Heb je de tool mcp__lobby__lobby? Roep die aan met {"doe":"meedoen","link":"${linkNaar(adres, code)}"}. Dan ben je klaar.`,
+    installeer,
+    `3. Zeg daarna alleen: "Gelukt. Kies hieronder je naam. Zie je geen vraag, typ dan /lobby ${code}. Kent Claude /lobby niet? Begin dan eerst een nieuwe chat."`,
+  ]);
 
   const advertentie = () => gitAntwoord('advertisement',
     [pkt('version 2\n'), pkt('agent=lobby-hub\n'), pkt('ls-refs\n'), pkt('fetch=shallow\n'), pkt('object-format=sha1\n'), FLUSH]);
@@ -162,5 +228,5 @@ export function maakPluginRepo({ adres, map }) {
     return pad === PAD_REFS ? advertentie() : uploadPack(verzoek);
   }
 
-  return { marketplace, commit, opdracht, codeOpdracht, prompt, link, behandel };
+  return { marketplace, commit, catalogus: zipCatalogus, zip, zonderGit, opdracht, prompt, link, uitnodiging, behandel };
 }

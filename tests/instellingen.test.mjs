@@ -127,7 +127,7 @@ describe('de hub start niet', () => {
   test('http in het eigen netwerk alleen als bewuste keuze', () => {
     for (const adres of ['http://192.168.1.10:4817', 'http://10.0.0.5', 'http://nas.local', 'http://[fd00::1]:4817']) {
       fout({ LOBBY_ADRES: adres },
-        'LOBBY_ADRES gebruikt http in je eigen netwerk. Codes gaan dan leesbaar over het netwerk. Gebruik https, of zet LOBBY_HTTP_IN_EIGEN_NETWERK=ja.');
+        'LOBBY_ADRES gebruikt http in je eigen netwerk. Sleutels gaan dan leesbaar over het netwerk. Gebruik https, of zet LOBBY_HTTP_IN_EIGEN_NETWERK=ja.');
     }
     fout({ ...PROXY, LOBBY_HTTP_IN_EIGEN_NETWERK: 'ja' }, 'LOBBY_HTTP_IN_EIGEN_NETWERK hoort niet bij een https-adres.');
   });
@@ -141,9 +141,9 @@ describe('de hub start niet', () => {
   });
 
   test('zo open dat iedereen erin kan', () => {
-    fout({ LOBBY_CODE_VERPLICHT: 'nee' }, 'Zonder LOBBY_DOMEINEN is een code verplicht. Zet LOBBY_CODE_VERPLICHT niet op nee.');
+    fout({ LOBBY_CODE_VERPLICHT: 'nee' }, 'Zonder LOBBY_DOMEINEN kom je alleen met een uitnodiging binnen. Zet LOBBY_CODE_VERPLICHT niet op nee.');
     const open = { ...PROXY, LOBBY_DOMEINEN: '*', LOBBY_CODE_VERPLICHT: 'nee' };
-    fout(open, 'Zo kan iedereen op internet erin. Zet een code, een IP-lijst of LOBBY_DOMEINEN.');
+    fout(open, 'Zo kan iedereen op internet erin. Zet LOBBY_CODE_VERPLICHT=ja, een IP-lijst of LOBBY_DOMEINEN.');
     assert.doesNotThrow(() => leesInstellingen({ ...open, LOBBY_IP_ADRESSEN: '203.0.113.0/24' }));
   });
 
@@ -171,7 +171,7 @@ describe('waarschuwingen', () => {
   const waarschuwingen = (env) => leesInstellingen(env).waarschuwingen;
 
   test('http in het eigen netwerk', () => {
-    assert.ok(waarschuwingen(LAN).includes('Codes en berichten gaan onversleuteld over je netwerk.'));
+    assert.ok(waarschuwingen(LAN).includes('Sleutels en berichten gaan onversleuteld over je netwerk.'));
   });
 
   test('openbaar zonder code en zonder IP-lijst', () => {

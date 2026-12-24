@@ -107,7 +107,7 @@ export function leesInstellingen(env) {
   const bereik = bereikVan(host);
   if (!https && bereik === 'openbaar') stop('LOBBY_ADRES is openbaar en gebruikt http. Gebruik https.');
   if (!https && bereik === 'eigen-netwerk' && bewustHttp !== 'ja') {
-    stop('LOBBY_ADRES gebruikt http in je eigen netwerk. Codes gaan dan leesbaar over het netwerk. Gebruik https, of zet LOBBY_HTTP_IN_EIGEN_NETWERK=ja.');
+    stop('LOBBY_ADRES gebruikt http in je eigen netwerk. Sleutels gaan dan leesbaar over het netwerk. Gebruik https, of zet LOBBY_HTTP_IN_EIGEN_NETWERK=ja.');
   }
   if (https && bewustHttp === 'ja') stop('LOBBY_HTTP_IN_EIGEN_NETWERK hoort niet bij een https-adres.');
   if (!https && (metCertificaat || proxies)) stop('LOBBY_CERTIFICAAT en LOBBY_PROXIES horen bij een https-adres.');
@@ -128,14 +128,14 @@ export function leesInstellingen(env) {
   const tls = metCertificaat ? leesCertificaat(w, host) : null;
 
   const geenDomeinen = !domeinen.alle && !domeinen.lijst.length;
-  if (geenDomeinen && codeKeuze === 'nee') stop('Zonder LOBBY_DOMEINEN is een code verplicht. Zet LOBBY_CODE_VERPLICHT niet op nee.');
+  if (geenDomeinen && codeKeuze === 'nee') stop('Zonder LOBBY_DOMEINEN kom je alleen met een uitnodiging binnen. Zet LOBBY_CODE_VERPLICHT niet op nee.');
   if (bereik === 'openbaar' && domeinen.alle && codeKeuze === 'nee' && !ipLijst) {
-    stop('Zo kan iedereen op internet erin. Zet een code, een IP-lijst of LOBBY_DOMEINEN.');
+    stop('Zo kan iedereen op internet erin. Zet LOBBY_CODE_VERPLICHT=ja, een IP-lijst of LOBBY_DOMEINEN.');
   }
   const codeVerplicht = geenDomeinen || codeKeuze === 'ja' || (codeKeuze === 'auto' && bereik === 'openbaar' && !ipLijst);
 
   const waarschuwingen = [];
-  if (manier === 'lan') waarschuwingen.push('Codes en berichten gaan onversleuteld over je netwerk.');
+  if (manier === 'lan') waarschuwingen.push('Sleutels en berichten gaan onversleuteld over je netwerk.');
   if (bereik === 'openbaar' && !codeVerplicht && !ipLijst) {
     waarschuwingen.push('Het e-mailadres is te vervalsen. Wie een toegestaan domein kent, komt erin.');
   }

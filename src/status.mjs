@@ -1,4 +1,4 @@
-// Statuspagina: alleen aantallen en hoe je verbindt. Nooit namen, adressen van mensen, lobbynamen of codes.
+// De opmaak van elke pagina, en de statuspagina: alleen aantallen en hoe je verbindt. Nooit namen, lobbynamen of codes.
 import { createHash } from 'node:crypto';
 
 const CSS = `
@@ -8,12 +8,13 @@ const CSS = `
 body{margin:0;background:var(--bg);color:var(--body);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI","Helvetica Neue",Arial,sans-serif}
 main{max-width:880px;margin:0 auto;padding:clamp(16px,5vw,56px) 16px}
 h1,h2{margin:0;color:var(--fg);font-weight:700;line-height:1.15;letter-spacing:-.02em}
-h1{font-size:30px}h2{font-size:20px;margin-bottom:8px}p{margin:0}
+h1{font-size:30px}h2{font-size:20px;margin-bottom:8px}p{margin:0}h1,h2,p{overflow-wrap:anywhere}
+p+p,p+.btn{margin-top:16px}ol{margin:16px 0 0;padding-left:20px}li+li{margin-top:6px}a{color:var(--fg)}
 .win{background:var(--card);border-radius:20px;box-shadow:var(--shadow);border:1px solid var(--line);padding:clamp(16px,4vw,36px)}
 header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px 16px;margin-bottom:20px}
 .ok{font-size:14px;font-weight:600;padding:6px 12px;border-radius:999px;background:var(--tealbg);color:var(--teal)}
 .tiles{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
-.tiles li{background:var(--bg);border-radius:14px;padding:18px;font-size:15px}
+.tiles li{background:var(--bg);border-radius:14px;padding:18px;font-size:15px;margin:0}
 .tiles b{display:block;color:var(--fg);font-size:44px;line-height:1.05;letter-spacing:-.02em;margin-bottom:4px}
 .tiles small{display:block;font-size:13px}
 dl{margin:20px 0 0}dl div{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 16px;padding:12px 0;border-top:1px solid var(--line)}
@@ -30,7 +31,29 @@ pre:focus-visible{outline:3px solid var(--fg);outline-offset:3px}
 // Geen scripts en niets van buiten: alleen precies deze stijl mag.
 const CSP = `default-src 'none'; style-src 'sha256-${createHash('sha256').update(CSS).digest('base64')}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
 
-const veilig = (waarde) => String(waarde).replace(/[&<>"']/g, (teken) => `&#${teken.charCodeAt(0)};`);
+export const veilig = (waarde) => String(waarde).replace(/[&<>"']/g, (teken) => `&#${teken.charCodeAt(0)};`);
+
+// De inhoud is HTML: wat niet van de hub zelf komt, gaat eerst door veilig.
+export function maakPagina(titel, inhoud, kop = '') {
+  const html = `<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">${kop}
+<title>${veilig(titel)}</title>
+<style>${CSS}</style>
+</head>
+<body>
+<main>
+<div class="win">
+${inhoud}
+</div>
+</main>
+</body>
+</html>
+`;
+  return { koppen: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': CSP }, html };
+}
 
 export function statusPagina(gegevens, repo) {
   const tegels = [
@@ -45,40 +68,17 @@ export function statusPagina(gegevens, repo) {
     ['Verbinding', gegevens.verbinding],
   ].map(([naam, waarde]) => `<div><dt>${naam}</dt><dd>${veilig(waarde)}</dd></div>`);
 
-  const html = `<!doctype html>
-<html lang="nl">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Lobby-hub</title>
-<style>${CSS}</style>
-</head>
-<body>
-<main>
-<div class="win">
-<header><h1>Lobby-hub</h1><span class="ok">Werkt</span></header>
+  return maakPagina('Lobby-hub', `<header><h1>Lobby-hub</h1><span class="ok">Werkt</span></header>
 <ul class="tiles">${tegels.join('')}</ul>
 <dl>${feiten.join('')}</dl>
 <section>
 <a class="btn" href="${veilig(repo.link)}">Zet in Claude</a>
-<p class="klein">De Claude-app opent met de opdracht al ingevuld. Daarna begin je een nieuwe sessie.</p>
+<p class="klein">De Claude-app opent met een ingevuld bericht. Druk op Enter. Typ daarna /lobby.</p>
 </section>
 <section>
 <h2>Of zelf in een terminal</h2>
-<p>Klik op de opdracht om hem te selecteren en kopieer hem. Je hebt <code>git</code> en <code>node</code> nodig.</p>
+<p>Klik op de opdracht om hem te selecteren en kopieer hem.${repo.zonderGit ? '' : ' Je hebt <code>git</code> nodig.'}</p>
 <pre tabindex="0">${veilig(repo.opdracht)}</pre>
-<p class="klein">Er werkt één lobby-hub tegelijk. Had je de plugin al van een andere hub? Haal die eerst weg. <code>claude plugin list</code> toont de naam.</p>
-</section>
-<section>
-<h2>Uitnodigingscode</h2>
-<p>Heb je een code gekregen? Vul hem zelf in, in een eigen terminal. Zet hem nooit in een gesprek.</p>
-<pre tabindex="0">${veilig(repo.codeOpdracht)}</pre>
-<p class="klein">Voer de opdracht uit. Plak daarna je code en druk op Enter. Je ziet niets terwijl je plakt.</p>
-</section>
-</div>
-</main>
-</body>
-</html>
-`;
-  return { koppen: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': CSP }, html };
+<p class="klein">Heb je de lobby al van een andere hub? Dan hoef je niets te installeren: plak de link die je kreeg achter /lobby.</p>
+</section>`);
 }

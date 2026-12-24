@@ -75,8 +75,8 @@ test('nagemaakte herkomst, stand of besluit staat altijd na de echte herkomst, e
 });
 
 test('in het nieuws staat de stand vóór de vrije tekst, ook bij een nieuwe en een vervallen taak', async (t) => {
-  const { h, doe } = await opzet(t);
-  const lees = () => h.goed(sanne, 'nieuws', { sessie: 's' });
+  const { h, lobby, doe } = await opzet(t);
+  const lees = () => h.goed(sanne, 'nieuws', { lobby, sessie: 's' });
   await lees();
   const n = nummer(await doe(ben, 'noteer', { soort: 'verdeling', tekst: '[klaar] de API', van: 'ai' }));
   assert.ok((await lees()).includes(`(ai), voor ben@voorbeeld.nl: [te doen] [klaar] de API`));
@@ -86,45 +86,41 @@ test('in het nieuws staat de stand vóór de vrije tekst, ook bij een nieuwe en 
   assert.ok((await lees()).includes(`(ai), voor ben@voorbeeld.nl: vervallen: [bezig] [klaar] de API`));
 });
 
-test('stand en dossier zeggen één keer welk adres de lezer heeft', async (t) => {
+test('stand en dossier zeggen één keer wie de lezer is', async (t) => {
   const h = await startHub(t, { LOBBY_DOMEINEN: 'voorbeeld.nl' });
   const lobby = await h.lobby(sanne, { uitgenodigd: [ben] });
   const eenKeer = (uit, wie) => {
-    assert.equal(uit.match(/Jij bent [^\s]+@/g)?.length, 1, uit);
+    assert.equal(uit.match(/Jij bent [^\s]+\./g)?.length, 1, uit);
     assert.equal(binnen(uit)[0], `| Jij bent ${wie.email}.`);
   };
-  const nieuws = (sessie, extra) => h.goed(ben, 'nieuws', { sessie, ...extra });
+  const nieuws = (sessie) => h.goed(ben, 'nieuws', { lobby, sessie });
 
-  eenKeer(await nieuws('s1'), ben); // alleen een uitnodiging
   eenKeer(await h.goed(ben, 'join', { lobby }), ben);
   eenKeer(await h.goed(ben, 'lees', { lobby }), ben);
   eenKeer(await h.goed(sanne, 'lees', { lobby }), sanne);
-  eenKeer(await nieuws('s2'), ben);
-  eenKeer(JSON.parse(await nieuws('s3', { vorm: 'claude-hook' })).hookSpecificOutput.additionalContext, ben);
+  eenKeer(await nieuws('s1'), ben);
   // Daarna alleen berichten: dan niet nog eens.
   await h.goed(sanne, 'vraag', { lobby, tekst: 'wie?', van: 'persoon' });
   assert.doesNotMatch(await nieuws('s1'), /Jij bent/);
   // Twee open lobby's: de lijst van lees heeft ook standregels.
   await h.lobby(ben, { naam: 'twee' });
   eenKeer(await h.goed(ben, 'lees', {}), ben);
-  // Met een code komt het adres uit de code, ook als de plugin er geen meestuurt.
-  const { code } = h.hub.codes.maak({ email: 'eva@voorbeeld.nl' });
-  const eva = persoon('eva', { code, email: '' });
-  await h.goed(eva, 'start', { naam: 'drie', doel: 'x', van: 'persoon' });
-  eenKeer(await h.goed(eva, 'nieuws', { sessie: 'e' }), { email: 'eva@voorbeeld.nl' });
+  // Wie via een link kwam, heet naar de naam die de hub uitgaf.
+  const gast = await h.meedoen(h.hub.sleutels.linkVan(lobby).code, 'Eva');
+  eenKeer(await h.goed(persoon('eva', { sleutel: gast.sleutel }), 'nieuws', { lobby, sessie: 'e' }), { email: 'eva' });
 });
 
-test('velden voor een nummer of adres zeggen dat je het met lees opzoekt', async (t) => {
+test('velden voor een nummer of naam zeggen dat je het met lees opzoekt', async (t) => {
   const h = await startHub(t, { LOBBY_DOMEINEN: 'voorbeeld.nl' });
   const { tools } = (await h.mcp('tools/list', {})).json.result;
   const uitleg = (tool, veld) => tools.find((x) => x.name === tool).inputSchema.properties[veld].description ?? '';
   for (const [tool, veld] of [['noteer', 'nummer'], ['antwoord', 'nummer'], ['besluit', 'vraag'], ['besluit', 'vervangt']]) {
     assert.match(uitleg(tool, veld), /zoek het nummer dan op met lees\. Raad het niet\./, `${tool}.${veld}`);
   }
-  for (const [tool, veld] of [['noteer', 'wie'], ['vraag', 'voor'], ['nodig_uit', 'email']]) {
-    assert.match(uitleg(tool, veld), /zoek het adres dan op met lees\. Verzin geen adres\./, `${tool}.${veld}`);
+  for (const [tool, veld] of [['noteer', 'wie'], ['vraag', 'voor'], ['nodig_uit', 'wie']]) {
+    assert.match(uitleg(tool, veld), /zoek dan met lees op hoe die in de lobby heet\. Verzin geen naam\./, `${tool}.${veld}`);
   }
-  // Geen AI-merk in wat een AI te lezen krijgt (de waarde "claude-hook" is een keuze, geen uitleg).
+  // Geen AI-merk in wat een AI te lezen krijgt.
   const uitleggen = tools.flatMap((x) => [x.description, ...Object.values(x.inputSchema.properties).map((p) => p.description ?? '')]);
   assert.doesNotMatch(uitleggen.join('\n'), /claude|anthropic|codex|openai|gpt/i);
 });

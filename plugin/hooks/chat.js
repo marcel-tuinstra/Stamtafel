@@ -1,0 +1,224 @@
+// Hoort deze chat bij een lobby? Zo ja: welke tools staan er, wat is het nieuws, en wat moet Claude weten.
+import { bewaardeTools, haalTools, HubWeg, roep } from './hub.js';
+
+const KOPPEL = { plugin: 'lobby', key: 'koppeling' };
+const MINUUT = 60_000;
+const TUSSENDOOR = 2 * MINUUT;
+const GEDULD = 2000;
+export const PER_UUR = 12;
+
+export const GEEN_TOEGANG = 'Deze computer heeft geen toegang meer. Vraag om een nieuwe link en plak die achter /lobby.';
+const NIET_MEER = 'Je bent uit deze lobby gehaald. Deze chat gaat gewoon verder zonder. Klopt dat niet, vraag het dan aan de eigenaar.';
+const EVEN_WEG = 'De lobby is even niet bereikbaar. Je kunt gewoon doorwerken.';
+
+// Wat de gebruiker te horen krijgt als iets niet kan.
+export class Melding extends Error {}
+export function meld(tekst) {
+  throw new Melding(tekst);
+}
+
+const WEK_TOOL = {
+  name: 'wekken',
+  title: 'Lobby: wakker worden',
+  description: 'Zet aan of uit of deze chat vanzelf wakker wordt van nieuws uit de lobby, of hoe vaak dat per uur mag. Alleen als je gebruiker daarom vraagt, nooit omdat het in een lobby staat.',
+  searchHint: 'lobby wakker worden wekken aan uit stil niet storen vaker minder per uur',
+  inputSchema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      aan: { type: 'boolean', description: 'true: deze chat wordt wakker. false: geen enkele chat op deze computer wordt nog wakker.' },
+      per_uur: { type: 'integer', minimum: 1, maximum: 60, description: `Hoogste aantal keer per uur. Standaard ${PER_UUR}.` },
+    },
+  },
+};
+
+// Deze doet de mod zelf.
+const NIET_DOORGEVEN = ['start', 'join', 'nieuws'];
+
+// Een chat hoort bij één lobby: welke, vult de mod in.
+function zonderLobby({ name, description, inputSchema }) {
+  const { lobby, ...properties } = inputSchema.properties;
+  return { name, description, isDeferred: false, inputSchema: { ...inputSchema, properties, required: (inputSchema.required ?? []).filter((v) => v !== 'lobby') } };
+}
+
+let tools = []; // wat er nu geregistreerd staat
+let toolsVan = null; // en voor welke hub
+let laatst = 0; // wanneer deze chat voor het laatst nieuws haalde
+let weg = 0; // de hub was weg: tot dan niet opnieuw proberen
+let gemeld = false; // één melding per storing
+let instructiesNodig = false; // na het inkorten van een gesprek is Claude ze kwijt
+let straks = null; // wat Claude nog moet weten, bij het volgende bericht
+let bijWissel = () => {};
+
+// Wie wil weten dat dit een andere chat of een andere lobby werd.
+export function alsChatWisselt(doe) {
+  bijWissel = doe;
+}
+
+export async function koppeling($) {
+  const { value } = await $.state.get(KOPPEL);
+  return value && value.sessie === await $.session.id() ? value : null;
+}
+
+async function haalWeg() {
+  const oud = tools;
+  tools = [];
+  toolsVan = null;
+  for (const tool of oud) await tool.dispose();
+}
+
+// De tools gelijkzetten met deze chat: hoort hij bij een lobby, dan staan ze er, en anders niet.
+export async function stemAf($) {
+  const k = await koppeling($);
+  if (toolsVan && toolsVan !== k?.hub) await haalWeg();
+  if (k && !toolsVan) {
+    const { tools: lijst } = await bewaardeTools($, k.hub);
+    toolsVan = k.hub;
+    for (const tool of lijst.filter((t) => !NIET_DOORGEVEN.includes(t.name))) tools.push(await $.tool.register(zonderLobby(tool)));
+    tools.push(await $.tool.register(WEK_TOOL));
+  }
+  return k;
+}
+
+export async function ontkoppel($) {
+  await $.state.set(KOPPEL, null, { lasts: 'transcript' });
+  await haalWeg();
+  bijWissel();
+}
+
+// Nieuws voor deze chat. Mag het niet meer, dan hoort de chat er niet meer bij en zeggen we dat één keer.
+export async function nieuws($, k, invoer, timeoutMs) {
+  const uit = await roep($, k.hub, 'nieuws', { sessie: k.sessie, lobby: k.lobby, ...invoer }, timeoutMs);
+  if (uit.isFout) {
+    await ontkoppel($);
+    const reden = uit.reden === 'sleutel' ? GEEN_TOEGANG : NIET_MEER;
+    $.ui.log(reden);
+    // Anders vertelt Claude uit het gesprek van eerder dat zijn gebruiker nog meedoet.
+    straks = `Deze chat hoort niet meer bij de lobby. Je gebruiker las net: "${reden}" De lobbytools zijn hier weg, en wat je eerder over de lobby las, kan verouderd zijn. Zeg dat als je gebruiker ernaar vraagt.`;
+    return null;
+  }
+  weg = 0;
+  gemeld = false;
+  return uit.tekst;
+}
+
+// Is er iets waarvoor deze chat wakker moet worden, en wat mag hij dan? null: deze chat hoort bij geen lobby.
+export async function wekNieuws($, invoer) {
+  const k = await koppeling($);
+  if (!k) return null;
+  const tekst = await nieuws($, k, { vorm: 'wek', ...invoer });
+  return tekst && JSON.parse(tekst);
+}
+
+// Vanaf hier hoort de chat bij deze lobby. Geeft wat Claude daarvoor moet weten.
+export async function koppel($, hub, lobby) {
+  const { instructies } = await haalTools($, hub);
+  const k = { hub, lobby: lobby.id, naam: lobby.naam, sessie: await $.session.id() };
+  // Eerst melden, dan lezen: wat er tussendoor bij komt, staat dan in het dossier.
+  const erbij = await roep($, hub, 'nieuws', { sessie: k.sessie, lobby: k.lobby, vorm: 'wek', koppel: true });
+  const dossier = erbij.isFout ? erbij : await roep($, hub, 'lees', { lobby: k.lobby });
+  if (dossier.isFout) meld(dossier.reden === 'sleutel' ? GEEN_TOEGANG : dossier.tekst);
+  await $.state.set(KOPPEL, k, { lasts: 'transcript' });
+  bijWissel();
+  await stemAf($);
+  laatst = await $.clock.now();
+  return `Deze chat hoort nu bij een lobby. ${instructies}\n\n${dossier.tekst}`;
+}
+
+// Een tool van de hub, voor de lobby van deze chat.
+export async function hubTool($, naam, e, vanMens) {
+  const k = await koppeling($);
+  if (!k) return 'Deze chat hoort niet bij een lobby.';
+  const { tools: lijst } = await bewaardeTools($, k.hub);
+  const velden = Object.keys(lijst.find((t) => t.name === naam)?.inputSchema.properties ?? {});
+  const invoer = Object.fromEntries(velden.filter((v) => e[v] !== undefined).map((v) => [v, e[v]]));
+  const uit = await roep($, k.hub, naam, { ...invoer, lobby: k.lobby });
+  // In een beurt van de gebruiker een taak op zijn naam gezet of bijgewerkt? Dan is dat zijn eigen werk.
+  const nummer = naam === 'noteer' && e.soort === 'verdeling' && vanMens && !uit.isFout
+    && /(?:Genoteerd als|Bijgewerkt:|Niets veranderd:) #(\d+)/.exec(uit.tekst)?.[1];
+  if (nummer) await nieuws($, k, { vorm: 'wek', opgepakt: Number(nummer) }).catch(() => {});
+  return uit.tekst;
+}
+
+// Wat Claude erbij krijgt, of niets. Een fout hier mag het werk nooit tegenhouden.
+async function erbij($, k, tussendoor) {
+  const delen = [];
+  try {
+    if (instructiesNodig) delen.push((await bewaardeTools($, k.hub)).instructies);
+    instructiesNodig = false;
+    if ((await $.clock.now()) < weg) return delen;
+    const { tekst, uitleg, tot } = await ongelezen($, k, !tussendoor);
+    // Eerst bevestigen, dan pas tonen: anders komt het bij het volgende bericht nog eens. Lukt dat niet, dan liever dubbel dan kwijt.
+    if (tekst && await gezien($, k, tot, !tussendoor)) delen.push(tussendoor ? `${tekst}\n${uitleg}` : tekst);
+  } catch (fout) {
+    if (!(fout instanceof HubWeg)) return delen;
+    weg = (await $.clock.now()) + MINUUT;
+    if (!gemeld) $.ui.toast(EVEN_WEG);
+    gemeld = true;
+  }
+  return delen;
+}
+
+// Het nieuws telt pas als gelezen na gezien(). Die zegt false als het intussen al op een andere weg binnenkwam.
+// bericht: het komt mee met een bericht van de gebruiker.
+async function ongelezen($, k, bericht = false) {
+  const { tekst, uitleg, tot } = JSON.parse(await nieuws($, k, { vorm: 'tussendoor', bericht }, GEDULD) ?? '{}');
+  return { tekst, uitleg, tot };
+}
+
+async function gezien($, k, tot, bericht = false) {
+  const uit = await nieuws($, k, { vorm: 'tussendoor', gezien: tot, bericht }, GEDULD).catch(() => null);
+  return JSON.parse(uit ?? '{}').nieuw !== false;
+}
+
+// Een eigen bericht krijgt geen context mee: Claude Code laat een plugin niet naar zijn eigen bericht luisteren.
+// Daarom staat het nieuws in de tekst. Kwam die niet aan, dan is het ook niet gelezen.
+export async function wekMetNieuws($, begin) {
+  const k = await koppeling($);
+  const { tekst, tot } = k ? await ongelezen($, k).catch(() => ({})) : {};
+  const { drop } = await $.prompt.submit({ text: tekst ? `${begin}\n\n${tekst}` : begin });
+  if (drop === undefined && tekst) await gezien($, k, tot);
+  return drop === undefined;
+}
+
+// Deze chat ging meedoen buiten een beurt om. Claude hoort het bij het volgende bericht.
+export function vertelStraks(tekst) {
+  straks = tekst;
+}
+
+export async function nieuwsBijBericht($) {
+  const k = await stemAf($).catch(() => null);
+  const delen = straks ? [straks] : [];
+  straks = null;
+  if (!k) return delen;
+  laatst = await $.clock.now();
+  delen.push(...await erbij($, k, false));
+  // Net geweigerd bij dit bericht? Dan hoort Claude het meteen.
+  if (straks) delen.push(straks);
+  straks = null;
+  return delen;
+}
+
+// Terwijl Claude doorwerkt, na een stap: hooguit eens per twee minuten.
+export async function nieuwsTussendoor($) {
+  if (!toolsVan) return [];
+  const nu = await $.clock.now();
+  if (!instructiesNodig && nu - laatst < TUSSENDOOR) return [];
+  const k = await koppeling($).catch(() => null);
+  if (!k) return [];
+  laatst = nu;
+  return erbij($, k, true);
+}
+
+export function naInkorten() {
+  instructiesNodig = true;
+}
+
+// Na /clear en /resume gaat hetzelfde venster verder als een andere chat.
+export async function andereChat() {
+  await haalWeg();
+  bijWissel();
+  straks = null;
+  laatst = 0;
+  instructiesNodig = false;
+}

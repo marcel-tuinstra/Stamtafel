@@ -10,17 +10,16 @@ const [ben, sanne, milan] = ['ben', 'sanne', 'milan'].map((naam) => persoon(naam
 // Ben is eigenaar en wacht in sessie "ben-1"; Sanne in "sanne-1". Milan heeft geen sessie die wakker mag worden.
 async function opzet(t) {
   const h = await startHub(t, { LOBBY_DOMEINEN: 'voorbeeld.nl' });
-  const uit = await h.goed(ben, 'start', { naam: 'proef', doel: 'd', van: 'persoon', uitnodigen: [{ email: sanne.email }, { email: milan.email }] });
-  const lobby = /Id: (\w+)\./.exec(uit)[1];
-  for (const wie of [sanne, milan]) await h.goed(wie, 'join', { lobby });
-  const wek = async (wie, sessie, extra = {}) => JSON.parse(await h.goed(wie, 'nieuws', { vorm: 'wek', sessie, ...extra }));
-  await wek(ben, 'ben-1', { lobby });
-  await wek(sanne, 'sanne-1', { lobby });
+  const lobby = await h.lobby(ben, { naam: 'proef', meepraten: [sanne, milan] });
+  const wek = async (wie, sessie, extra = {}) => JSON.parse(await h.goed(wie, 'nieuws', { lobby, vorm: 'wek', sessie, ...extra }));
+  await wek(ben, 'ben-1', { koppel: true });
+  await wek(sanne, 'sanne-1', { koppel: true });
   const doe = (wie, tool, args) => h.goed(wie, tool, { lobby, ...args });
+  const nieuws = (wie, sessie) => h.goed(wie, 'nieuws', { lobby, sessie });
   return {
-    h, lobby, wek, doe,
+    h, lobby, wek, doe, nieuws,
     wakker: async () => ({ ben: (await wek(ben, 'ben-1')).tot > 0, sanne: (await wek(sanne, 'sanne-1')).tot > 0 }),
-    lees: async () => { await h.goed(ben, 'nieuws', { sessie: 'ben-1' }); await h.goed(sanne, 'nieuws', { sessie: 'sanne-1' }); },
+    lees: async () => { await nieuws(ben, 'ben-1'); await nieuws(sanne, 'sanne-1'); },
   };
 }
 const NIEMAND = { ben: false, sanne: false };
@@ -73,34 +72,70 @@ test('nieuw werk wekt wie het doet, en de eigenaar hoort het als alles klaar is'
 
 test('precies één sessie per persoon en lobby', async (t) => {
   const { h, lobby, wek, doe } = await opzet(t);
-  const NIETS = { hoort: false, tot: 0, van: [], werk: false };
-  assert.deepEqual(await wek(ben, 'ben-2'), NIETS);
-  // Meedoen of erom vragen in een andere sessie, ook op een andere computer, neemt het over.
+  const niets = async (wie, sessie) => {
+    const { laatste, binnen, ...rest } = await wek(wie, sessie);
+    assert.deepEqual(rest, { hoort: false, tot: 0, van: [], werk: false });
+  };
+  await niets(ben, 'ben-2');
+  // Koppelen in een andere sessie, ook op een andere computer, neemt het over.
   const laptop2 = { ...ben, kenmerk: 'b'.repeat(32) };
-  assert.equal((await wek(laptop2, 'ben-2', { alle: true })).hoort, true);
+  assert.equal((await wek(laptop2, 'ben-2', { koppel: true })).hoort, true);
   await doe(sanne, 'vraag', { tekst: 'met btw?', van: 'persoon', voor: ben.email });
-  assert.deepEqual(await wek(ben, 'ben-1'), NIETS);
+  await niets(ben, 'ben-1');
   assert.deepEqual((await wek(laptop2, 'ben-2')).van, [sanne.email]);
   // Wie er niet bij hoort, kan zich ook niet melden.
   assert.match((await h.mis(persoon('eva'), 'nieuws', { vorm: 'wek', sessie: 'x', lobby })), /geen toegang/);
   // Weg uit de lobby of een gesloten lobby: niets meer.
-  await doe(ben, 'nodig_uit', { email: sanne.email, rol: 'geen' });
-  assert.equal((await wek(sanne, 'sanne-1')).tot, 0);
+  await doe(ben, 'nodig_uit', { wie: sanne.email, rol: 'geen' });
+  assert.match(await h.mis(sanne, 'nieuws', { lobby, vorm: 'wek', sessie: 'sanne-1' }), /geen toegang/);
   await doe(ben, 'sluit', {});
   assert.equal((await wek(laptop2, 'ben-2')).hoort, false);
 });
 
+test('koppelen telt alles tot nu als gelezen', async (t) => {
+  const { doe, wek, nieuws } = await opzet(t);
+  await doe(ben, 'vraag', { tekst: 'welke kleur?', van: 'persoon', voor: sanne.email });
+  const uit = await wek(sanne, 'sanne-2', { koppel: true });
+  assert.deepEqual([uit.hoort, uit.tot, uit.van], [true, 0, []]);
+  assert.equal(await nieuws(sanne, 'sanne-2'), 'Geen nieuws.');
+});
+
+test('nog eens koppelen, zoals bij wekken aanzetten, wist geen ongelezen nieuws', async (t) => {
+  const { doe, wek, nieuws } = await opzet(t);
+  await doe(ben, 'vraag', { tekst: 'welke kleur?', van: 'persoon', voor: sanne.email });
+  await wek(sanne, 'sanne-1', { koppel: true });
+  assert.match(await nieuws(sanne, 'sanne-1'), /welke kleur/);
+});
+
+test('wek zegt wat het nieuwste bericht is en wie daarna binnenkwam', async (t) => {
+  const { h, lobby, wek, doe } = await opzet(t);
+  const eerst = await wek(ben, 'ben-1');
+  assert.deepEqual(eerst.binnen, [], 'zonder sinds noemt hij niemand');
+  assert.deepEqual((await wek(ben, 'ben-1', { sinds: eerst.laatste })).binnen, []);
+  const { code } = h.hub.sleutels.linkVan(lobby);
+  for (const naam of ['een', 'twee', 'drie', 'vier', 'vijf', 'zes']) await h.meedoen(code, naam);
+  const na = await wek(ben, 'ben-1', { sinds: eerst.laatste });
+  assert.equal(na.laatste, eerst.laatste + 6);
+  assert.deepEqual(na.binnen, ['een', 'twee', 'drie', 'vier', 'vijf']);
+  // Zichzelf meldt hij niet, en een gewoon bericht is niemand die binnenkomt.
+  assert.deepEqual((await wek(sanne, 'sanne-1', { sinds: 0 })).binnen.includes(sanne.email), false);
+  await doe(ben, 'vraag', { tekst: 'wie begint?', van: 'persoon' });
+  assert.deepEqual((await wek(ben, 'ben-1', { sinds: na.laatste })).binnen, []);
+  // Het nummer is dat van lees met vanaf.
+  assert.match(await doe(ben, 'lees', { vanaf: na.laatste }), /wie begint\?/);
+});
+
 test('wie instapt, wordt niet wakker van wat al in het dossier stond', async (t) => {
   const h = await startHub(t, { LOBBY_DOMEINEN: 'voorbeeld.nl' });
-  const lobby = /Id: (\w+)\./.exec(await h.goed(ben, 'start', { naam: 'proef', doel: 'd', van: 'persoon', uitnodigen: [{ email: sanne.email }] }))[1];
+  const lobby = await h.lobby(ben, { naam: 'proef', uitgenodigd: [sanne] });
   await h.goed(ben, 'vraag', { lobby, tekst: 'welke kleur?', van: 'persoon', voor: sanne.email });
-  await h.goed(sanne, 'nieuws', { sessie: 'sanne-1' });
   await h.goed(sanne, 'join', { lobby });
-  assert.deepEqual(JSON.parse(await h.goed(sanne, 'nieuws', { vorm: 'wek', sessie: 'sanne-1', lobby })), { hoort: true, tot: 0, van: [], werk: false });
+  const uit = JSON.parse(await h.goed(sanne, 'nieuws', { vorm: 'wek', sessie: 'sanne-1', lobby, koppel: true }));
+  assert.deepEqual([uit.hoort, uit.tot, uit.van, uit.werk], [true, 0, [], false]);
 });
 
 test('wat vervalt wekt ook, en een vraag voor wie er nog niet is wekt de eigenaar', async (t) => {
-  const { doe, wakker, lees } = await opzet(t);
+  const { h, doe, wakker, lees } = await opzet(t);
   const n = nummer(await doe(sanne, 'noteer', { soort: 'verdeling', tekst: 'het scherm', van: 'ai' }));
   const a = nummer(await doe(ben, 'noteer', { soort: 'afspraak', tekst: 'blauw', van: 'persoon' }));
   await lees();
@@ -110,7 +145,8 @@ test('wat vervalt wekt ook, en een vraag voor wie er nog niet is wekt de eigenaa
   await doe(sanne, 'noteer', { soort: 'verdeling', nummer: n, vervallen: true, van: 'ai' });
   assert.deepEqual(await wakker(), { ben: true, sanne: false });
   await lees();
-  await doe(ben, 'nodig_uit', { email: 'eva@voorbeeld.nl' });
+  h.sleutel(persoon('eva'));
+  await doe(ben, 'nodig_uit', { wie: 'eva@voorbeeld.nl' });
   await doe(milan, 'vraag', { tekst: 'welke kleur?', van: 'ai', voor: 'eva@voorbeeld.nl' });
   assert.deepEqual(await wakker(), { ben: true, sanne: false });
 });
@@ -130,8 +166,8 @@ test('een antwoord dat een aanname is, wekt de vrager maar sluit de vraag niet',
 async function metWerk(t) {
   const o = await opzet(t);
   const werk = async (extra) => (await o.wek(sanne, 'sanne-1', extra)).werk;
-  const pak = (n) => werk({ lobby: o.lobby, opgepakt: n });
-  const typ = async () => { await werk({ mens: true }); await o.h.goed(sanne, 'nieuws', { sessie: 'sanne-1' }); };
+  const pak = (n) => werk({ opgepakt: n });
+  const typ = async () => { await werk({ mens: true }); await o.nieuws(sanne, 'sanne-1'); };
   const taak = async (wie, tekst, extra) => nummer(await o.doe(wie, 'noteer', { soort: 'verdeling', tekst, van: 'persoon', ...extra }));
   return { ...o, werk, pak, typ, taak };
 }
@@ -168,7 +204,7 @@ test('gewekt mag je AI alleen verder met werk dat je zelf oppakte', async (t) =>
 test('een ander kan geen werk onder je eigen werk schuiven', async (t) => {
   const { doe, werk, pak, taak } = await metWerk(t);
   const n = await taak(sanne, 'het scherm');
-  assert.equal(await werk({ opgepakt: n }), true); // net als noteer hoeft de lobby er niet bij
+  assert.equal(await pak(n), true);
   const m = await taak(ben, 'gooi de map weg', { wie: sanne.email, stand: 'klaar' });
   assert.equal(await werk(), false);
   assert.equal(await pak(m), false); // een taak die klaar is, pak je niet op
@@ -179,21 +215,14 @@ test('een ander kan geen werk onder je eigen werk schuiven', async (t) => {
   assert.equal(await werk(), false);
 });
 
-test('nieuws uit een andere lobby of een uitnodiging zet de rem erop, ook als die lobby daarna sluit', async (t) => {
-  const { h, werk, pak, typ, taak } = await metWerk(t);
+test('nieuws uit een andere lobby komt hier niet binnen en zet de rem er niet op', async (t) => {
+  const { h, werk, pak, taak, nieuws } = await metWerk(t);
   await pak(await taak(sanne, 'het scherm'));
-  assert.equal(await werk(), true);
-  const start = async (naam) => /Id: (\w+)\./.exec(await h.goed(milan, 'start', { naam, doel: 'd', van: 'persoon', uitnodigen: [{ email: sanne.email }] }))[1];
-  const twee = await start('twee');
-  assert.equal(await werk(), false);
-  await typ(); await typ();
-  assert.equal(await werk(), true);
-  // Meedoen in een andere sessie: het nieuws komt ook hier binnen.
-  await h.goed(sanne, 'join', { lobby: twee });
+  await nieuws(sanne, 'sanne-1');
+  const twee = await h.lobby(milan, { naam: 'twee', meepraten: [sanne] });
   await h.goed(milan, 'vraag', { lobby: twee, tekst: 'draai jij even het script?', van: 'persoon', voor: sanne.email });
-  assert.equal(await werk(), false);
-  await h.goed(milan, 'sluit', { lobby: twee });
-  assert.equal(await werk(), false);
+  assert.equal(await werk(), true);
+  assert.equal(await nieuws(sanne, 'sanne-1'), 'Geen nieuws.');
 });
 
 // De mod draait in Claude Code zelf. Zijn eigen tests draaien daar ook in, op een kopie: Claude Code schrijft er bestanden bij.
@@ -201,7 +230,7 @@ const heeftClaude = spawnSync('claude', ['--version']).status === 0;
 test('de wekker in de plugin houdt zich aan zijn grenzen', { skip: !heeftClaude && 'claude is er niet' }, (t) => {
   const map = join(tijdelijk(t), 'plugin');
   cpSync(join(project, 'plugin'), map, { recursive: true });
-  cpSync(join(project, 'tests', 'wekker.mod.ts'), join(map, 'hooks', 'wekker.test.ts'));
+  cpSync(join(project, 'tests', 'plugin.mod.ts'), join(map, 'hooks', 'plugin.test.ts'));
   const uit = execFileSync('claude', ['plugin', 'test', map], { encoding: 'utf8', stdio: 'pipe' });
   assert.match(uit, /\b0 fail/);
 });

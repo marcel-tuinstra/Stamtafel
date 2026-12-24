@@ -2,13 +2,16 @@
 import { chmodSync, closeSync, mkdirSync, openSync } from 'node:fs';
 import { join as pad } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { domeinToegestaan, willekeurig } from './codes.mjs';
+import { BEZETTE_NAMEN, domeinToegestaan, willekeurig } from './namen.mjs';
 import { afbakenen, eenRegel, kort } from './nieuws.mjs';
 
 const DAG = 24 * 60 * 60 * 1000;
 // Versie 2: gebeurtenissen.ingekort en regels.vervangt. Versie 3: een besluit mag zonder reden.
-const VERSIE = 3;
+// Versie 4: sleutels en links in plaats van codes per computer, en gelezen per lobby.
+const VERSIE = 4;
 const NIVEAU = { meekijken: 1, meepraten: 2, eigenaar: 3 };
+const LINK_TEKENS = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+export const STARTEN_MAG_NIET = 'Een lobby starten mag hier alleen met een hostlink van de beheerder. Plak die achter /lobby. Meedoen kan wel met een gewone uitnodiging.';
 
 export class LobbyFout extends Error {
   name = 'LobbyFout';
@@ -19,10 +22,9 @@ const fout = (tekst) => {
 };
 
 const SCHEMA = `
-CREATE TABLE IF NOT EXISTS codes (
-  id TEXT PRIMARY KEY, hash BLOB NOT NULL UNIQUE, email TEXT NOT NULL, naam TEXT NOT NULL,
-  gemaakt_op INTEGER NOT NULL, verloopt_op INTEGER NOT NULL, computer_id TEXT, computer_naam TEXT,
-  gekoppeld_op INTEGER, laatst_gebruikt_op INTEGER, ingetrokken_op INTEGER
+CREATE TABLE IF NOT EXISTS sleutels (
+  id TEXT PRIMARY KEY, hash BLOB NOT NULL UNIQUE, wie TEXT NOT NULL, host INTEGER NOT NULL CHECK (host IN (0, 1)),
+  gemaakt_op INTEGER NOT NULL, laatst_gebruikt_op INTEGER, ingetrokken_op INTEGER
 ) STRICT;
 CREATE TABLE IF NOT EXISTS verbindingen (
   email TEXT NOT NULL, computer_id TEXT NOT NULL, computer_naam TEXT NOT NULL,
@@ -38,6 +40,11 @@ CREATE TABLE IF NOT EXISTS deelnemers (
   rol TEXT NOT NULL CHECK (rol IN ('eigenaar', 'meepraten', 'meekijken')),
   status TEXT NOT NULL CHECK (status IN ('uitgenodigd', 'actief')),
   PRIMARY KEY (lobby_id, email)
+) STRICT;
+CREATE TABLE IF NOT EXISTS links (
+  code TEXT PRIMARY KEY, lobby_id TEXT REFERENCES lobbys, rol TEXT NOT NULL CHECK (rol IN ('meepraten', 'meekijken')),
+  wie TEXT, door TEXT NOT NULL, gemaakt_op INTEGER NOT NULL, verloopt_op INTEGER NOT NULL,
+  max INTEGER NOT NULL, gebruikt INTEGER NOT NULL DEFAULT 0, ingetrokken_op INTEGER
 ) STRICT;
 CREATE TABLE IF NOT EXISTS regels (
   lobby_id TEXT NOT NULL REFERENCES lobbys, nummer INTEGER NOT NULL,
@@ -66,9 +73,9 @@ CREATE TABLE IF NOT EXISTS gebeurtenissen (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS gebeurtenissen_lobby ON gebeurtenissen (lobby_id, id);
 CREATE TABLE IF NOT EXISTS gelezen (
-  email TEXT NOT NULL, computer_id TEXT NOT NULL, sessie TEXT NOT NULL,
+  email TEXT NOT NULL, computer_id TEXT NOT NULL, sessie TEXT NOT NULL, lobby_id TEXT NOT NULL REFERENCES lobbys,
   laatste_id INTEGER NOT NULL, gezien_op INTEGER NOT NULL, herinnerd_op INTEGER,
-  PRIMARY KEY (email, computer_id, sessie)
+  PRIMARY KEY (email, computer_id, sessie, lobby_id)
 ) STRICT;
 CREATE TABLE IF NOT EXISTS wekkers (
   email TEXT NOT NULL, lobby_id TEXT NOT NULL REFERENCES lobbys, computer_id TEXT NOT NULL, sessie TEXT NOT NULL,
@@ -121,6 +128,11 @@ export function openOpslag(map) {
     // SQLite kan een CHECK niet wijzigen: zet de regels over naar een nieuwe tabel.
     const over = versie === 1 || versie === 2;
     if (over) db.exec('ALTER TABLE regels RENAME TO regels_oud');
+    // Oude codes werken niet meer. Wat gelezen is, hing aan het kenmerk van een computer en zegt niets meer.
+    if (versie && versie < 4) {
+      db.exec(`DROP TABLE IF EXISTS codes; DROP TABLE IF EXISTS gelezen;
+        DELETE FROM gebeurtenissen WHERE soort = 'uitnodiging'`);
+    }
     db.exec(SCHEMA);
     if (over) {
       const kolommen = db.prepare('PRAGMA table_info(regels)').all().map((k) => k.name).join(', ');
@@ -155,6 +167,40 @@ const mijnLobbys = ({ db, email }) => db.prepare(`SELECT l.id, l.naam, l.eigenaa
 export const openLobbys = (ctx) => mijnLobbys(ctx).filter((l) => l.status === 'open' && l.deelname === 'actief');
 
 export const heeftUitnodiging = (ctx) => mijnLobbys(ctx).some((l) => l.status === 'open' && l.deelname === 'uitgenodigd');
+
+// Wat de keuze achter /lobby nodig heeft, nieuwste eerst.
+export const menu = (ctx) => ({
+  wie: ctx.email,
+  host: ctx.host,
+  lobbys: mijnLobbys(ctx).filter((l) => l.status === 'open').reverse().slice(0, 20)
+    .map(({ id, naam, eigenaar, rol, deelname }) => ({ id, naam, eigenaar, rol, uitgenodigd: deelname === 'uitgenodigd' })),
+});
+
+export const toonCode = (code) => `${code.slice(0, 4)}-${code.slice(4)}`;
+
+const alsLink = (rij) => ({
+  code: toonCode(rij.code), rol: rij.rol, wie: rij.wie, max: rij.max, gebruikt: rij.gebruikt, verlooptOp: rij.verloopt_op,
+});
+
+// Een link voor een lobby is voor 10 mensen, een hostlink (zonder lobby) werkt één keer.
+export function nieuweLink(db, nu, { lobby = null, rol = 'meepraten', wie = null, door }) {
+  let code = willekeurig(8, LINK_TEKENS);
+  while (db.prepare('SELECT 1 FROM links WHERE code = ?').get(code)) code = willekeurig(8, LINK_TEKENS);
+  return alsLink(db.prepare(`INSERT INTO links (code, lobby_id, rol, wie, door, gemaakt_op, verloopt_op, max)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`).get(code, lobby, rol, wie, door, nu, nu + DAG, lobby ? 10 : 1));
+}
+
+export function geldigeLink(db, nu, lobbyId, rol) {
+  const rij = db.prepare(`SELECT * FROM links WHERE lobby_id = ? AND rol = ? AND ingetrokken_op IS NULL AND verloopt_op > ? AND gebruikt < max
+    ORDER BY gemaakt_op DESC, rowid DESC`).get(lobbyId, rol, nu);
+  return rij ? alsLink(rij) : null;
+}
+
+// Alle links van een lobby, of alleen die van één rol.
+export const trekLinksIn = (db, nu, lobbyId, rol = null) => db.prepare(`UPDATE links SET ingetrokken_op = :nu
+  WHERE lobby_id = :lobby AND ingetrokken_op IS NULL AND rol = coalesce(:rol, rol)`).run({ nu, lobby: lobbyId, rol }).changes;
+
+export const lobbyVol = (db, lobbyId) => db.prepare('SELECT count(*) AS n FROM deelnemers WHERE lobby_id = ?').get(lobbyId).n >= 50;
 
 // Namen komen van anderen, dus de lijst staat binnen de afbakening.
 const opsomming = (lobbys) => afbakenen(lobbys.map((l) => `"${l.naam}" (${l.id}), eigenaar ${l.eigenaar}${
@@ -205,11 +251,14 @@ function voorSchrijven(ctx, verwijzing, rol) {
   return lobby;
 }
 
-// Uitgenodigd is genoeg: bij de start verdeel je het werk al, voordat de ander binnen is. Die ziet het bij join.
-function eisDeelnemer({ db }, lobby, email) {
-  const rij = db.prepare('SELECT rol FROM deelnemers WHERE lobby_id = ? AND email = ?').get(lobby.id, email);
-  if (!rij) fout(`${email} doet niet mee in deze lobby.`);
-  if (rij.rol === 'meekijken') fout(`${email} kijkt alleen mee en kan dit niet oppakken.`);
+// Uitgenodigd is genoeg: je verdeelt het werk al voordat de ander binnen is. De eigenaar mag ook een naam noemen die
+// er nog niet is: de eerste die zo binnenkomt, krijgt het. Dan komt die naam terug, zodat het erbij gezegd wordt.
+function eisDeelnemer({ db, email }, lobby, wie) {
+  const rij = db.prepare('SELECT rol FROM deelnemers WHERE lobby_id = ? AND email = ?').get(lobby.id, wie);
+  if (rij?.rol === 'meekijken') fout(`${wie} kijkt alleen mee en kan dit niet oppakken.`);
+  if (rij) return null;
+  if (lobby.eigenaar !== email || wie.includes('@') || BEZETTE_NAMEN.has(wie)) fout(`${wie} doet niet mee in deze lobby.`);
+  return wie;
 }
 
 // De hub zet zijn eigen woorden in voorop en erbij. Alleen de vrije tekst ertussen wordt korter, en dat onthouden we.
@@ -253,28 +302,36 @@ function zoekSoort(ctx, lobby, nummer, soort) {
   return regel;
 }
 
-function zetDeelnemer(ctx, lobby, { email, rol }) {
-  const { db, domeinen } = ctx;
-  if (email === lobby.eigenaar) fout('Je bent zelf de eigenaar.');
+// De hub kent iemand als er een sleutel voor is. Een naam moet je ook zelf kennen, van een lobby waar je samen in zat.
+const kent = ({ db, email }, wie) => Boolean(db.prepare('SELECT 1 FROM sleutels WHERE wie = ? AND ingetrokken_op IS NULL').get(wie))
+  && (wie.includes('@') || Boolean(db.prepare(`SELECT 1 FROM deelnemers a JOIN deelnemers b ON b.lobby_id = a.lobby_id
+    WHERE a.email = ? AND b.email = ? AND b.status = 'actief'`).get(email, wie)));
+
+function zetDeelnemer(ctx, lobby, { wie, rol }) {
+  const { db, nu, domeinen } = ctx;
+  if (wie === lobby.eigenaar) fout('Je bent zelf de eigenaar.');
   if (rol === 'geen') {
-    const { changes } = db.prepare('DELETE FROM deelnemers WHERE lobby_id = ? AND email = ?').run(lobby.id, email);
-    if (!changes) fout(`${email} staat niet in deze lobby.`);
-    return { email, rol, was: 'weg' };
+    const { changes } = db.prepare('DELETE FROM deelnemers WHERE lobby_id = ? AND email = ?').run(lobby.id, wie);
+    if (!changes) fout(`${wie} staat niet in deze lobby.`);
+    // Anders is diegene met een oude link zo weer binnen.
+    trekLinksIn(db, nu, lobby.id);
+    return { wie, rol, was: 'weg' };
   }
-  if (!domeinToegestaan(domeinen, email)) fout('Dit e-maildomein mag niet in deze hub.');
-  const oud = db.prepare('SELECT rol, status FROM deelnemers WHERE lobby_id = ? AND email = ?').get(lobby.id, email);
+  if (wie.includes('@') && !domeinToegestaan(domeinen, wie)) fout('Dit e-maildomein mag niet in deze hub.');
+  const oud = db.prepare('SELECT status FROM deelnemers WHERE lobby_id = ? AND email = ?').get(lobby.id, wie);
   if (oud) {
-    db.prepare('UPDATE deelnemers SET rol = ? WHERE lobby_id = ? AND email = ?').run(rol, lobby.id, email);
+    db.prepare('UPDATE deelnemers SET rol = ? WHERE lobby_id = ? AND email = ?').run(rol, lobby.id, wie);
   } else {
-    if (db.prepare('SELECT count(*) AS n FROM deelnemers WHERE lobby_id = ?').get(lobby.id).n >= 50) fout('Deze lobby zit vol.');
-    db.prepare("INSERT INTO deelnemers (lobby_id, email, rol, status) VALUES (?, ?, ?, 'uitgenodigd')").run(lobby.id, email, rol);
+    if (!kent(ctx, wie)) fout(`Ik ken hier geen "${wie}". Deel de link met diegene.`);
+    if (lobbyVol(db, lobby.id)) fout('Deze lobby zit vol.');
+    db.prepare("INSERT INTO deelnemers (lobby_id, email, rol, status) VALUES (?, ?, ?, 'uitgenodigd')").run(lobby.id, wie, rol);
   }
-  if (oud?.status !== 'actief' && oud?.rol !== rol) gebeurtenis(ctx, lobby.id, { soort: 'uitnodiging', voorEmail: email });
-  return { email, rol, was: oud?.status === 'actief' ? 'actief' : 'uitgenodigd' };
+  return { wie, rol, was: oud?.status === 'actief' ? 'actief' : 'uitgenodigd' };
 }
 
-export function start(ctx, { naam, doel, van, uitnodigen = [] }) {
+export function start(ctx, { naam, doel, van }) {
   const { db, nu, email } = ctx;
+  if (!ctx.host) fout(STARTEN_MAG_NIET);
   const open = db.prepare("SELECT count(*) AS n FROM lobbys WHERE eigenaar = ? AND status = 'open'").get(email).n;
   if (open >= 50) fout("Je hebt te veel open lobby's. Sluit er eerst een.");
   let id = willekeurig(8);
@@ -282,31 +339,61 @@ export function start(ctx, { naam, doel, van, uitnodigen = [] }) {
   db.prepare("INSERT INTO lobbys (id, naam, eigenaar, status, volgend_nummer, gemaakt_op) VALUES (?, ?, ?, 'open', 1, ?)")
     .run(id, naam, email, nu);
   db.prepare("INSERT INTO deelnemers (lobby_id, email, rol, status) VALUES (?, ?, 'eigenaar', 'actief')").run(id, email);
-  const lobby = { id, naam, eigenaar: email };
-  nieuweRegel(ctx, lobby, { soort: 'doel', tekst: doel, van });
-  const gasten = uitnodigen.map(({ email: gast, rol = 'meepraten' }) => zetDeelnemer(ctx, lobby, { email: gast, rol }));
-  return { id, naam, gasten };
+  nieuweRegel(ctx, { id, naam, eigenaar: email }, { soort: 'doel', tekst: doel, van });
+  return { id, naam, link: nieuweLink(db, nu, { lobby: id, door: email }) };
+}
+
+// Zet iemand als deelnemer in de lobby, via join of via een link. Wie al is uitgenodigd, houdt die rol.
+export function komtBinnen(ctx, lobbyId, rol) {
+  const { db, email } = ctx;
+  const oud = db.prepare('SELECT rol, status FROM deelnemers WHERE lobby_id = ? AND email = ?').get(lobbyId, email);
+  if (oud?.status === 'actief') return oud.rol;
+  db.prepare(`INSERT INTO deelnemers (lobby_id, email, rol, status) VALUES (?, ?, ?, 'actief')
+    ON CONFLICT (lobby_id, email) DO UPDATE SET status = 'actief'`).run(lobbyId, email, oud?.rol ?? rol);
+  gebeurtenis(ctx, lobbyId, { soort: 'meedoen' });
+  if (!oud) neemWerkOver(ctx, lobbyId);
+  return oud?.rol ?? rol;
+}
+
+const deedMee = (db, lobbyId, wie) => Boolean(db.prepare(`SELECT 1 FROM deelnemers WHERE lobby_id = :lobby AND email = :wie
+  UNION ALL SELECT 1 FROM gebeurtenissen WHERE lobby_id = :lobby AND soort = 'meedoen' AND door = :wie LIMIT 1`).get({ lobby: lobbyId, wie }));
+
+// De eigenaar zette werk klaar voor "sanne", maar elders in de hub was er al een Sanne, dus deze heet sanne-2.
+function neemWerkOver({ db, email }, lobbyId) {
+  const bedoeld = email.replace(/-\d+$/, '');
+  if (bedoeld === email || deedMee(db, lobbyId, bedoeld)) return;
+  for (const [tabel, veld] of [['regels', 'wie'], ['regels', 'voor'], ['gebeurtenissen', 'voor_email']]) {
+    db.prepare(`UPDATE ${tabel} SET ${veld} = ? WHERE lobby_id = ? AND ${veld} = ?`).run(email, lobbyId, bedoeld);
+  }
 }
 
 export function join(ctx, { lobby: verwijzing }) {
   const lobby = vindLobby(ctx, verwijzing, { meedoen: true });
   if (lobby.deelname === 'actief') return lobby;
   eisOpen(lobby);
-  ctx.db.prepare("UPDATE deelnemers SET status = 'actief' WHERE lobby_id = ? AND email = ?").run(lobby.id, ctx.email);
-  gebeurtenis(ctx, lobby.id, { soort: 'meedoen' });
+  komtBinnen(ctx, lobby.id, lobby.rol);
   return { ...lobby, deelname: 'actief' };
 }
 
-export function nodigUit(ctx, { lobby: verwijzing, email, rol = 'meepraten' }) {
+// Zonder wie: de link om te delen. Met wie: iemand die de hub al kent uitnodigen, een rol wijzigen of weghalen.
+export function nodigUit(ctx, { lobby: verwijzing, wie, rol, nieuw }) {
+  const { db, nu, email } = ctx;
   const lobby = voorSchrijven(ctx, verwijzing, 'eigenaar');
-  const uit = zetDeelnemer(ctx, lobby, { email, rol });
-  if (rol === 'meepraten') {
-    const heeftWerk = ctx.db.prepare("SELECT 1 FROM regels WHERE lobby_id = ? AND soort = 'verdeling' AND vervallen = 0 AND wie = ?").get(lobby.id, email);
+  if (!wie) {
+    if (rol === 'geen') fout('Veld "wie" ontbreekt.');
+    const als = rol ?? 'meepraten';
+    if (nieuw) trekLinksIn(db, nu, lobby.id, als);
+    return { link: geldigeLink(db, nu, lobby.id, als) ?? nieuweLink(db, nu, { lobby: lobby.id, rol: als, door: email }) };
+  }
+  if (nieuw) fout('Veld "nieuw" klopt niet.');
+  const uit = zetDeelnemer(ctx, lobby, { wie, rol: rol ?? 'meepraten' });
+  if (uit.rol === 'meepraten') {
+    const heeftWerk = db.prepare("SELECT 1 FROM regels WHERE lobby_id = ? AND soort = 'verdeling' AND vervallen = 0 AND wie = ?").get(lobby.id, wie);
     return { ...uit, zonderWerk: uit.was === 'uitgenodigd' && !heeftWerk };
   }
   // Wie weg is of alleen meekijkt, maakt zijn werk niet meer af. De eigenaar hoort meteen wat er blijft liggen.
-  const blijftLiggen = (waar) => ctx.db.prepare(`SELECT nummer FROM regels WHERE lobby_id = ? AND vervallen = 0 AND ${waar} ORDER BY nummer`)
-    .all(lobby.id, email).map((r) => r.nummer);
+  const blijftLiggen = (waar) => db.prepare(`SELECT nummer FROM regels WHERE lobby_id = ? AND vervallen = 0 AND ${waar} ORDER BY nummer`)
+    .all(lobby.id, wie).map((r) => r.nummer);
   return { ...uit, werk: blijftLiggen("stand <> 'klaar' AND wie = ?"), vragen: blijftLiggen("status = 'open' AND voor = ?") };
 }
 
@@ -318,7 +405,7 @@ export function noteer(ctx, velden) {
   if (soort !== 'verdeling' && wie !== undefined) fout('Veld "wie" klopt niet.');
   if (soort !== 'verdeling' && stand !== undefined) fout('Veld "stand" klopt niet.');
   if (soort === 'doel' && vervallen) fout('Veld "vervallen" klopt niet.');
-  if (wie) eisDeelnemer(ctx, lobby, wie);
+  const nogNiet = wie ? eisDeelnemer(ctx, lobby, wie) : null;
   const voorstel = soort === 'afspraak' && van === 'ai';
   // Er is precies één doel: zonder nummer vervang je het.
   if (soort === 'doel' && nummer === undefined && tekst) {
@@ -331,7 +418,7 @@ export function noteer(ctx, velden) {
     if (voorstel) return { uitkomst: 'voorstel', nummer: openVraag(ctx, lobby, { tekst, van, aanname: 1 }) };
     if (soort === 'aanname') return { uitkomst: 'aanname', nummer: openVraag(ctx, lobby, { tekst, van, aanname: 1 }) };
     const werk = soort === 'verdeling' ? { wie: wie ?? ctx.email, stand: stand ?? 'te doen' } : {};
-    return { uitkomst: 'nieuw', soort, nummer: nieuweRegel(ctx, lobby, { soort, tekst, van, ...werk }) };
+    return { uitkomst: 'nieuw', soort, nogNiet, nummer: nieuweRegel(ctx, lobby, { soort, tekst, van, ...werk }) };
   }
 
   const regel = zoekRegel(ctx, lobby, nummer);
@@ -383,13 +470,13 @@ export function noteer(ctx, velden) {
   // De stand vóór de vrije tekst, anders is die na te maken.
   const voorop = `${nieuw.vervallen ? 'vervallen: ' : andereTekst ? 'gewijzigd: ' : ''}${nieuw.stand ? `[${nieuw.stand}] ` : ''}`;
   gebeurtenis(ctx, lobby.id, { soort: regel.soort, nummer, van, voorEmail: nieuw.wie ?? regel.voor, tekst: nieuw.tekst, voorop });
-  return { uitkomst: 'bijgewerkt', nummer };
+  return { uitkomst: 'bijgewerkt', nummer, nogNiet };
 }
 
 export function vraag(ctx, { lobby: verwijzing, tekst, van, voor }) {
   const lobby = voorSchrijven(ctx, verwijzing, 'meepraten');
-  if (voor) eisDeelnemer(ctx, lobby, voor);
-  return openVraag(ctx, lobby, { tekst, van, voor: voor ?? null });
+  const nogNiet = voor ? eisDeelnemer(ctx, lobby, voor) : null;
+  return { nummer: openVraag(ctx, lobby, { tekst, van, voor: voor ?? null }), nogNiet };
 }
 
 export function antwoord(ctx, { lobby: verwijzing, nummer, tekst: kaal, van, aanname }) {
@@ -446,6 +533,7 @@ export function besluit(ctx, { lobby: verwijzing, tekst, reden, van, vraag: vraa
 export function sluit(ctx, { lobby: verwijzing }) {
   const lobby = voorSchrijven(ctx, verwijzing, 'eigenaar');
   ctx.db.prepare("UPDATE lobbys SET status = 'gesloten' WHERE id = ?").run(lobby.id);
+  trekLinksIn(ctx.db, ctx.nu, lobby.id);
   gebeurtenis(ctx, lobby.id, { soort: 'gesloten' });
   return lobby;
 }
@@ -457,7 +545,8 @@ function metPlek({ db }, lobby, regels) {
     const naam = r.wie ?? r.voor;
     if (!naam || r.stand === 'klaar' || (r.status && r.status !== 'open')) return r;
     const d = wieIsEr.get(naam);
-    const plek = !d ? 'doet niet mee' : d.status !== 'actief' ? 'uitgenodigd' : d.rol === 'meekijken' ? 'kijkt alleen mee' : undefined;
+    const nogNiet = !d && !naam.includes('@') && !deedMee(db, lobby.id, naam);
+    const plek = !d ? `doet ${nogNiet ? 'nog ' : ''}niet mee` : d.status !== 'actief' ? 'uitgenodigd' : d.rol === 'meekijken' ? 'kijkt alleen mee' : undefined;
     return plek ? { ...r, plek } : r;
   });
 }

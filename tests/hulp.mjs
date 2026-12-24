@@ -13,10 +13,7 @@ export const project = fileURLToPath(new URL('..', import.meta.url));
 export const MINUUT = 60_000;
 export const UUR = 60 * MINUUT;
 export const GEEN_TOEGANG = 'Fout: Deze lobby bestaat niet, of je hebt geen toegang.';
-// Tests schrijven {nieuweCode}, net als het ontwerp in §5.
-const nieuweCode = (adres) => `Vraag de beheerder om een nieuwe. Vul die zelf in, in een eigen terminal, en zet hem nooit in dit gesprek. De opdracht staat op ${adres}.`;
-export const weiger = (tekst, adres) =>
-  `Geweigerd door de lobby-hub: ${tekst.replace('{nieuweCode}', nieuweCode(adres))} Inloggen of autoriseren in je AI-programma (zoals via /mcp) helpt niet.`;
+export const GEEN_SLEUTEL = 'Deze computer heeft geen toegang meer. Vraag om een nieuwe link en plak die achter /lobby.';
 
 export function tijdelijk(t) {
   const map = mkdtempSync(join(tmpdir(), 'lobby-test-'));
@@ -32,23 +29,15 @@ export function maakKlok(begin = new Date(2027, 0, 15, 12).getTime()) {
   return klok;
 }
 
+// Een mens aan een computer. startHub geeft hem bij het eerste gebruik een sleutel met host; hetzelfde adres op een
+// andere computer (kenmerk) krijgt een tweede sleutel. Met sleutel: '...' gaat die mee, met '' niets.
 export function persoon(naam, extra = {}) {
   return {
     email: `${naam}@voorbeeld.nl`,
     computer: `laptop-${naam}`,
-    kenmerk: `kenmerk-${naam}-`.padEnd(32, '0'),
+    kenmerk: `kenmerk-${naam}`,
     ...extra,
   };
-}
-
-function koppenVan(wie) {
-  const koppen = {};
-  if (wie.email !== undefined) koppen['x-lobby-email'] = wie.email;
-  if (wie.code !== undefined) koppen['x-lobby-code'] = wie.code;
-  if (wie.computer !== undefined) koppen['x-lobby-computer'] = encodeURIComponent(wie.computer);
-  if (wie.kenmerk !== undefined) koppen['x-lobby-computer-id'] = wie.kenmerk;
-  if (wie.xff !== undefined) koppen['x-forwarded-for'] = wie.xff;
-  return koppen;
 }
 
 // node:http, want fetch mag de Host-kop niet zetten.
@@ -60,7 +49,7 @@ export function verzoek(poort, { methode = 'GET', pad = '/', koppen = {}, body, 
       beantwoord = true;
       const delen = [];
       res.on('data', (d) => delen.push(d));
-      res.on('end', () => ok({ status: res.statusCode, koppen: res.headers, tekst: Buffer.concat(delen).toString() }));
+      res.on('end', () => ok({ status: res.statusCode, koppen: res.headers, tekst: Buffer.concat(delen).toString(), body: Buffer.concat(delen) }));
       res.on('error', fout);
     });
     // Bij een te grote body sluit de hub soms al terwijl we nog schrijven.
@@ -87,6 +76,21 @@ export async function startHub(t, env = {}, { klok = maakKlok(), tls } = {}) {
   const haal = (pad, opties = {}) =>
     verzoek(poort, { tls, ...opties, pad, koppen: { host, ...opties.koppen } });
 
+  const uitgegeven = new Map();
+  function sleutel(wie) {
+    if (wie.sleutel !== undefined || wie.email === undefined) return wie.sleutel;
+    const computer = `${wie.email} ${wie.kenmerk}`;
+    if (!uitgegeven.has(computer)) uitgegeven.set(computer, hub.sleutels.geef({ wie: wie.email, host: wie.host ?? true }).sleutel);
+    return uitgegeven.get(computer);
+  }
+
+  function koppenVan(wie) {
+    const koppen = {};
+    if (sleutel(wie)) koppen['x-lobby-sleutel'] = sleutel(wie);
+    if (wie.xff !== undefined) koppen['x-forwarded-for'] = wie.xff;
+    return koppen;
+  }
+
   let id = 0;
   async function mcp(methode, params, wie = {}, extra = {}) {
     const res = await haal('/mcp', {
@@ -103,6 +107,24 @@ export async function startHub(t, env = {}, { klok = maakKlok(), tls } = {}) {
     try { json = JSON.parse(res.tekst); } catch { json = undefined; }
     return { ...res, json };
   }
+
+  // POST /meedoen en /host, zoals de plugin ze doet.
+  async function post(pad, inhoud, { sleutel: kop, koppen = {} } = {}) {
+    const res = await haal(pad, {
+      methode: 'POST',
+      koppen: { 'content-type': 'application/json', ...(kop && { 'x-lobby-sleutel': kop }), ...koppen },
+      body: typeof inhoud === 'string' ? inhoud : JSON.stringify(inhoud),
+    });
+    let json;
+    try { json = JSON.parse(res.tekst); } catch { json = undefined; }
+    return { ...res, json };
+  }
+
+  const meedoen = async (code, naam, opties) => {
+    const res = await post('/meedoen', { code, naam }, opties);
+    assert.equal(res.status, 200, res.tekst);
+    return res.json;
+  };
 
   async function roep(wie, naam, args = {}) {
     const res = await mcp('tools/call', { name: naam, arguments: args }, wie);
@@ -133,7 +155,9 @@ export async function startHub(t, env = {}, { klok = maakKlok(), tls } = {}) {
     const rollen = [['meepraten', meepraten], ['meekijken', meekijken], ['meepraten', uitgenodigd]];
     for (const [rol, mensen] of rollen) {
       for (const wie of mensen) {
-        await goed(eigenaar, 'nodig_uit', { lobby: lobbyId, email: wie.email, rol });
+        // De hub moet iemand kennen om hem op adres uit te nodigen.
+        sleutel(wie);
+        await goed(eigenaar, 'nodig_uit', { lobby: lobbyId, wie: wie.email, rol });
         if (mensen !== uitgenodigd) await goed(wie, 'join', { lobby: lobbyId });
       }
     }
@@ -141,13 +165,17 @@ export async function startHub(t, env = {}, { klok = maakKlok(), tls } = {}) {
   }
 
   // Toegang toetsen zonder iets te veranderen.
-  const probeer = (wie) => roep(wie, 'nieuws', {});
-  const toegelaten = async (wie) => assert.deepEqual(await probeer(wie), { tekst: 'Geen nieuws.', isFout: false });
-  const geweigerd = async (wie, tekst) => assert.deepEqual(await probeer(wie), { tekst: weiger(tekst, instellingen.adres), isFout: true });
+  const probeer = (wie) => roep(wie, 'nieuws', { vorm: 'menu' });
+  const toegelaten = async (wie) => {
+    const r = await probeer(wie);
+    assert.equal(r.isFout, false, r.tekst);
+    return JSON.parse(r.tekst);
+  };
+  const geweigerd = async (wie, tekst) => assert.deepEqual(await probeer(wie), { tekst, isFout: true });
 
   const status = async () => JSON.parse((await haal('/status.json')).tekst);
 
-  return { hub, instellingen, poort, klok, logregels, sluit, haal, mcp, roep, goed, mis, lobby, probeer, toegelaten, geweigerd, status };
+  return { hub, instellingen, poort, klok, logregels, sluit, haal, sleutel, mcp, post, meedoen, roep, goed, mis, lobby, probeer, toegelaten, geweigerd, status };
 }
 
 export const nummer = (tekst) => {
@@ -177,7 +205,7 @@ export function draai(programma, args, { env, cwd } = {}) {
 
 export function heeft(programma) {
   try {
-    execFileSync(programma, [programma === 'openssl' ? 'version' : '--version'], { stdio: 'ignore' });
+    execFileSync(programma, [{ openssl: 'version', unzip: '-v' }[programma] ?? '--version'], { stdio: 'ignore' });
     return true;
   } catch {
     return false;

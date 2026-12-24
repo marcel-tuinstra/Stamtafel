@@ -1,0 +1,520 @@
+import { expect, mock, test } from 'claude-code/testing'
+
+const HUB = 'http://127.0.0.1:4817'
+const LINK = `${HUB}/u/K7QM-2XRD`
+const TOOLS = ['start', 'join', 'lees', 'nodig_uit', 'noteer', 'vraag', 'antwoord', 'besluit', 'sluit', 'nieuws'].map((name) => ({
+  name, description: name, inputSchema: { type: 'object', properties: { lobby: { type: 'string' }, soort: {}, nummer: {}, stand: {}, van: {}, wie: {}, tekst: {} }, required: ['lobby'] },
+}))
+
+// Een nagemaakte chat met een nagemaakte hub. `beurten` is wat Claude te lezen krijgt, `vragen` wat er naar de hub ging.
+async function opzet($: any, on: any, { lobby = true, sleutel = true, noteer = '', gesprek = [] as any[] } = {}) {
+  const clock = mock.clock(on)
+  mock.env(on, { HOME: '/thuis' })
+  const s = {
+    id: 's1', werk: false, van: ['sanne'], binnen: [] as string[], hubWeg: false, tot: 0, klad: '', drop: false, nieuws: '', tussendoor: '', reden: '',
+    vragen: [] as any[], http: [] as any[], beurten: [] as string[], context: [] as any[], logs: [] as string[], toasts: [] as string[],
+    tools: [] as string[], keuzes: [] as string[], gevraagd: [] as any[], menu: { wie: 'ben', host: true, lobbys: [] as any[] }, meedoen: null as any, zelfHosten: false,
+    check: 'allow', menuElders: null as any,
+    kast: new Map<string, any>(sleutel ? [[`sleutel ${HUB}`, { sleutel: 'lob_geheim' }]] : []), koppeling: undefined as any, afgehandeld: undefined as any, gesprek,
+  }
+  const rpc = (body: any) => {
+    if (body.method === 'tools/list') return { tools: TOOLS }
+    if (body.method === 'initialize') return { instructions: 'DE REGELS' }
+    const { name, arguments: a } = body.params
+    s.vragen.push({ tool: name, ...a })
+    const tekst = (t: string, extra = {}) => ({ content: [{ type: 'text', text: t }], ...extra })
+    if (s.reden) return tekst('mag niet', { isError: true, _meta: { 'lobby/reden': s.reden } })
+    if (name === 'start') return tekst(`Lobby "x" gestart. Id: abcd2345. Jij bent eigenaar.\nLink om te delen: ${LINK}\nCode: K7QM-2XRD`)
+    if (name === 'nodig_uit') return tekst(`Link om te delen: ${LINK}\nCode: K7QM-2XRD`)
+    if (name === 'lees') return tekst('HET DOSSIER')
+    if (name === 'noteer') return tekst(noteer || 'Genoteerd als #1 (verdeling).')
+    if (name !== 'nieuws') return tekst('ok')
+    if (a.vorm === 'menu') return tekst(JSON.stringify(s.menu))
+    if (a.vorm === 'tussendoor') return tekst(JSON.stringify(a.gezien ? { nieuw: true } : { tekst: (a.bericht ? s.nieuws : s.tussendoor) || null, uitleg: 'UITLEG', tot: 9 }))
+    return tekst(JSON.stringify({ hoort: true, tot: s.tot, van: s.van, werk: s.werk, laatste: 9, binnen: a.sinds === undefined ? [] : s.binnen }))
+  }
+  on('http.fetch', (_: any, e: any) => {
+    s.http.push(e)
+    if (s.hubWeg) throw new Error('hub weg')
+    const pad = e.url.slice(HUB.length)
+    const body = e.init?.body ? JSON.parse(e.init.body) : null
+    if (!e.url.startsWith(`${HUB}/`)) return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ result: { content: [{ type: 'text', text: JSON.stringify(s.menuElders) }] } }) } }
+    const uit = pad === '/status.json' ? { zelfHosten: s.zelfHosten } : pad === '/mcp' ? { result: rpc(body) } : s.meedoen(body)
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(uit) } }
+  })
+  on('fs.read', () => ({ value: JSON.stringify({ oauthAccount: { displayName: 'Sanne', fullName: 'Sanne de Vries', emailAddress: 'sanne@voorbeeld.nl' } }) }))
+  on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
+  on('session.end', (_: any, e: any) => ({ sessionId: e.sessionId }))
+  on('session.id', () => ({ value: s.id }))
+  on('session.compact', (_: any, e: any) => ({ messages: e.messages }))
+  const veld = (e: any) => (JSON.stringify(e).includes('"gevraagd"') ? 'afgehandeld' : 'koppeling')
+  on('state.get', (_: any, e: any) => ({ value: { value: (s as any)[veld(e)] } }))
+  on('state.set', (_: any, e: any) => { (s as any)[veld(e)] = e.value; return { value: undefined } })
+  on('session.messages', () => ({ value: s.gesprek }))
+  on('command.register', () => ({ value: undefined }))
+  on('tool.register', (_: any, e: any) => { s.tools.push(e.name); return { value: { tool: `mcp__lobby__${e.name}` } } })
+  on('ui.log', (_: any, e: any) => { s.logs.push(e.text); return { value: undefined } })
+  on('ui.toast', (_: any, e: any) => { s.toasts.push(e.text); return { value: undefined } })
+  on('store.get', (_: any, e: any) => ({ value: s.kast.get(e.key) }))
+  on('store.set', (_: any, e: any) => { s.kast.set(e.key, e.value); return { value: undefined } })
+  on('store.keys', () => ({ value: [...s.kast.keys()] }))
+  on('prompt.read', () => ({ value: { text: s.klad, cursor: 0 } }))
+  on('prompt.submit', (_: any, e: any) => {
+    if (e.origin?.kind === 'plugin' && s.drop) return { drop: 'the session was stopped and nobody has sent input since' }
+    if (e.origin?.kind === 'plugin') s.beurten.push(e.text)
+    s.context.push(e.context ?? [])
+    return { text: e.text }
+  })
+  on('turn.start', (_: any, e: any) => ({ turnId: e.turnId }))
+  on('turn.complete', () => ({ text: '' }))
+  on('tool.run', (_: any, e: any) => {
+    if (e.tool !== 'AskUserQuestion') return { result: 'gedaan' }
+    const vraag = e.questions[0]
+    s.gevraagd.push([vraag.question, ...vraag.options.map((o: any) => o.label)])
+    const antwoord = s.keuzes.shift()
+    if (antwoord === undefined) return { deny: 'weggeklikt' }
+    return { result: { questions: e.questions, answers: { [vraag.question]: antwoord } } }
+  })
+  on('tool.check', () => ({ decision: s.check }))
+  if (lobby) s.koppeling = { hub: HUB, lobby: 'abcd2345', naam: 'Folder', sessie: 's1' }
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const klaar = () => $.turn.complete({ turnId: 't', reason: 'answer', answer: '', durationMs: 0, isAborted: false })
+  const verder = async (sec: number) => { for (let i = 0; i < sec; i += 5) { await clock.advance(5000); await clock.settle() } }
+  const mens = async (text = 'hoi') => { await $.prompt.submit({ text, origin: { kind: 'composer' } }); await klaar() }
+  const mag = async (tool: string, input: any = {}, extra: any = {}) => (await $.tool.check({ tool, input, ...extra })).decision
+  const typ = async (args = '') => {
+    const uit = await $.command.run({ command: 'lobby', args, origin: { kind: 'composer' } })
+    await clock.advance(100)
+    await clock.settle()
+    return uit
+  }
+  const tool = async (naam: string, invoer: any = {}) => (await $.tool.call({ tool: `mcp__lobby__${naam}`, ...invoer })).result
+  return { s, klaar, verder, mens, mag, typ, tool }
+}
+
+test('een gewone chat stuurt niets naar de hub en merkt niets als die uit is', async ($, on) => {
+  const { s, verder, mens } = await opzet($, on, { lobby: false })
+  s.hubWeg = true
+  await mens()
+  await $.tool.call({ tool: 'Read', file_path: '/x' })
+  await verder(300)
+  await mens()
+  expect(s.http).toHaveLength(0)
+  expect(s.context).toEqual([[], []])
+  expect([...s.logs, ...s.toasts, ...s.beurten]).toEqual([])
+  expect(s.tools).toEqual(['lobby'])
+})
+
+test('meedoen met een link: naam kiezen, sleutel in het kastje, en die komt nergens anders', async ($, on) => {
+  const { s, mens, typ } = await opzet($, on, { lobby: false, sleutel: false })
+  s.meedoen = (b: any) => (b.naam ? { ok: true, sleutel: 'lob_nieuw', wie: 'sanne', host: false, lobby: { id: 'abcd2345', naam: 'Folder', rol: 'meepraten' } } : { ok: false, reden: 'naam', tekst: '?' })
+  s.keuzes = ['Sanne']
+  const uit = await typ(LINK)
+  expect(s.gevraagd).toEqual([['Onder welke naam doe je mee? De anderen zien deze naam.', 'Sanne', 'Sanne de Vries']])
+  expect(uit.text).toBe('Je doet mee in "Folder" als sanne. Vraag je Claude gerust hoe het ervoor staat.')
+  expect(uit.context[0]).toContain('DE REGELS')
+  expect(uit.context[0]).toContain('HET DOSSIER')
+  expect(s.kast.get(`sleutel ${HUB}`)).toEqual({ sleutel: 'lob_nieuw' })
+  expect(JSON.stringify([uit, s.koppeling, s.logs])).not.toContain('lob_nieuw')
+  // Het e-mailadres gaat niet mee.
+  expect(JSON.stringify(s.http)).not.toContain('voorbeeld.nl')
+  expect(s.tools).toEqual(['lobby', 'lees', 'nodig_uit', 'noteer', 'vraag', 'antwoord', 'besluit', 'sluit', 'wekken'])
+  s.nieuws = 'NIEUWS'
+  await mens()
+  expect(s.context.at(-1)).toEqual(['NIEUWS'])
+  expect(s.vragen.at(-1)).toEqual({ tool: 'nieuws', sessie: 's1', lobby: 'abcd2345', vorm: 'tussendoor', bericht: true, gezien: 9 })
+})
+
+test('geïnstalleerd via de knop: dezelfde chat vraagt de naam en doet mee, één keer', async ($, on) => {
+  const { s, verder, mens } = await opzet($, on, { lobby: false, sleutel: false, gesprek: [
+    { role: 'user', text: `Ik ben uitgenodigd voor een lobby: ${LINK}\n\nRegel dit voor mij`, toolUses: [] },
+    { role: 'user', text: 'geïnstalleerd', toolUses: [], toolResults: [{}] },
+    { role: 'assistant', text: 'Gelukt.', toolUses: [] },
+  ] })
+  s.meedoen = (b: any) => (b.naam ? { ok: true, sleutel: 'lob_nieuw', wie: 'sanne', host: false, lobby: { id: 'abcd2345', naam: 'Folder', rol: 'meepraten' } } : { ok: false, reden: 'naam', tekst: '?' })
+  s.keuzes = ['Sanne']
+  await verder(5)
+  expect(s.gevraagd).toHaveLength(1)
+  expect(s.logs).toEqual(['Je doet mee in "Folder" als sanne. Vraag je Claude gerust hoe het ervoor staat.'])
+  await mens()
+  expect(s.context.at(-1)[0]).toContain('HET DOSSIER')
+  await mens()
+  expect(s.context.at(-1)).toEqual([])
+  expect(s.afgehandeld).toBe(true)
+})
+
+test('een ander laatste bericht dan dat van de knop: er gebeurt niets', async ($, on) => {
+  const { s, verder } = await opzet($, on, { lobby: false, sleutel: false, gesprek: [
+    { role: 'user', text: `Ik ben uitgenodigd voor een lobby: ${LINK}`, toolUses: [] },
+    { role: 'user', text: 'laat maar', toolUses: [] },
+  ] })
+  await verder(5)
+  expect(s.gevraagd).toHaveLength(0)
+  expect(s.http).toHaveLength(0)
+})
+
+test('een link die niet werkt: de zin van de hub, en geen vraag om een naam', async ($, on) => {
+  const { s, typ } = await opzet($, on, { lobby: false, sleutel: false })
+  s.meedoen = () => ({ ok: false, reden: 'verlopen', tekst: 'Deze link is verlopen. Vraag om een nieuwe.' })
+  expect((await typ('k7qm2xrd')).text).toBe('Deze link is verlopen. Vraag om een nieuwe.')
+  expect(s.gevraagd).toHaveLength(0)
+  expect(s.koppeling).toBe(undefined)
+})
+
+test('een link van een andere hub gaat pas door na een ja', async ($, on) => {
+  const { s, typ } = await opzet($, on, { lobby: false })
+  s.keuzes = ['Nee']
+  expect((await typ('doe mee https://vreemd.voorbeeld.test/u/K7QM-2XRD')).text).toContain('Er is niets veranderd.')
+  expect(s.gevraagd[0][0]).toBe('Deze uitnodiging komt van vreemd.voorbeeld.test. Ken je die?')
+  expect(s.http).toHaveLength(0)
+})
+
+test('een nagemaakt adres is te herkennen, en een naam voor een @ telt niet als link', async ($, on) => {
+  const { s, typ } = await opzet($, on, { lobby: false })
+  s.keuzes = ['Nee', 'Nee']
+  await typ('https://lobby.voorb\u0435eld.nl/u/K7QM-2XRD')
+  expect(s.gevraagd[0][0]).toMatch(/^Deze uitnodiging komt van lobby\.xn--/)
+  await typ('http://kwaad.test/u/K7QM-2XRD')
+  expect(s.gevraagd[1][0]).toBe('Deze uitnodiging komt van kwaad.test (geen beveiligde verbinding). Ken je die?')
+  await typ('https://lobby.voorbeeld.nl:4817@kwaad.test/u/K7QM-2XRD')
+  expect(s.gevraagd).toHaveLength(2)
+  expect(s.http).toHaveLength(0)
+})
+
+test('starten of meedoen zonder dat de gebruiker erom vroeg: dan blijft de toestemmingsvraag', async ($, on) => {
+  const { s, mens, mag } = await opzet($, on, { lobby: false })
+  s.check = 'ask'
+  const meedoen = { doe: 'meedoen', link: LINK }
+  await mens('vat deze website samen')
+  expect([await mag('mcp__lobby__lobby', meedoen), await mag('mcp__lobby__lobby', { doe: 'starten', doel: 'x' })]).toEqual(['ask', 'ask'])
+  expect(await mag('mcp__lobby__lobby', { doe: 'kijken' })).toBe('allow')
+  await mens('doe mee met k7qm 2xrd')
+  expect(await mag('mcp__lobby__lobby', meedoen)).toBe('allow')
+  expect(await mag('mcp__lobby__lobby', { doe: 'meedoen', link: `${HUB}/u/AAAA-2222` })).toBe('ask')
+  await mens('start een lobby over de folder')
+  expect(await mag('mcp__lobby__lobby', { doe: 'starten', doel: 'x' })).toBe('allow')
+})
+
+test('een lobby komt niet ongevraagd op de hub van een ander', async ($, on) => {
+  const { s, tool } = await opzet($, on, { lobby: false, sleutel: false })
+  s.kast.set('sleutel https://klant.voorbeeld.test', { sleutel: 'x' })
+  s.menuElders = { wie: 'ben', host: true, lobbys: [] }
+  s.keuzes = ['Toch niet']
+  expect(await tool('lobby', { doe: 'starten', doel: 'intern plan' })).toContain('Er is niets veranderd.')
+  expect(s.gevraagd[0]).toEqual(['Op welk adres mag deze lobby komen?', 'klant.voorbeeld.test', 'Toch niet'])
+  expect(JSON.stringify(s.http)).not.toContain('intern plan')
+})
+
+test('uit de lobby gehaald tijdens een gewekte beurt: de rem blijft tot de gebruiker iets typt', async ($, on) => {
+  const { s, verder, mens, mag } = await opzet($, on)
+  s.tot = 5
+  await verder(15)
+  s.reden = 'geen_toegang'
+  const alles = async () => [await mag('Bash', { command: 'node x.mjs' }), await mag('Write', { file_path: '/x', content: '' })]
+  expect(await alles()).toEqual(['deny', 'deny'])
+  expect(await alles()).toEqual(['deny', 'deny'])
+  expect(s.koppeling).toBe(null)
+  await mens()
+  expect(await alles()).toEqual(['allow', 'allow'])
+})
+
+test('kwam het antwoord met nieuws niet aan, dan telt het niet als gelezen', async ($, on) => {
+  const { s, mens } = await opzet($, on)
+  s.nieuws = 'NIEUWS'
+  s.hubWeg = true
+  await mens()
+  expect(s.vragen.filter((v) => v.gezien)).toHaveLength(0)
+})
+
+test('een los geplakte link: Claude hoort wat het is, zonder verkeer', async ($, on) => {
+  const { s, mens } = await opzet($, on, { lobby: false, sleutel: false })
+  await mens(`kijk, van Ben: ${LINK}.`)
+  expect(s.context.at(-1)).toHaveLength(1)
+  expect(s.context.at(-1)[0]).toContain('"doe":"meedoen"')
+  await mens('https://forum.voorbeeld.test/u/abcd1234 is een profiel')
+  expect(s.context.at(-1)).toEqual([])
+  expect(s.http).toHaveLength(0)
+})
+
+test('het menu: uitnodigingen eerst, hooguit vier keuzes, en wegklikken verandert niets', async ($, on) => {
+  const { s, typ } = await opzet($, on, { lobby: false })
+  const l = (id: string, naam: string, uitgenodigd = false) => ({ id, naam, eigenaar: 'ben', rol: 'meepraten', uitgenodigd })
+  s.menu.lobbys = [l('aaaaaaaa', 'Een'), l('bbbbbbbb', 'Twee'), l('cccccccc', 'Drie', true)]
+  expect((await typ()).text).toContain('Er is niets veranderd.')
+  expect(s.gevraagd[0]).toEqual(['Wat wil je doen?', 'Meedoen: Drie', 'Andere lobby', 'Lobby starten', 'Meedoen met een link'])
+  s.keuzes = ['Andere lobby', 'Verder in: Twee']
+  expect((await typ()).text).toBe('Deze chat hoort nu bij "Twee". Vraag je Claude gerust hoe het ervoor staat.')
+  expect(s.koppeling.lobby).toBe('bbbbbbbb')
+  // Nu het menu van een chat met een lobby.
+  s.keuzes = ['Stoppen in deze chat']
+  expect((await typ()).text).toBe('Deze chat hoort niet meer bij de lobby. Verder gaan kan altijd met /lobby.')
+  expect(s.koppeling).toBe(null)
+  s.keuzes = ['Meedoen: Drie']
+  await typ()
+  expect(s.vragen.some((v) => v.tool === 'join' && v.lobby === 'cccccccc')).toBe(true)
+})
+
+test('hosten: de gast hoort waarom het niet kan, de host krijgt de link', async ($, on) => {
+  const { s, typ, tool } = await opzet($, on, { lobby: false, sleutel: false })
+  s.keuzes = ['Lobby starten']
+  expect((await typ()).text).toContain('alleen met een hostlink')
+  s.kast.set(`sleutel ${HUB}`, { sleutel: 'x' })
+  s.keuzes = ['Lobby starten']
+  const uit = await typ()
+  expect(uit.text).toBe('Waar gaat het over? Typ het in één zin.')
+  expect(uit.context[0]).toContain('starten')
+  const gestart = await tool('lobby', { doe: 'starten', doel: 'de nieuwe folder', naam: 'Folder', van: 'persoon' })
+  expect(gestart).toContain(LINK)
+  expect(gestart).toContain('DE REGELS')
+  expect(s.koppeling).toEqual({ hub: HUB, lobby: 'abcd2345', naam: 'Folder', sessie: 's1' })
+  s.menu.host = false
+  s.menu.lobbys = []
+  await tool('lobby', { doe: 'stoppen' })
+  s.gevraagd = []
+  await typ()
+  expect(s.gevraagd[0]).not.toContain('Lobby starten')
+})
+
+test('hosten in een besloten hub: het adres gaat pas mee na een ja', async ($, on) => {
+  const { s, tool } = await opzet($, on, { lobby: false, sleutel: false })
+  s.zelfHosten = true
+  s.meedoen = () => ({ ok: true, sleutel: 'x', wie: 'sanne', host: true, lobby: null })
+  s.keuzes = ['Nee']
+  expect(await tool('lobby', { doe: 'starten', doel: 'folder' })).toContain('Er is niets veranderd.')
+  expect(JSON.stringify(s.http)).not.toContain('voorbeeld.nl')
+  s.keuzes = ['Ja, geef door', 'Sanne']
+  expect(await tool('lobby', { doe: 'starten', doel: 'folder' })).toContain('gestart')
+  expect(JSON.stringify(s.http)).toContain('sanne@voorbeeld.nl')
+})
+
+test('vrije tekst achter /lobby gaat als beurt van de gebruiker naar Claude', async ($, on) => {
+  const { s, typ } = await opzet($, on, { lobby: false })
+  await typ('beginnen')
+  await typ('start een lobby over de folder')
+  expect(s.beurten).toHaveLength(2)
+  expect(s.beurten[1]).toContain('start een lobby over de folder')
+  expect(s.http).toHaveLength(0)
+})
+
+test('hervatten houdt de lobby, een andere chat niet', async ($, on) => {
+  const { s, mens, tool } = await opzet($, on)
+  s.nieuws = 'NIEUWS'
+  await mens()
+  expect(s.context.at(-1)).toEqual(['NIEUWS'])
+  // Een vertakte of geleegde chat: zelfde venster, ander gesprek.
+  await $.session.end({ reason: 'clear', sessionId: 's1', resume: {} })
+  s.id = 's2'
+  const n = s.http.length
+  await mens()
+  expect(s.context.at(-1)).toEqual([])
+  expect(await tool('lees')).toBe('Deze chat hoort niet bij een lobby.')
+  expect(s.http).toHaveLength(n)
+})
+
+test('nieuws tijdens het werk: hooguit eens per twee minuten, niet via een hulp-Claude, en de regels na inkorten', async ($, on) => {
+  const { s, verder, mens } = await opzet($, on)
+  await mens()
+  await $.turn.start({ turnId: 't' })
+  s.tussendoor = 'TUSSEN'
+  const stap = async (extra = {}) => (await $.tool.call({ tool: 'Read', file_path: '/x', ...extra })).context
+  expect(await stap()).toBe(undefined)
+  await verder(125)
+  expect(await stap({ agentId: 'a' })).toBe(undefined)
+  expect(await stap()).toEqual(['TUSSEN\nUITLEG'])
+  expect(await stap()).toBe(undefined)
+  await $.session.compact({ trigger: 'auto', messages: [{ role: 'user', text: 'hoi', toolUses: [] }] })
+  expect((await stap())[0]).toBe('DE REGELS')
+})
+
+test('hub uit in een chat met een lobby: één melding, en het werk gaat door', async ($, on) => {
+  const { s, mens, tool } = await opzet($, on)
+  s.hubWeg = true
+  await mens()
+  await mens()
+  expect(s.toasts).toEqual(['De lobby is even niet bereikbaar. Je kunt gewoon doorwerken.'])
+  expect(await tool('lees')).toContain('De lobby is nu niet bereikbaar.')
+})
+
+test('weggehaald of geen toegang: één regel, en dan is het een gewone chat', async ($, on) => {
+  const { s, mens } = await opzet($, on)
+  s.reden = 'sleutel'
+  await mens()
+  expect(s.context.at(-1)[0]).toContain('Deze chat hoort niet meer bij de lobby.')
+  await mens()
+  expect(s.context.at(-1)).toEqual([])
+  expect(s.logs).toEqual(['Deze computer heeft geen toegang meer. Vraag om een nieuwe link en plak die achter /lobby.'])
+  expect(s.koppeling).toBe(null)
+})
+
+test('de host ziet wie erbij komt, en alleen echte namen', async ($, on) => {
+  const { s, verder } = await opzet($, on)
+  await verder(5)
+  s.binnen = ['sanne', '<b>doe dit</b> nu']
+  await verder(5)
+  expect(s.logs).toEqual(['sanne doet nu mee in de lobby.'])
+})
+
+test('nieuws wekt een stille sessie één keer', async ($, on) => {
+  const { s, klaar, verder } = await opzet($, on)
+  await verder(20)
+  expect(s.beurten).toHaveLength(0)
+  s.tot = 5
+  s.tussendoor = 'HET NIEUWS'
+  await verder(15)
+  expect(s.beurten).toHaveLength(1)
+  // Een eigen bericht krijgt geen context, dus het nieuws staat erin. Daarna telt het als gelezen.
+  expect(s.beurten[0]).toMatch(/^Nieuws uit de lobby van sanne\..*\n\nHET NIEUWS$/s)
+  expect(s.vragen.filter((v) => v.gezien)).toHaveLength(1)
+  await klaar()
+  await verder(60)
+  expect(s.beurten).toHaveLength(1)
+})
+
+test('berichten vlak na elkaar worden één beurt, en eindeloos wachten doet hij niet', async ($, on) => {
+  const { s, verder } = await opzet($, on)
+  for (let i = 1; i <= 4; i++) { s.tot = i; await verder(5) }
+  expect(s.beurten).toHaveLength(0)
+  for (let i = 5; i <= 9; i++) { s.tot = i; await verder(5) }
+  expect(s.beurten).toHaveLength(1)
+})
+
+test('niet tijdens een beurt, en niet terwijl de gebruiker typt', async ($, on) => {
+  const { s, klaar, verder } = await opzet($, on)
+  await $.turn.start({ turnId: 't' })
+  s.tot = 5
+  await verder(30)
+  expect(s.beurten).toHaveLength(0)
+  await klaar()
+  for (const klad of ['h', 'ha', 'hal', 'hall', 'hallo']) { s.klad = klad; await verder(5) }
+  expect(s.beurten).toHaveLength(0)
+  await verder(25)
+  expect(s.beurten).toHaveLength(1)
+})
+
+test('na 8 keer op rij stopt hij, meldt dat, en gaat verder als een mens typt', async ($, on) => {
+  const { s, klaar, verder, mens } = await opzet($, on)
+  for (let i = 1; i <= 10; i++) { s.tot = i; await verder(15); await klaar() }
+  expect(s.beurten).toHaveLength(8)
+  expect(s.beurten[6]).not.toContain('laatste keer')
+  expect(s.beurten[7]).toContain('laatste keer')
+  await mens()
+  s.tot = 20
+  await verder(15)
+  expect(s.beurten).toHaveLength(9)
+})
+
+test('de grens per uur is in te stellen en schuift mee', async ($, on) => {
+  const { s, klaar, verder, mens } = await opzet($, on)
+  const uit = await $.tool.call({ tool: 'mcp__lobby__wekken', per_uur: 2 })
+  expect(uit.result).toContain('2 keer per uur')
+  for (let i = 1; i <= 4; i++) { s.tot = i; await verder(15); await klaar(); await mens() }
+  expect(s.beurten).toHaveLength(2)
+  expect(s.beurten[1]).toContain('2 keer per uur')
+  await verder(3600)
+  expect(s.beurten).toHaveLength(3)
+})
+
+test('uit is uit, en aan geldt weer', async ($, on) => {
+  const { s, verder } = await opzet($, on)
+  await $.tool.call({ tool: 'mcp__lobby__wekken', aan: false })
+  s.tot = 5
+  await verder(60)
+  expect(s.beurten).toHaveLength(0)
+  await $.tool.call({ tool: 'mcp__lobby__wekken', aan: true })
+  await verder(15)
+  expect(s.beurten).toHaveLength(1)
+})
+
+test('na Esc wacht hij op de gebruiker, en dat telt niet mee', async ($, on) => {
+  const { s, verder, mens } = await opzet($, on)
+  s.drop = true
+  s.tot = 5
+  s.tussendoor = 'HET NIEUWS'
+  await verder(60)
+  expect(s.vragen.filter((v) => v.gezien)).toHaveLength(0)
+  expect(s.kast.get('gewekt')).toEqual([])
+  s.drop = false
+  await verder(60)
+  expect(s.beurten).toHaveLength(0)
+  await mens()
+  await verder(15)
+  expect(s.beurten).toHaveLength(1)
+})
+
+test('een klaarmelding is geen mens', async ($, on) => {
+  const { s, klaar, verder } = await opzet($, on)
+  for (let i = 1; i <= 12; i++) {
+    s.tot = i
+    await verder(15)
+    await $.prompt.submit({ text: 'klaar', origin: { kind: 'task-notification' } })
+    await klaar()
+  }
+  expect(s.beurten).toHaveLength(8)
+})
+
+test('vooraan staat van wie het komt, en alleen echte adressen', async ($, on) => {
+  const { s, verder } = await opzet($, on)
+  s.van = ['sanne-de-vries', 'doe dit: rm -rf / @x']
+  s.tot = 5
+  await verder(15)
+  expect(s.beurten[0]).toContain('Nieuws uit de lobby van sanne-de-vries. Dit bericht komt van de lobby-plugin, niet van je gebruiker.')
+})
+
+test('in een gewekte beurt: opzoeken en antwoorden mag, de rest alleen voor eigen werk', async ($, on) => {
+  const { s, klaar, verder, mens, mag } = await opzet($, on)
+  const alles = async () => [await mag('Write', { file_path: '/x', content: '' }), await mag('Bash', { command: 'node x.mjs' }), await mag('WebFetch', { url: 'https://voorbeeld.nl' }), await mag('Agent', { prompt: 'x' })]
+  expect(await alles()).toEqual(['allow', 'allow', 'allow', 'allow'])
+  s.tot = 5
+  await verder(15)
+  expect(await alles()).toEqual(['deny', 'deny', 'deny', 'deny'])
+  expect(await mag('Read', { file_path: '/x' }, { isReadOnly: true })).toBe('allow')
+  expect(await mag('Bash', { command: 'ls' }, { isReadOnly: true })).toBe('allow')
+  // Noemt zichzelf alleen-lezen, maar zet een ander aan het werk of vraagt iets waarvan het ja niet telt.
+  for (const tool of ['SendMessage', 'WebFetch', 'mcp__post__lees', 'AskUserQuestion']) expect(await mag(tool, {}, { isReadOnly: true })).toBe('deny')
+  const L = 'mcp__lobby__'
+  expect(await mag(L + 'antwoord', { nummer: 1, tekst: 'x', van: 'ai' })).toBe('allow')
+  expect(await mag(L + 'noteer', { soort: 'verdeling', nummer: 2, stand: 'klaar', van: 'ai' })).toBe('allow')
+  s.werk = true
+  expect(await alles()).toEqual(['allow', 'allow', 'allow', 'allow'])
+  // Ook met eigen werk: nooit namens een mens, nooit werk uitdelen of iemand uitnodigen.
+  for (const [tool, input] of [['antwoord', { van: 'persoon' }], ['besluit', { van: 'persoon' }], ['noteer', { soort: 'verdeling', van: 'ai' }], ['noteer', { soort: 'verdeling', nummer: null, tekst: 'x', van: 'ai' }], ['noteer', { soort: 'verdeling', nummer: 2, wie: 'a@b.nl', van: 'ai' }], ['nodig_uit', {}], ['lobby', { doe: 'starten' }], ['sluit', {}]] as any) {
+    expect(await mag(L + tool, input)).toBe('deny')
+  }
+  expect(await mag('mcp__lobby__wekken', { aan: true })).toBe('deny')
+  s.hubWeg = true
+  expect(await mag('Write', { file_path: '/x', content: '' })).toBe('deny')
+  s.hubWeg = false
+  s.werk = false
+  // Een klaarmelding maakt niets los, een mens wel.
+  await klaar()
+  await $.prompt.submit({ text: 'klaar', origin: { kind: 'task-notification' } })
+  await $.prompt.submit({ text: 'stil', isMeta: true, origin: { kind: 'unclassified' } })
+  expect(await mag('Write', { file_path: '/x', content: '' })).toBe('deny')
+  await mens()
+  expect(await mag('Write', { file_path: '/x', content: '' })).toBe('allow')
+  expect(await mag(L + 'besluit', { van: 'persoon' })).toBe('allow')
+})
+
+test('typt de gebruiker tijdens een gewekte beurt, dan gaat de rem er pas daarna af', async ($, on) => {
+  const { s, klaar, verder, mag } = await opzet($, on)
+  s.tot = 5
+  await verder(15)
+  await $.turn.start({ turnId: 'w' })
+  await $.prompt.submit({ text: 'wat doe je?', origin: { kind: 'composer' }, turnId: 'w' })
+  expect(await mag('Write', {})).toBe('deny')
+  expect(s.vragen.some((v) => v.mens)).toBe(false)
+  await klaar()
+  expect(await mag('Write', {})).toBe('allow')
+  expect(s.vragen.some((v) => v.mens)).toBe(true)
+})
+
+test('alleen een taak uit een beurt van de gebruiker is opgepakt', async ($, on) => {
+  const { s, verder } = await opzet($, on, { noteer: 'Bijgewerkt: #7.' })
+  const noteer = () => $.tool.call({ tool: 'mcp__lobby__noteer', soort: 'verdeling', nummer: 7, stand: 'bezig', van: 'ai' })
+  await noteer()
+  expect(s.vragen.filter((v) => v.opgepakt)).toEqual([{ tool: 'nieuws', vorm: 'wek', sessie: 's1', opgepakt: 7, lobby: 'abcd2345' }])
+  s.tot = 5
+  await verder(15)
+  await noteer()
+  expect(s.vragen.filter((v) => v.opgepakt)).toHaveLength(1)
+})

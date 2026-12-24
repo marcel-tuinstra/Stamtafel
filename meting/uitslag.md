@@ -1,6 +1,6 @@
 # Uitslag van de meting
 
-Gemeten op 23 en 24 december 2026, met Sonnet, in de terminal, op één computer. De regels staan in [opzet.md](opzet.md).
+Gemeten op 23 en 24 december 2026, met Sonnet, in de terminal, op één computer. De regels staan in [opzet.md](opzet.md). Het meetscript hoort bij commit `0c6d6dc` en werkt niet met latere versies: daarna veranderden de toegang en de namen van de tools.
 
 ## Kort
 

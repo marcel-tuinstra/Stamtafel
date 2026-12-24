@@ -4,14 +4,15 @@ import { createServer as maakHttp } from 'node:http';
 import { createServer as maakHttps } from 'node:https';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
-import { maakCodes } from './codes.mjs';
+import { domeinToegestaan, normaalEmail } from './namen.mjs';
 import { normaalIp } from './netwerk.mjs';
-import { claudeHook } from './nieuws.mjs';
-import { noteerVerbinding, openOpslag, tellingen, transactie } from './opslag.mjs';
+import { noteerVerbinding, openOpslag, STARTEN_MAG_NIET, tellingen, transactie } from './opslag.mjs';
 import { maakPluginRepo } from './plugin-repo.mjs';
+import { leesCode, linkFout, maakSleutels } from './sleutels.mjs';
 import { statusPagina } from './status.mjs';
 import { maakToegang, netwerkTekst, toegangTekst } from './toegang.mjs';
 import { bestaatTool, INSTRUCTIES, roepTool, TOOL_LIJST } from './tools.mjs';
+import { uitnodigingsPagina } from './uitnodiging.mjs';
 
 const MAX_BODY = 64 * 1024;
 const VERSIES = ['2025-03-26', '2025-06-18', '2025-11-25'];
@@ -52,9 +53,9 @@ function teGroot(req, res) {
 export function maakHub(instellingen, { klok = Date.now, log = console.error } = {}) {
   const { adres, domeinen } = instellingen;
   const db = openOpslag(instellingen.data);
-  const codes = maakCodes(db, { klok, domeinen });
+  const sleutels = maakSleutels(db, { klok });
   const repo = maakPluginRepo({ adres, map: fileURLToPath(new URL('../plugin', import.meta.url)) });
-  const toegang = maakToegang({ instellingen, db, codes, klok, log, codeOpdracht: repo.codeOpdracht });
+  const toegang = maakToegang({ instellingen, db, sleutels, klok, log });
 
   // Eén schrijfwijze per naam, ook voor IPv6.
   const hostNaam = (naam) => (naam.startsWith('[') ? `[${normaalIp(naam.slice(1, -1))}]` : naam.toLowerCase());
@@ -74,25 +75,20 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error } =
       toegang: toegangTekst(instellingen),
       netwerk: netwerkTekst(instellingen),
       verbinding: adres.startsWith('https:') ? 'Versleuteld (https)' : 'Niet versleuteld (http)',
+      zelfHosten: !instellingen.codeVerplicht,
     };
   }
 
   function roep(name, invoer, bron, koppen) {
     const keuring = toegang.keur(bron, koppen);
     if (!keuring.ok) {
-      toegang.tel(keuring, bron, koppen);
-      const tekst = toegang.weigertekst(keuring);
-      // Een fout in de hook zou bij elk bericht een melding geven.
-      if (name === 'nieuws' && invoer.vorm === 'claude-hook') {
-        const sessie = typeof invoer.sessie === 'string' ? invoer.sessie : '';
-        const eerste = toegang.eersteMelding(bron, sessie, keuring.reden);
-        return { content: [{ type: 'text', text: claudeHook(eerste && `${tekst} Meld dit één keer aan je gebruiker.`) }] };
-      }
-      return { content: [{ type: 'text', text: tekst }], isError: true };
+      toegang.tel(keuring.reden, bron, koppen['x-lobby-sleutel']);
+      return { content: [{ type: 'text', text: toegang.weigertekst(keuring.reden) }], isError: true, _meta: { 'lobby/reden': keuring.reden } };
     }
+    const { email, computerId, host } = keuring;
     const nu = klok();
     transactie(db, () => noteerVerbinding(db, keuring, nu));
-    return roepTool(name, invoer, { db, nu, email: keuring.email, computerId: keuring.computerId, domeinen });
+    return roepTool(name, invoer, { db, nu, email, computerId, host, domeinen, adres });
   }
 
   function voerUit(res, { id, method, params }, bron, koppen) {
@@ -115,11 +111,18 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error } =
     return goed(roep(params.name, invoer, bron, koppen));
   }
 
-  async function mcp(req, res, bron) {
+  // Alleen JSON via POST en niet vanaf een andere website. Anders is het antwoord al verstuurd.
+  function magPosten(req, res) {
     const { origin } = req.headers;
-    if (origin !== undefined && origin !== adres) return platte(res, 403, 'Verzoek vanaf een andere website geweigerd.');
-    if (req.method !== 'POST') return platte(res, 405, 'Deze methode mag hier niet.', { allow: 'POST' });
-    if (!/^application\/json\s*(;|$)/i.test(req.headers['content-type'] ?? '')) return platte(res, 415, 'Stuur application/json.');
+    if (origin !== undefined && origin !== adres) platte(res, 403, 'Verzoek vanaf een andere website geweigerd.');
+    else if (req.method !== 'POST') platte(res, 405, 'Deze methode mag hier niet.', { allow: 'POST' });
+    else if (!/^application\/json\s*(;|$)/i.test(req.headers['content-type'] ?? '')) platte(res, 415, 'Stuur application/json.');
+    else return true;
+    return false;
+  }
+
+  async function mcp(req, res, bron) {
+    if (!magPosten(req, res)) return undefined;
     const codering = req.headers['content-encoding'] ?? 'identity';
     if (!['identity', 'gzip'].includes(codering)) return platte(res, 415, 'Deze codering ken ik niet.');
     let body = await leesBody(req, res);
@@ -144,6 +147,79 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error } =
     }
   }
 
+  const geweigerd = (reden, tekst) => ({ ok: false, reden, tekst });
+
+  // Een link of code inwisselen voor een sleutel, en zo meedoen.
+  function meedoen({ code, naam }, bron, koppen) {
+    const gelezen = leesCode(code);
+    const nee = (reden, max) => {
+      toegang.tel(reden, bron, gelezen);
+      return geweigerd(reden, linkFout(reden, max).tekst);
+    };
+    if (toegang.geraden(bron)) return nee('te_vaak');
+    const sleutel = koppen['x-lobby-sleutel'];
+    if (sleutel && !sleutels.zoek(sleutel)) toegang.telFout(bron, sleutel);
+    const uit = sleutels.wissel({ code: gelezen, sleutel, naam: typeof naam === 'string' ? naam : '' });
+    if (uit.ok) return uit;
+    // Nog geen naam is geen weigering: de plugin vraagt hem en komt terug.
+    if (uit.reden === 'naam') return geweigerd(uit.reden, linkFout(uit.reden).tekst);
+    if (uit.reden === 'onbekend') toegang.telFout(bron, gelezen);
+    return nee(uit.reden, uit.max);
+  }
+
+  // Hosten zonder link, alleen in een besloten hub. Het adres telt alleen voor het domein.
+  function zelfHosten({ naam, email }, bron, koppen) {
+    const nee = (reden, tekst) => {
+      toegang.tel(reden, bron);
+      return geweigerd(reden, tekst);
+    };
+    if (instellingen.codeVerplicht) return nee('host_nodig', STARTEN_MAG_NIET);
+    const gelezen = normaalEmail(email);
+    if (!gelezen || !domeinToegestaan(domeinen, gelezen)) {
+      return nee('domein', 'Jouw e-maildomein mag niet in deze hub. Vraag de beheerder om een hostlink.');
+    }
+    const uit = sleutels.registreer({ naam: typeof naam === 'string' ? naam : '', sleutel: koppen['x-lobby-sleutel'] });
+    return { ok: true, ...uit, lobby: null };
+  }
+
+  // Wat hier binnenkomt, is geheim: het komt nooit in een foutmelding of in het log.
+  async function inwisselen(req, res, bron, pad, doe) {
+    if (bron.reden) {
+      toegang.tel(bron.reden, bron);
+      return json(res, 403, geweigerd(bron.reden, toegang.weigertekst(bron.reden)));
+    }
+    if (!magPosten(req, res)) return undefined;
+    const body = await leesBody(req, res);
+    if (!body) return undefined;
+    let invoer = null;
+    try {
+      invoer = JSON.parse(body.toString('utf8'));
+    } catch {
+      // Hieronder geweigerd, zonder te zeggen wat erin stond.
+    }
+    if (typeof invoer !== 'object' || invoer === null || Array.isArray(invoer)) {
+      return json(res, 400, geweigerd('ongeldig', 'Dit verzoek klopt niet.'));
+    }
+    try {
+      return json(res, 200, doe(invoer, bron, req.headers));
+    } catch (e) {
+      log(`Fout in de hub bij ${pad}: ${e.code ?? e.name}`);
+      return json(res, 500, geweigerd('hub', MCP_FOUT));
+    }
+  }
+
+  // Kijken verbruikt niets, maar telt wel mee bij het raden.
+  function uitnodiging(res, code, bron) {
+    const gelezen = leesCode(code);
+    const zicht = toegang.geraden(bron) ? { ok: false, reden: 'te_vaak' } : sleutels.bekijk(gelezen);
+    if (!zicht.ok) {
+      if (zicht.reden === 'onbekend') toegang.telFout(bron, gelezen);
+      toegang.tel(zicht.reden, bron, gelezen);
+    }
+    const { status, koppen, html } = uitnodigingsPagina(zicht, { repo, nu: klok() });
+    return stuur(res, status, koppen, html);
+  }
+
   async function verwerk(req, res) {
     for (const [naam, waarde] of Object.entries(KOPPEN)) res.setHeader(naam, waarde);
     if (!hostKlopt(req.headers.host)) {
@@ -152,11 +228,21 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error } =
     const [pad, ...rest] = req.url.split('?');
     const bron = toegang.ipVan(req);
     if (pad === '/mcp') return mcp(req, res, bron);
+    if (pad === '/meedoen') return inwisselen(req, res, bron, pad, meedoen);
+    if (pad === '/host') return inwisselen(req, res, bron, pad, zelfHosten);
     if (bron.reden) {
-      const weigering = { reden: bron.reden };
-      toegang.tel(weigering, bron, req.headers);
-      return platte(res, 403, toegang.weigertekst(weigering));
+      toegang.tel(bron.reden, bron);
+      return platte(res, 403, toegang.weigertekst(bron.reden));
     }
+    if (req.method === 'GET' && pad.startsWith('/u/')) {
+      // Alleen als pagina. Anders zet een andere website met tien verborgen plaatjes jouw hele kantoor op de rem.
+      if ((req.headers['sec-fetch-dest'] ?? 'document') !== 'document') return platte(res, 404, 'Niet gevonden.');
+      return uitnodiging(res, pad.slice(3), bron);
+    }
+    if (req.method === 'GET' && pad === '/marketplace.json') {
+      return stuur(res, 200, { 'content-type': 'application/json' }, repo.catalogus);
+    }
+    if (req.method === 'GET' && pad === '/lobby.zip') return stuur(res, 200, { 'content-type': 'application/zip' }, repo.zip);
     if (req.method === 'GET' && pad === '/status.json') return json(res, 200, cijfers());
     if (req.method === 'GET' && pad === '/') {
       const { koppen, html } = statusPagina(cijfers(), repo);
@@ -188,7 +274,7 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error } =
 
   return {
     server,
-    codes,
+    sleutels,
     luister: () => new Promise((klaar, mislukt) => {
       server.once('error', mislukt);
       server.listen({ port: instellingen.poort, host: instellingen.luister }, () => {

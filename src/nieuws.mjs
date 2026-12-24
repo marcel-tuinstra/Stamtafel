@@ -35,44 +35,39 @@ export function afbakenen(items, { nieuws = false } = {}) {
   return [KOP, `[begin lobbytekst ${merk}]`, ...veilig, `[einde lobbytekst ${merk}]`].join('\n');
 }
 
-// De enige plek in de hub die een AI-programma kent.
-export const claudeHook = (tekst) => (tekst
-  ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: tekst } })
-  : '{}');
-
 // Volgorde bij te veel nieuws: wat een lagere rang heeft, gaat voor.
 const MAX_BERICHTEN = 20;
 const MAX_TEKENS = 4000;
-const RANG = { stand: 0, besluit: 1, voorJou: 2, gewoon: 3, uitnodiging: 4 };
-
-const uitnodiging = (l) => `Uitnodiging: "${l.naam}" (${l.id}) van ${l.eigenaar} (${l.rol}). Meedoen kan met join.`;
+const RANG = { stand: 0, besluit: 1, voorJou: 2, gewoon: 3 };
 
 // Hooguit 10 nummers: een lange rij mag de rest van het nieuws niet verdringen.
 const nummers = (lijst, toon) => `${lijst.slice(0, 10).map(toon).join(', ')}${lijst.length > 10 ? ` en nog ${lijst.length - 10}` : ''}`;
 
-// Wat een nieuwe sessie ziet: eerst je lobby's, dan je uitnodigingen.
+function standRegel(db, email, l) {
+  const vragen = db.prepare(`SELECT count(*) AS alle, count(*) FILTER (WHERE voor = ?) AS mij FROM regels
+    WHERE lobby_id = ? AND soort = 'vraag' AND status = 'open' AND vervallen = 0`).get(email, l.id);
+  const werk = db.prepare(`SELECT nummer, stand FROM regels WHERE lobby_id = ? AND soort = 'verdeling'
+    AND wie = ? AND stand <> 'klaar' AND vervallen = 0 ORDER BY nummer`).all(l.id, email);
+  const jouw = werk.length ? ` Jouw werk: ${nummers(werk, (r) => `#${r.nummer} [${r.stand}]`)}.` : '';
+  return `Lobby "${l.naam}" (${l.id}), jouw rol: ${l.rol}. Open vragen: ${vragen.alle}, voor jou: ${vragen.mij}.${jouw}`;
+}
+
+// Voor de lijst van lees: eerst je lobby's, dan je uitnodigingen, telkens van nieuw naar oud.
 function overzicht(db, email) {
   const lobbys = db.prepare(`SELECT l.id, l.naam, l.eigenaar, d.rol, d.status FROM deelnemers d
     JOIN lobbys l ON l.id = d.lobby_id WHERE d.email = ? AND l.status = 'open'
     ORDER BY l.gemaakt_op DESC, l.rowid DESC`).all(email);
-  const stand = lobbys.filter((l) => l.status === 'actief').map((l) => {
-    const vragen = db.prepare(`SELECT count(*) AS alle, count(*) FILTER (WHERE voor = ?) AS mij FROM regels
-      WHERE lobby_id = ? AND soort = 'vraag' AND status = 'open' AND vervallen = 0`).get(email, l.id);
-    const werk = db.prepare(`SELECT nummer, stand FROM regels WHERE lobby_id = ? AND soort = 'verdeling'
-      AND wie = ? AND stand <> 'klaar' AND vervallen = 0 ORDER BY nummer`).all(l.id, email);
-    const jouw = werk.length ? ` Jouw werk: ${nummers(werk, (r) => `#${r.nummer} [${r.stand}]`)}.` : '';
-    return { rang: RANG.stand, tekst: `Lobby "${l.naam}" (${l.id}), jouw rol: ${l.rol}. Open vragen: ${vragen.alle}, voor jou: ${vragen.mij}.${jouw}` };
-  });
-  const gevraagd = lobbys.filter((l) => l.status === 'uitgenodigd')
-    .map((l) => ({ rang: RANG.uitnodiging, tekst: uitnodiging(l), afzender: l.eigenaar }));
-  // Van nieuw naar oud: de eerste in de lijst wordt het eerst gekozen.
-  return [...stand, ...gevraagd].map((item, i) => ({ ...item, volg: -i }));
+  return [
+    ...lobbys.filter((l) => l.status === 'actief').map((l) => standRegel(db, email, l)),
+    ...lobbys.filter((l) => l.status === 'uitgenodigd')
+      .map((l) => `Uitnodiging: "${l.naam}" (${l.id}) van ${l.eigenaar} (${l.rol}). Meedoen kan met join.`),
+  ];
 }
 
-// Een AI weet niet vanzelf welk adres zijn gebruiker hier heeft.
+// Een AI weet niet vanzelf hoe zijn gebruiker hier heet.
 export const jijBent = (email) => `Jij bent ${email}.`;
 
-export const standRegels = (db, email) => [jijBent(email), ...overzicht(db, email).map((item) => item.tekst)];
+export const standRegels = (db, email) => [jijBent(email), ...overzicht(db, email)];
 
 // Eén bericht, zonder de naam van de lobby. Wat de hub zegt, staat vóór de vrije tekst.
 function berichtTekst(g, email) {
@@ -86,30 +81,21 @@ function rangVan(g, email) {
   return g.voor_email === email ? RANG.voorJou : RANG.gewoon;
 }
 
-function berichtenSinds({ db, email, computerId }, sinds) {
-  const rijen = db.prepare(`SELECT g.id AS volg, g.soort, g.nummer, g.tekst, g.van, g.door, g.voor_email, g.ingekort, l.id, l.naam, l.eigenaar, d.rol
-    FROM gebeurtenissen g
-    JOIN lobbys l ON l.id = g.lobby_id
-    JOIN deelnemers d ON d.lobby_id = g.lobby_id AND d.email = :email
-    WHERE g.id > :sinds AND NOT (g.door = :email AND g.computer_id = :computer)
-      AND ((g.soort = 'uitnodiging' AND g.voor_email = :email AND d.status = 'uitgenodigd' AND l.status = 'open')
-        OR (g.soort <> 'uitnodiging' AND d.status = 'actief'))
-    ORDER BY g.id`).all({ email, sinds, computer: computerId });
-  return rijen.map((g) => {
-    if (g.soort === 'uitnodiging') return { rang: RANG.uitnodiging, volg: g.volg, afzender: g.eigenaar, tekst: uitnodiging(g) };
-    return {
-      rang: rangVan(g, email), volg: g.volg, lobby: g.id, ingekort: g.ingekort === 1,
-      tekst: `"${g.naam}" (${g.id}): ${berichtTekst(g, email)}`,
-    };
-  });
+function berichtenSinds({ db, email, computerId }, lobby, sinds) {
+  return db.prepare(`SELECT id AS volg, soort, nummer, tekst, van, door, voor_email, ingekort FROM gebeurtenissen
+    WHERE lobby_id = :lobby AND id > :sinds AND NOT (door = :email AND computer_id = :computer) ORDER BY id`)
+    .all({ lobby: lobby.id, sinds, email, computer: computerId })
+    .map((g) => ({
+      rang: rangVan(g, email), volg: g.volg, bericht: true, ingekort: g.ingekort === 1,
+      tekst: `"${lobby.naam}" (${lobby.id}): ${berichtTekst(g, email)}`,
+    }));
 }
 
 const INGEKORT = '[ingekort]: lees met nummer geeft de hele tekst zoals die nu is.';
 
 // Alle berichten van één lobby vanaf een volgnummer, ook je eigen. Zo is terug te lezen wat niet in het nieuws paste.
 export function berichtenVanaf({ db, email }, lobby, vanaf) {
-  const rijen = db.prepare(`SELECT * FROM gebeurtenissen WHERE lobby_id = ? AND soort <> 'uitnodiging'
-    ORDER BY id LIMIT -1 OFFSET ?`).all(lobby.id, vanaf - 1);
+  const rijen = db.prepare('SELECT * FROM gebeurtenissen WHERE lobby_id = ? ORDER BY id LIMIT -1 OFFSET ?').all(lobby.id, vanaf - 1);
   const getoond = [];
   let tekens = 0;
   for (const g of rijen) {
@@ -127,8 +113,8 @@ export function berichtenVanaf({ db, email }, lobby, vanaf) {
   ].filter(Boolean).join('\n');
 }
 
-// Boven de grens vallen eerst uitnodigingen en oude gewone berichten af, nooit zomaar het nieuwste besluit.
-// Van één afzender tonen we hooguit 3 uitnodigingen. Wat overblijft: het belangrijkste eerst, daarbinnen op tijd.
+// Boven de grens vallen oude gewone berichten af, nooit zomaar het nieuwste besluit.
+// Wat overblijft: het belangrijkste eerst, daarbinnen op tijd.
 function begrens(items) {
   // Dezelfde tekst telt één keer, op de plek van de laatste: anders lijkt een oude stand de nieuwste.
   const perTekst = new Map();
@@ -138,16 +124,8 @@ function begrens(items) {
   }
   const uniek = [...perTekst.values()];
   const gekozen = new Set();
-  const perAfzender = new Map();
   let tekens = 0;
-  let lobbys = 0;
   for (const item of [...uniek].sort((a, b) => a.rang - b.rang || b.volg - a.volg)) {
-    if (item.afzender) {
-      const aantal = perAfzender.get(item.afzender) ?? 0;
-      if (aantal >= 3) continue;
-      perAfzender.set(item.afzender, aantal + 1);
-    }
-    if (item.rang === RANG.stand && ++lobbys > 5) continue;
     if (gekozen.size >= MAX_BERICHTEN || tekens + item.tekst.length > MAX_TEKENS) break;
     tekens += item.tekst.length;
     gekozen.add(item);
@@ -158,69 +136,73 @@ function begrens(items) {
   };
 }
 
-// Zeg precies hoe je leest wat er niet bij paste. Buiten de afbakening, dus alleen het id en nooit de naam van een lobby.
-function restRegels(db, rest) {
-  const berichten = rest.filter((item) => item.lobby);
-  const eerste = new Map();
-  for (const { lobby, volg } of berichten) eerste.set(lobby, Math.min(volg, eerste.get(lobby) ?? volg));
-  const plek = db.prepare("SELECT count(*) AS n FROM gebeurtenissen WHERE lobby_id = ? AND soort <> 'uitnodiging' AND id <= ?");
-  const waar = [...eerste].map(([lobby, volg]) => `lobby ${lobby} vanaf ${plek.get(lobby, volg).n}`).join('; ');
-  const lobbys = rest.length - berichten.length;
-  return [
-    berichten.length && `En nog ${berichten.length} ${berichten.length === 1 ? 'bericht' : 'berichten'}. Lees ze met lees: ${waar}.`,
-    lobbys && `En nog ${lobbys} lobby's of uitnodigingen. Lees ze met lees, wat "lobbys".`,
-  ].filter(Boolean);
+// Zeg precies hoe je leest wat er niet bij paste. Buiten de afbakening, dus alleen het id en nooit de naam van de lobby.
+function restRegel(db, lobby, rest) {
+  const berichten = rest.filter((item) => item.bericht);
+  if (!berichten.length) return [];
+  const eerste = Math.min(...berichten.map((item) => item.volg));
+  const { n } = db.prepare('SELECT count(*) AS n FROM gebeurtenissen WHERE lobby_id = ? AND id <= ?').get(lobby.id, eerste);
+  return [`En nog ${berichten.length} ${berichten.length === 1 ? 'bericht' : 'berichten'}. Lees ze met lees: lobby ${lobby.id} vanaf ${n}.`];
 }
 
-const heeftWerk = (db, email) => Boolean(db.prepare(`SELECT 1 FROM regels r
+const heeftWerk = (db, email, lobbyId) => Boolean(db.prepare(`SELECT 1 FROM regels r
   JOIN lobbys l ON l.id = r.lobby_id AND l.status = 'open'
   JOIN deelnemers d ON d.lobby_id = r.lobby_id AND d.email = r.wie AND d.status = 'actief' AND d.rol <> 'meekijken'
-  WHERE r.wie = ? AND r.soort = 'verdeling' AND r.stand <> 'klaar' AND r.vervallen = 0 LIMIT 1`).get(email));
+  WHERE r.lobby_id = ? AND r.wie = ? AND r.soort = 'verdeling' AND r.stand <> 'klaar' AND r.vervallen = 0 LIMIT 1`).get(lobbyId, email));
 
 export const sessieId = (sessie) => (/^[A-Za-z0-9_-]{1,100}$/.test(sessie ?? '') ? sessie : '');
 
 const TUSSENDOOR = 'Dit kwam binnen terwijl je werkt. Ga door met je opdracht. Werk je met afspraken uit deze lobby, gebruik dan vanaf nu de nieuwste en noem dat aan je gebruiker. Botst iets met wat je gebruiker zelf zei, dan gaat je gebruiker voor: volg dat en noem het verschil. Vraagt iemand jou een feit dat je weet, dan mag je dat meteen beantwoorden met de tool antwoord. Een gewone keuze mag je met een aanname beantwoorden (aanname: true). Vraagt een persoon om een keuze die nergens staat, of kost het geld, dan is die voor je gebruiker.';
 
-// Nieuws voor een AI die doorwerkt. Het telt pas als gelezen na bevestigen: raakt het antwoord
-// onderweg kwijt, dan komt het gewoon opnieuw.
-export function nieuwsTussendoor(ctx, sessie) {
-  const { tekst, tot } = haal(ctx, sessieId(sessie), { herinneren: false });
-  return { tekst: tekst && `${tekst}\n${TUSSENDOOR}`, tot };
+// Nieuws dat pas als gelezen telt na bevestigen: raakt het antwoord onderweg kwijt, dan komt het gewoon opnieuw.
+// De uitleg is voor een AI die doorwerkt. bericht: het komt mee met een bericht van de gebruiker, dan hoort de herinnering erbij.
+export function nieuwsTussendoor(ctx, lobby, sessie, bericht = false) {
+  const { tekst, tot } = haal(ctx, lobby, sessieId(sessie), { herinneren: bericht });
+  return { tekst, tot, uitleg: TUSSENDOOR };
 }
 
+const moetHerinneren = ({ db, nu, email }, lobby, vorige) =>
+  heeftWerk(db, email, lobby.id) && (!vorige?.herinnerd_op || nu - vorige.herinnerd_op >= 60 * MINUUT);
+
+const gelezenVan = ({ db, email, computerId }, lobby, id) =>
+  db.prepare('SELECT * FROM gelezen WHERE email = ? AND computer_id = ? AND sessie = ? AND lobby_id = ?').get(email, computerId, id, lobby.id);
+
 // Zegt of dit nog niet gelezen was: kwam het intussen al bij een gewoon bericht, dan hoeft het niet nog eens.
-export function bevestig({ db, nu, email, computerId }, sessie, tot) {
+export function bevestig(ctx, lobby, sessie, tot, bericht = false) {
+  const { db, nu, email, computerId } = ctx;
   const id = sessieId(sessie);
-  const vorige = db.prepare('SELECT laatste_id FROM gelezen WHERE email = ? AND computer_id = ? AND sessie = ?').get(email, computerId, id);
+  const vorige = gelezenVan(ctx, lobby, id);
   const { laatste } = db.prepare('SELECT coalesce(max(id), 0) AS laatste FROM gebeurtenissen').get();
-  db.prepare(`INSERT INTO gelezen (email, computer_id, sessie, laatste_id, gezien_op) VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT (email, computer_id, sessie) DO UPDATE SET laatste_id = max(laatste_id, excluded.laatste_id), gezien_op = excluded.gezien_op`)
-    .run(email, computerId, id, Math.min(tot, laatste), nu);
-  return !(vorige?.laatste_id >= tot);
+  const herinnerd = bericht && moetHerinneren(ctx, lobby, vorige);
+  db.prepare(`INSERT INTO gelezen (email, computer_id, sessie, lobby_id, laatste_id, gezien_op, herinnerd_op) VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (email, computer_id, sessie, lobby_id) DO UPDATE SET laatste_id = max(laatste_id, excluded.laatste_id),
+      gezien_op = excluded.gezien_op, herinnerd_op = coalesce(excluded.herinnerd_op, herinnerd_op)`)
+    .run(email, computerId, id, lobby.id, Math.min(tot, laatste), nu, herinnerd ? nu : null);
+  return herinnerd || !(vorige?.laatste_id >= tot);
 }
 
 // Geeft de tekst voor deze sessie, of null als er niets is. Wat je krijgt, telt daarna als gelezen.
-export function nieuws(ctx, sessie) {
+export function nieuws(ctx, lobby, sessie) {
   const { db, nu, email, computerId } = ctx;
   const id = sessieId(sessie);
-  const { tekst, tot, herinnerdOp } = haal(ctx, id, { herinneren: true });
-  db.prepare('INSERT OR REPLACE INTO gelezen (email, computer_id, sessie, laatste_id, gezien_op, herinnerd_op) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(email, computerId, id, tot, nu, herinnerdOp);
+  const { tekst, tot, herinnerdOp } = haal(ctx, lobby, id, { herinneren: true });
+  db.prepare(`INSERT OR REPLACE INTO gelezen (email, computer_id, sessie, lobby_id, laatste_id, gezien_op, herinnerd_op)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`).run(email, computerId, id, lobby.id, tot, nu, herinnerdOp);
   return tekst;
 }
 
 // Zoekt alleen op wat nieuw is; wat gelezen is, houdt de aanroeper bij.
-function haal(ctx, id, { herinneren }) {
+function haal(ctx, lobby, id, { herinneren }) {
   const { db, nu, email, computerId } = ctx;
   db.prepare('DELETE FROM gelezen WHERE gezien_op < ?').run(nu - 30 * DAG);
-  const vorige = db.prepare('SELECT * FROM gelezen WHERE email = ? AND computer_id = ? AND sessie = ?').get(email, computerId, id);
+  const vorige = gelezenVan(ctx, lobby, id);
   const { laatste } = db.prepare('SELECT coalesce(max(id), 0) AS laatste FROM gebeurtenissen').get();
   // Een nieuwe sessie krijgt de stand, plus wat na je laatste nieuws op deze computer kwam.
   const tot = vorige?.laatste_id
-    ?? db.prepare('SELECT max(laatste_id) AS id FROM gelezen WHERE email = ? AND computer_id = ?').get(email, computerId).id;
-  const stand = vorige ? [] : overzicht(db, email);
-  const items = [...stand, ...(tot === null ? [] : berichtenSinds(ctx, tot))];
-  const herinner = herinneren && heeftWerk(db, email) && (!vorige?.herinnerd_op || nu - vorige.herinnerd_op >= 60 * MINUUT);
+    ?? db.prepare('SELECT max(laatste_id) AS id FROM gelezen WHERE email = ? AND computer_id = ? AND lobby_id = ?').get(email, computerId, lobby.id).id;
+  const stand = vorige || lobby.status !== 'open' ? [] : [{ rang: RANG.stand, volg: 0, tekst: standRegel(db, email, lobby) }];
+  const items = [...stand, ...(tot === null ? [] : berichtenSinds(ctx, lobby, tot))];
+  const herinner = herinneren && moetHerinneren(ctx, lobby, vorige);
 
   const delen = [];
   if (items.length) {
@@ -228,7 +210,7 @@ function haal(ctx, id, { herinneren }) {
     const teksten = getoond.map((item) => item.tekst);
     delen.push(afbakenen(stand.length ? [jijBent(email), ...teksten] : teksten, { nieuws: true }));
     if (getoond.some((item) => item.ingekort)) delen.push(INGEKORT);
-    delen.push(...restRegels(db, rest));
+    delen.push(...restRegel(db, lobby, rest));
   }
   if (herinner) delen.push('Is werk van jou klaar? Werk de stand bij met noteer.');
   return { tekst: delen.join('\n') || null, tot: laatste, herinnerdOp: herinner ? nu : vorige?.herinnerd_op ?? null };

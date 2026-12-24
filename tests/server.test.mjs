@@ -81,7 +81,8 @@ test('geweigerde toegang geeft nooit 401 of 403 op /mcp', async (t) => {
     const roep = await h.mcp('tools/call', { name: 'lees', arguments: {} });
     assert.equal(roep.status, 200);
     assert.equal(roep.json.result.isError, true);
-    assert.match(roep.json.result.content[0].text, /^Geweigerd door de lobby-hub: /);
+    assert.match(roep.json.result.content[0].text, /^(Deze computer|Deze hub werkt alleen via|Je IP-adres)/);
+    assert.ok(roep.json.result._meta['lobby/reden']);
     assert.equal(roep.koppen['www-authenticate'], undefined);
     const ontdek = await h.haal('/.well-known/oauth-protected-resource');
     assert.ok([403, 404].includes(ontdek.status));
@@ -94,7 +95,7 @@ test('geweigerd IP op andere routes: 403', async (t) => {
     const koppen = { 'x-forwarded-for': '198.51.100.1', 'git-protocol': 'version=2' };
     const r = await h.haal(pad, { koppen });
     assert.equal(r.status, 403, pad);
-    assert.match(r.tekst, /je IP-adres mag niet in deze hub\./);
+    assert.equal(r.tekst, 'Je IP-adres mag niet in deze hub.');
     assert.equal((await h.haal(pad, { koppen: { ...koppen, 'x-forwarded-for': '203.0.113.7' } })).status, 200, pad);
   }
 });
@@ -102,7 +103,7 @@ test('geweigerd IP op andere routes: 403', async (t) => {
 test('meer X-Forwarded-For-koppen tellen in volgorde', async (t) => {
   const h = await startHub(t, LIJST);
   await h.toegelaten(persoon('ben', { xff: ['198.51.100.1', '203.0.113.7'] }));
-  await h.geweigerd(persoon('ben', { xff: ['203.0.113.7', '198.51.100.1'] }), 'je IP-adres mag niet in deze hub.');
+  await h.geweigerd(persoon('ben', { xff: ['203.0.113.7', '198.51.100.1'] }), 'Je IP-adres mag niet in deze hub.');
 });
 
 test('andere koppen met een IP-adres gebruikt de hub niet', async (t) => {
@@ -122,30 +123,30 @@ test('https met een eigen certificaat', { skip: !heeft('openssl') && 'openssl on
   assert.notEqual(kaal, 200, 'geen http op de https-poort');
 });
 
-test('statuspagina: alleen cijfers, geen namen, adressen of codes', async (t) => {
+test('statuspagina: alleen cijfers, geen namen, adressen, codes of sleutels', async (t) => {
   const h = await startHub(t, { LOBBY_DOMEINEN: 'voorbeeld.test' });
   const zoutje = (naam, extra) => persoon(naam, { email: `${naam}.zoutje@voorbeeld.test`, computer: `zoutje-laptop-${naam}`, ...extra });
-  const code = h.hub.codes.maak({ email: 'sanne.zoutje@voorbeeld.test', naam: 'zoutje-code' });
-  const sanne = zoutje('sanne', { code: code.code });
-  await h.goed(sanne, 'start', { naam: 'zoutje-lobby', doel: 'zoutje-doel', van: 'persoon', uitnodigen: [{ email: 'ben.zoutje@voorbeeld.test' }] });
+  const sanne = zoutje('sanne');
+  const ben = zoutje('ben');
+  const lobby = await h.lobby(sanne, { naam: 'zoutje-lobby', doel: 'zoutje-doel', uitgenodigd: [ben] });
   await h.goed(sanne, 'vraag', { tekst: 'zoutje-vraag', van: 'persoon' });
   await h.goed(sanne, 'noteer', { soort: 'aanname', tekst: 'zoutje-aanname', van: 'ai' });
-  await h.goed(zoutje('ben'), 'nieuws', { sessie: 'a' });
-  await h.goed(zoutje('ben'), 'nieuws', { sessie: 'b' });
-  await h.probeer(zoutje('eva', { email: 'eva.zoutje@elders.test' }));
+  await h.toegelaten(ben);
+  await h.probeer(zoutje('eva', { sleutel: `lob_${'z'.repeat(32)}` }));
 
   const cijfers = await h.status();
   assert.deepEqual(cijfers, {
     verbonden: 2, lobbysOpen: 1, vragenOpen: 2, geweigerdVandaag: 1,
-    toegang: 'E-maildomein', netwerk: 'Alleen eigen netwerk', verbinding: 'Niet versleuteld (http)',
+    toegang: 'E-maildomein of uitnodiging', netwerk: 'Alleen eigen netwerk', verbinding: 'Niet versleuteld (http)', zelfHosten: true,
   });
 
   const pagina = await h.haal('/');
   const status = await h.haal('/status.json');
   assert.equal(pagina.status, 200);
+  const { code } = h.hub.sleutels.linkVan(lobby);
   for (const r of [pagina, status]) {
     const alles = r.tekst + JSON.stringify(r.koppen);
-    for (const geheim of ['zoutje', 'voorbeeld.test', 'elders.test', code.code, code.code.slice(4), code.id]) {
+    for (const geheim of ['zoutje', 'voorbeeld.test', code, code.replace('-', ''), h.sleutel(sanne).slice(4)]) {
       assert.ok(!alles.includes(geheim), `zichtbaar: ${geheim}`);
     }
     assert.equal(r.koppen['x-content-type-options'], 'nosniff');
@@ -154,7 +155,7 @@ test('statuspagina: alleen cijfers, geen namen, adressen of codes', async (t) =>
   assert.doesNotMatch(pagina.tekst, /<script|\bsrc=|<link|<form/i);
   assert.match(pagina.koppen['content-security-policy'], /default-src 'none'/);
   assert.match(pagina.tekst, /claude:\/\/code\/new\?q=/);
-  assert.doesNotMatch(pagina.tekst, /lob_/);
+  assert.doesNotMatch(pagina.tekst, /lob_|\/u\//);
 
   h.klok.verder(16 * 60_000);
   assert.equal((await h.status()).verbonden, 0);

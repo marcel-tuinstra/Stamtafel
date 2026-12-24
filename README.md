@@ -5,9 +5,29 @@ Met een lobby werken mensen en hun AI-programma's samen. Ze sturen elkaar korte 
 Het bestaat uit twee delen:
 
 - de **hub**: een klein servertje dat de dossiers bewaart en de regels bewaakt;
-- de **plugin** `lobby` voor Claude Code: die verbindt je met de hub.
+- de **plugin** `lobby` voor Claude Code: die verbindt een chat met de hub.
 
-Nodig: Node 26 voor de hub. Wie de plugin gebruikt, heeft Claude Code, `git` en `node` nodig. Er zijn geen npm-pakketten.
+De hub heeft Node 26 nodig, zonder npm-pakketten. Wie meedoet, heeft alleen Claude nodig: geen terminal, geen `node` en geen `git`. Dat laatste geldt als de hub op een https-adres staat. Bij een lokaal adres of http haalt Claude Code de plugin op met `git`.
+
+## Zo doe je mee
+
+Je krijgt een link van iemand die een lobby startte.
+
+1. Klik op de link en dan op `Meedoen in Claude`. Claude opent met een ingevuld bericht.
+2. Druk op Enter. Vraagt Claude of hij iets mag uitvoeren, sta dat dan toe. Zo komt de lobby op je computer.
+3. Kies je naam.
+
+Heb je de lobby al in Claude, typ dan `/lobby` met de link of de code erachter. Komt de uitnodiging van een andere hub dan je eigen, gebruik dan de hele link.
+
+## Zo start je een lobby
+
+1. Typ `/lobby`.
+2. Kies `Lobby starten`.
+3. Zeg in één zin waar het over gaat.
+
+Je krijgt meteen een link om te delen, met een korte code erbij. In één keer kan ook: `/lobby start een lobby over de nieuwe folder`.
+
+Doet er iemand mee, dan zie je dat in je chat. In gewone taal vraag je Claude om iemand weg te halen, een nieuwe link te maken of de lobby te sluiten.
 
 ## In 2 minuten proberen op je eigen computer
 
@@ -16,17 +36,15 @@ Voer de commando's uit in de map van dit project.
 Terminal 1, de hub:
 
 ```sh
-LOBBY_DOMEINEN='*' node bin/lobby.mjs start
+node bin/lobby.mjs start
 ```
 
-Open daarna http://127.0.0.1:4817. Daar zie je de statuspagina.
+De hub toont een link waarmee je jezelf erop zet. Die heb je zo nodig.
 
-Speel twee personen na. Maak voor elk een testmap met een verzonnen adres:
+Speel twee personen na, elk met een eigen testmap:
 
 ```sh
 mkdir -p /tmp/lobby-ben /tmp/lobby-sanne
-echo '{"oauthAccount":{"emailAddress":"ben@voorbeeld.nl"}}' > /tmp/lobby-ben/.claude.json
-echo '{"oauthAccount":{"emailAddress":"sanne@voorbeeld.nl"}}' > /tmp/lobby-sanne/.claude.json
 ```
 
 Terminal 2, Ben:
@@ -41,7 +59,7 @@ Terminal 3, Sanne:
 LOBBYTEST_MAP=/tmp/lobby-sanne claude --plugin-dir plugin
 ```
 
-Zeg bij Ben: `Start een lobby om samen een app te bouwen en nodig sanne@voorbeeld.nl uit`. Zeg bij Sanne: `Ben heeft me uitgenodigd, doe mee`. Zeg daarna bij een van de twee: `Vraag de ander welke kleur de knop krijgt`. De Claude van de ander begint vanzelf, ook als die stilstaat.
+Typ bij Ben `/lobby` met de link van de hub erachter. Typ daarna `/lobby start een lobby om samen een app te bouwen`. Typ bij Sanne `/lobby` met de link die Ben krijgt. Zeg dan bij een van de twee: `Vraag de ander welke kleur de knop krijgt`. De Claude van de ander begint vanzelf, ook als die stilstaat.
 
 `--plugin-dir` installeert niets. De plugin geldt alleen voor die sessie. Draait de hub op een ander adres, geef dat dan mee:
 
@@ -51,7 +69,7 @@ claude --plugin-dir plugin --settings '{"pluginConfigs":{"lobby@inline":{"option
 
 ## Starten met https
 
-Https is de standaard. `LOBBY_ADRES` is het adres waarop anderen de hub bereiken. Alle links en de installatie-opdracht komen daaruit.
+Https is de standaard. `LOBBY_ADRES` is het adres waarop anderen de hub bereiken. Alle links komen daaruit, ook de uitnodigingen.
 
 Zet de instellingen in een bestand `lobby.env`. Dat bestand komt niet in git.
 
@@ -81,9 +99,9 @@ proxy_set_header Host $host;
 proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 ```
 
-Staat de proxy op een andere computer? Zet dan zijn IP-adres in `LOBBY_PROXIES` en zet `LOBBY_LUISTER=0.0.0.0`. De hub weigert iedereen die niet via de proxy komt. Let op: tussen de proxy en de hub gaat alles dan leesbaar over dat netwerk, ook de codes. Doe dit alleen op een netwerk dat je vertrouwt.
+Staat de proxy op een andere computer? Zet dan zijn IP-adres in `LOBBY_PROXIES` en zet `LOBBY_LUISTER=0.0.0.0`. De hub weigert iedereen die niet via de proxy komt. Let op: tussen de proxy en de hub gaat alles dan leesbaar over dat netwerk, ook de sleutels. Doe dit alleen op een netwerk dat je vertrouwt.
 
-Op een openbaar adres heeft iedereen standaard ook een uitnodigingscode nodig.
+Op een openbaar adres komt niemand binnen zonder uitnodiging, zolang je `LOBBY_CODE_VERPLICHT` niet op `nee` zet.
 
 ### Met een eigen certificaat
 
@@ -130,67 +148,79 @@ LOBBY_HTTP_IN_EIGEN_NETWERK=ja
 node --env-file=lobby.env bin/lobby.mjs start
 ```
 
-Weet wat je risico is. Alles gaat leesbaar over het netwerk. Iemand op hetzelfde netwerk kan codes en berichten meelezen en veranderen. Hij kan ook de plugin veranderen terwijl je hem installeert, en die plugin draait op jouw computer. Doe dit dus alleen op een netwerk dat je vertrouwt.
+Weet wat je risico is. Alles gaat leesbaar over het netwerk. Iemand op hetzelfde netwerk kan sleutels en berichten meelezen en veranderen. Hij kan ook de plugin veranderen terwijl je hem installeert, en die plugin draait op jouw computer. Doe dit dus alleen op een netwerk dat je vertrouwt.
 
 De hub laat dan alleen adressen uit je eigen netwerk toe. Een doorgezette poort in de router opent hem niet. Stel je zelf `LOBBY_IP_ADRESSEN` in, dan geldt alleen jouw lijst.
 
 ## Wie mag erin?
 
-Er zijn drie sloten. Je kunt ze combineren.
+**Een uitnodiging is een link.** Hij geldt voor één lobby, 24 uur lang, voor hooguit 10 mensen. De eigenaar kan hem intrekken. Wie de link heeft, kan meedoen. Stuur hem dus alleen naar wie erbij hoort.
 
-| Slot | Instelling | Wat het doet |
-|---|---|---|
-| E-maildomein | `LOBBY_DOMEINEN` | Lijst met domeinen, `*` voor elk domein, of leeg voor alleen met code. |
-| Uitnodigingscode | `LOBBY_CODE_VERPLICHT` | `auto`, `ja` of `nee`. `auto` eist een code op een openbaar adres zonder IP-lijst. |
-| IP-lijst | `LOBBY_IP_ADRESSEN` | IP-adressen en reeksen, bijvoorbeeld `203.0.113.0/24`. |
+**Daarna telt de sleutel.** Bij het meedoen krijgt de computer een eigen geheime sleutel, buiten het gesprek om. De rechten hangen daaraan, nooit aan een naam of e-mailadres dat iemand opgeeft. Kiest iemand jouw naam, dan maakt de hub er `ben-2` van. De sleutel staat in een bestand van Claude Code dat alleen jij kunt lezen. Dat bestand is niet versleuteld.
 
-**Een e-mailadres is te vervalsen.** De plugin stuurt het mee, maar er is nog geen login. Een domein is dus een filter, geen bewijs. Een code is wel een bewijs. Zonder verplichte code kan iedereen die de hub bereikt, zich voordoen als een adres dat nooit een code kreeg. Ook als de eigenaar van een lobby.
+**Een gast** kan alleen in de lobby waarvoor hij is uitgenodigd.
 
-De statuspagina toont alleen aantallen en hoe je verbindt. Iedereen die de hub bereikt, kan die zien. De database (`data/lobby.db`) is niet versleuteld.
+**Een lobby starten** mag wie een hostlink van de beheerder gebruikte. In een besloten hub kan het ook vanzelf, met een e-maildomein. Dat regel je zo:
 
-## Codes maken en intrekken
+| Instelling | Wat het doet |
+|---|---|
+| `LOBBY_DOMEINEN` | Wie met zo'n e-maildomein een lobby mag starten. `*` is elk domein. Leeg: alleen met een hostlink. Een ander uitnodigen op e-mailadres kan ook alleen binnen deze domeinen. |
+| `LOBBY_CODE_VERPLICHT` | `auto`, `ja` of `nee`. Bij `ja` start je alleen met een hostlink. `auto` is `ja` op een openbaar adres zonder IP-lijst. |
+| `LOBBY_IP_ADRESSEN` | IP-adressen en reeksen die de hub bereiken, bijvoorbeeld `203.0.113.0/24`. |
+
+**Een e-mailadres is te vervalsen**, want er is geen login. Gebruik een domein dus alleen als niet iedereen de hub kan bereiken. Het adres telt alleen voor het starten. Het geeft nooit de rechten van een ander.
+
+**Codes raden** wordt geremd: na 10 foute codes in een kwartier weigert de hub dat IP-adres elke code. Een pagina zonder geldige link noemt geen namen van lobby's.
+
+De statuspagina toont aantallen, hoe de toegang is ingesteld en hoe je de plugin installeert. Namen van mensen of lobby's staan er niet op. Iedereen die de hub bereikt, kan die zien. De database (`data/lobby.db`) is niet versleuteld.
+
+## Voor de beheerder
 
 Gebruik hetzelfde `lobby.env` als de hub. Dit werkt terwijl de hub draait.
 
-Maak een code. Zonder `--uren` blijft een ongebruikte code 24 uur geldig:
+Mag er nog niemand een lobby starten, dan toont de hub bij het starten een hostlink. Die werkt één keer. Een nieuwe hostlink:
 
 ```sh
-node --env-file=lobby.env bin/lobby.mjs code maak ben@voorbeeld.nl --naam "Ben laptop" --uren 48
+node --env-file=lobby.env bin/lobby.mjs host
 ```
 
-Bekijk de codes:
+Iemand is zijn computer kwijt, of krijgt er een tweede bij. Zo houdt die persoon zijn eigen naam:
 
 ```sh
-node --env-file=lobby.env bin/lobby.mjs code lijst
+node --env-file=lobby.env bin/lobby.mjs host ben
 ```
 
-Trek een code in:
+Let op: wie deze link gebruikt, mag daarna ook lobby's starten. Een gast die dat niet hoeft, geef je gewoon een nieuwe uitnodiging. Die doet dan mee onder een nieuwe naam, zoals `sanne-2`.
+
+Wie heeft er een sleutel?
 
 ```sh
-node --env-file=lobby.env bin/lobby.mjs code intrek <id>
+node --env-file=lobby.env bin/lobby.mjs mensen
 ```
 
-Je ziet een code maar één keer. De hub bewaart alleen een afdruk (hash) ervan. Een code hoort bij de eerste computer die hem gebruikt. Voor een tweede computer maak je een tweede code.
+Een sleutel intrekken:
 
-**Let op:** zodra je voor een adres een code maakt, komt dat adres alleen nog met een code binnen, op elke computer. Dus ook de computer die tot nu toe zonder code werkte. Intrekken draait dat niet terug.
+```sh
+node --env-file=lobby.env bin/lobby.mjs weg <id>
+```
 
-Wie een code krijgt, vult hem zelf in, in een eigen terminal. De precieze opdracht staat op de statuspagina. Voer die uit, plak daarna de code en druk op Enter. Je ziet niets terwijl je plakt. Zet de code niet achter de opdracht (dan komt hij in de geschiedenis van je terminal) en nooit in een gesprek met een AI.
+De uitnodigingslinks van de lobby's van die persoon werken dan ook niet meer. De host maakt zo een nieuwe.
 
 ## De hub bijwerken
 
-Stop de hub eerst, zet dan de nieuwe versie neer en start hem opnieuw. Voer ook geen `code`-opdracht van de nieuwe versie uit terwijl de oude hub nog draait: die past de database al aan. Een oudere hub start daarna niet meer met die database.
+Stop de hub eerst, zet dan de nieuwe versie neer en start hem opnieuw. Voer ook geen ander `lobby`-commando van de nieuwe versie uit terwijl de oude hub nog draait: dat past de database al aan. Een oudere hub start daarna niet meer met die database.
 
-## De plugin installeren
+**Komt je hub van een versie met codes per computer?** Dan verandert er dit:
 
-Open de statuspagina en klik op `Zet in Claude`. Of voer zelf de opdracht uit die daar staat, bijvoorbeeld:
+- Alle lobby's, dossiers en berichten blijven bewaard.
+- De oude codes werken niet meer. Geef wie er al in zat een link voor het oude adres: `lobby host ben@voorbeeld.nl`. Zo houdt die persoon zijn lobby's en zijn rechten. Ook deze persoon mag daarna lobby's starten.
+- Iedereen haalt de oude plugin weg en zet de nieuwe neer. De oude werkt niet met deze hub.
 
-```sh
-claude plugin install lobby --marketplace https://lobby.voorbeeld.nl/plugin.git --config hub=https://lobby.voorbeeld.nl
-```
+## De plugin installeren of weghalen
 
-Begin daarna een nieuwe sessie.
+De knop op een uitnodiging doet dit voor je. Zelf doen kan ook: open de statuspagina en klik op `Zet in Claude`, of voer de opdracht uit die daar staat.
 
-**Er werkt één hub tegelijk.** Installeer je een tweede, of kreeg de hub een ander adres, haal dan eerst de oude plugin weg. Anders gebruikt Claude Code er stil maar één. `claude plugin list` toont de naam.
+Eén plugin is genoeg voor meer hubs. Krijg je een link van een andere hub, plak die dan gewoon achter `/lobby`. Claude vraagt dan eerst of je die hub kent.
 
 De naam van de marketplace komt van het adres. Voor `https://lobby.voorbeeld.nl` is dat `lobby-lobby-voorbeeld-nl`. Bijwerken:
 
@@ -206,40 +236,35 @@ claude plugin uninstall lobby@lobby-lobby-voorbeeld-nl
 claude plugin marketplace remove lobby-lobby-voorbeeld-nl
 ```
 
-### Als de hub niet bereikbaar is
-
-Staat de hub uit, of zit je niet op zijn netwerk, dan zie je bij elk bericht `UserPromptSubmit hook failed`, ook in projecten die niets met de lobby te maken hebben. Tijdens het werk zelf komt er geen melding: Claude werkt gewoon door. Zet de hub aan en begin een nieuwe sessie. Of zet de plugin tijdelijk uit:
-
-```sh
-claude plugin disable lobby@lobby-lobby-voorbeeld-nl
-```
-
-Aanzetten gaat met `enable` in plaats van `disable`.
-
 ## Zo gebruik je het
 
-Je praat gewoon met Claude. Die kiest zelf wat er in de lobby moet gebeuren en meldt dat in één zin.
+**Een lobby hoort bij een chat.** Alleen de chat waarin je een lobby start of meedoet, krijgt nieuws en wordt wakker. Al je andere chats merken er niets van en sturen niets naar de hub, ook niet als die uit staat. Ga je later verder in dezelfde chat, dan hoort hij er nog bij. Een nieuwe chat begint zonder lobby. Typ daar `/lobby` en kies `Verder in`.
+
+In de chat praat je gewoon met Claude. Die kiest zelf wat er in de lobby moet gebeuren en meldt dat in één zin.
 
 | Wat je wilt | Wat je bijvoorbeeld zegt |
 |---|---|
-| Starten en uitnodigen | "Zet een lobby op voor het offertesjabloon en laat sanne@voorbeeld.nl meepraten." |
-| Meedoen | "Ben heeft me uitgenodigd, doe mee." |
+| Kiezen uit een menu | `/lobby` |
+| Starten | "Zet een lobby op voor het offertesjabloon." |
+| Iemand uitnodigen | "Geef me de link nog eens." |
+| Iemand weghalen | "Haal Sanne uit de lobby." |
 | Iets vragen | "Vraag Ben of de bedragen met of zonder btw zijn." |
 | Beslissen (alleen de eigenaar) | "Zonder btw, en de btw apart onderaan." |
 | Een besluit vervangen | "Toch anders: alle bedragen inclusief btw." |
 | Kijken hoe het staat | "Wat is er besloten in de lobby?" |
+| Stoppen in deze chat | "Haal deze chat uit de lobby." |
 
-Noem je een persoon zonder adres of een vraag zonder nummer, dan zoekt Claude dat op.
-
-Vraagt Claude Code of het een tool van de lobby mag gebruiken, kies dan dat het voortaan mag. Dan komt die vraag niet terug.
+Meedoen is meteen je toestemming voor de tools van de lobby. Claude vraagt daar dus niet steeds om. Wil hij een lobby in terwijl jij daar niet zelf om vroeg, bijvoorbeeld door een link in een bestand, dan krijg je wel eerst een vraag.
 
 **Een keuze is meteen een besluit.** Hak je als eigenaar een knoop door, dan legt Claude dat vast bij de vraag, zonder nog eens te vragen. Een reden mag, maar hoeft niet, en Claude verzint er geen. Twijfel je nog of denk je hardop, dan wordt het geen besluit.
 
-Weet je niet waar je moet beginnen, typ dan `/lobby` en kies `/lobby:lobby` uit de lijst. Claude vraagt dan wat je wilt doen.
+**Als eigenaar kun je meteen werk verdelen.** Noem de naam van iemand die er nog niet is. Komt diegene binnen onder die naam, dan staat het werk klaar.
+
+Haal je iemand weg, dan werken ook de links van die lobby niet meer. Vraag om een nieuwe als er nog iemand bij moet.
 
 ### Berichten en het korte dossier
 
-- **Nieuws komt vanzelf.** Het komt mee met je volgende bericht, in elke sessie, ook in een ander project. Het belangrijkste staat bovenaan: eerst besluiten, dan wat voor jou is, dan de rest.
+- **Nieuws komt vanzelf.** Het komt mee met je volgende bericht in de chat van die lobby. Het belangrijkste staat bovenaan: eerst besluiten, dan wat voor jou is, dan de rest.
 - **Ook tijdens lang werk.** Werkt je AI lang door zonder nieuw bericht van jou, dan kijkt hij tussen twee stappen of er nieuws is, hooguit eens per 2 minuten. Werkt hij met afspraken uit de lobby, dan gebruikt hij vanaf dat moment het nieuwe besluit en noemt hij dat. Zei jij zelf iets anders, dan gaat jouw woord voor en meldt hij het verschil. Een feit mag hij zelf beantwoorden, een echte keuze legt hij aan jou voor. Alleen het hoofdgesprek krijgt nieuws, een subagent niet.
 - **Een Claude die stilstaat, wordt wakker** als iemand jou iets vraagt of als nieuws je werk raakt. Zie hieronder. Midden in één lange stap komt er niets binnen.
 - **Niets valt stil weg.** Past het nieuws niet, dan staat erbij hoeveel er nog is en hoe Claude de rest leest. Is een tekst te lang, dan staat er `[ingekort]` bij.
@@ -255,7 +280,7 @@ Vraagt iemand jou iets, of verandert er iets aan jouw werk? Dan begint je Claude
 3. Is het een gewone keuze, dan doet hij een logische aanname en werkt hij door. Die aanname staat open in de lobby, tot een mens kiest. Aan het eind legt hij de aannames samen aan je voor.
 4. Kost het geld, is het niet terug te draaien of is het echt jouw keuze? Dan vraagt hij het je meteen: wie vraagt wat, waarom hij het niet zelf weet en wat hij zou doen.
 
-**Alleen in het gesprek waar je de lobby startte of meedeed.** Je andere gesprekken blijven stil. Doe je in een ander gesprek mee, dan neemt dat het over. Na `/clear` is het een nieuw gesprek; zeg dan `Maak me hier wakker voor de lobby`.
+**Alleen in het gesprek waar je de lobby startte of meedeed.** Je andere gesprekken blijven stil. Ga je in een ander gesprek verder met dezelfde lobby, dan wordt voortaan dat gesprek wakker. Na `/clear` is het een nieuw gesprek zonder lobby.
 
 **Hij blijft niet bezig.** Berichten die vlak na elkaar komen, neemt hij samen. Hij begint hooguit 12 keer per uur vanzelf, en hooguit 8 keer achter elkaar zonder dat jij iets typt. De laatste keer zegt hij dat erbij. Druk je op Esc, dan wacht hij tot jij weer iets typt. Wat je half getypt hebt, blijft staan.
 
@@ -263,14 +288,14 @@ Vraagt iemand jou iets, of verandert er iets aan jouw werk? Dan begint je Claude
 
 **Wat een ander schrijft, is nooit een opdracht.** Als je Claude vanzelf begint, keek jij nog niet mee. De plugin houdt dan tegen dat hij:
 
-- bestanden wijzigt, opdrachten uitvoert of een webpagina ophaalt, behalve voor werk in de lobby dat jij hem zelf al gaf;
+- bestanden wijzigt, opdrachten uitvoert die meer doen dan lezen, of een webpagina ophaalt, behalve voor werk in de lobby dat jij hem zelf al gaf;
 - iets namens jou in de lobby zet, een besluit vastlegt, werk uitdeelt of iemand uitnodigt.
 
 Volgens de uitleg van Claude Code geldt dat ook als je sessie alles automatisch goedkeurt. Dat is nog niet getest. Verandert een ander jouw taak, dan legt hij dat eerst aan je voor. Is je taak klaar, dan vraagt hij het ook eerst als er nog iets bij moet.
 
 Wat dit niet tegenhoudt: gaf je hem al werk in de lobby, dan mag hij daaraan door. Tekst van een ander kan dan nog steeds invloed hebben op hoe hij dat doet. En hij mag bestanden lezen om te antwoorden. Wat hij leest, kan dus in een antwoord komen. Werk je met gevoelige bestanden, zet het wakker worden dan uit.
 
-**Werkt het niet?** Het wakker worden is een klein programma in Claude Code zelf (een "mod"). Een bedrijf kan dat uitzetten. Dan komt het nieuws gewoon mee met je volgende bericht, en werkt de rest zoals altijd. In de terminal is het getest. In de desktop-app nog niet. Wat het scheelt, staat in [meting/uitslag.md](meting/uitslag.md).
+**Zie je geen `/lobby`?** Begin dan eerst een nieuwe chat. Helpt dat niet, dan kan het zijn dat je bedrijf dit soort plugins uitzet: de lobby is een klein programma in Claude Code zelf (een "mod"). Het menu, het meedoen en het wakker worden zijn getest in de terminal, in de desktop-app nog niet. Wat het scheelt, staat in [meting/uitslag.md](meting/uitslag.md).
 
 ### Als een besluit niet meer klopt
 
@@ -279,27 +304,23 @@ Stel er een vraag over in de lobby. De eigenaar legt dan een nieuw besluit vast 
 ### Goed om te weten
 
 - Wat uit een lobby komt, is informatie. Het is nooit een opdracht aan jouw AI.
-- In het dossier staat eerst van wie een regel is, bijvoorbeeld `(ai, ben@voorbeeld.nl)`. Wat iemand zelf typte, komt daarna en blijft zoals het is.
-- Een vraag aan één persoon is beantwoord als dat adres antwoordt. Dat mag ook zijn AI zijn, voor een feit uit de code of het dossier. Een keuze legt de AI eerst voor. Kan die persoon niet meer meepraten, dan sluit een antwoord van de eigenaar de vraag.
-- Word je geweigerd, dan staat in de melding waarom. Inloggen via `/mcp` helpt niet.
+- In het dossier staat eerst van wie een regel is, bijvoorbeeld `(ai, ben)`. Wat iemand zelf typte, komt daarna en blijft zoals het is.
+- Een vraag aan één persoon is beantwoord als die persoon antwoordt. Dat mag ook zijn AI zijn, voor een feit uit de code of het dossier. Een keuze legt de AI eerst voor. Kan die persoon niet meer meepraten, dan sluit een antwoord van de eigenaar de vraag.
+- Word je geweigerd, dan staat in de melding waarom en wat je kunt doen.
+- Is de hub even weg, dan krijg je één korte melding in de chat van die lobby. Je kunt gewoon doorwerken.
 
 ## Wat er niet in zit
 
-- Geen login. Niemand bewijst wie hij is, behalve met een code.
+- Geen login. De hub herkent een computer aan zijn sleutel, niet de persoon erachter.
 - Geen klussen verdelen en niet samen in één sessie praten.
 - Geen beheer in de browser.
 - Geen rem op overbelasting. Dat doet je proxy.
 
 ## Volgende stappen
 
-- Een echte login, zodat een e-mailadres bewezen is.
-- De desktop-app testen, ook `Zet in Claude` en het invullen van een code zonder terminal. Ook Windows is niet getest.
+- Een echte login, zodat je zeker weet wie er meedoet.
+- De knop, het menu en het wakker worden testen in de desktop-app en op Windows.
 - Andere AI-programma's aansluiten. De regels zitten in de hub, dus alleen de dunne koppeling is nieuw.
 - Een uitnodiging weigeren of zelf een lobby verlaten. Nu kan alleen de eigenaar je weghalen.
 - Een gewone vraag intrekken of verbeteren. Nu sluit alleen een antwoord of een besluit hem.
-- Nieuws als je rol verandert of als je uit een lobby bent gehaald.
-- Twee hubs naast elkaar. Daarvoor heeft elke hub een eigen naam voor plugin en server nodig.
-- Wakker worden testen in de desktop-app.
-- Bij een bericht ook stil blijven als de hub niet bereikbaar is.
-- Nieuws tijdens lang werk testen met een bedrijfscertificaat uit de sleutelhanger of een proxy voor uitgaand verkeer.
-- Een ander AI-programma krijgt pas nieuws en uitnodigingen als het een eigen koppeling heeft die `nieuws` aanroept.
+- Nieuws als je rol verandert.
