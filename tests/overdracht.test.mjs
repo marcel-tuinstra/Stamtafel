@@ -163,3 +163,59 @@ test('terugleggen: ook in twee stappen, na een ander, en als het alleen hier mag
   await noteer(ben, { nummer: m, stand: 'te doen', overdracht: 'Half af.' });
   assert.deepEqual(await rond(), [m, null]);
 });
+
+// Ben gaf een taak vrij op de mac. Daarna schreef Sanne iets.
+async function vrijeTaak(p, extra = {}) {
+  const n = nummer(await p.noteer(ben, { tekst: 'het menu', van: 'persoon' }));
+  await p.wek(ben, { opgepakt: n });
+  await p.wek(ben, { vrij: String(n), sinds: (await p.wek(ben)).laatste, ...extra });
+  await p.noteer(sanne, { tekst: 'de borden' });
+  return n;
+}
+
+test('vervalt het ja door een eigen overdracht, dan kan de computer zijn taak nog wel afmelden of teruggeven', async (t) => {
+  const p = await proef(t, { meer: true });
+  const n = await vrijeTaak(p);
+  await p.noteer(ben, { nummer: n, stand: 'bezig' });
+  assert.match(await p.noteer(ben, { nummer: n, overdracht: 'Bijna af.' }), /alleen nog op klaar of te doen/);
+  const mac = await p.wek(ben);
+  assert.deepEqual([mac.mag, mac.werk, mac.afronden], [[], false, [n]]);
+  assert.deepEqual((await p.wek(p.win)).afronden, []);
+  // Wijzigde een andere computer de tekst, dan is het ander werk.
+  await p.noteer(p.win, { nummer: n, tekst: 'het menu en de folder' });
+  assert.deepEqual((await p.wek(ben)).afronden, []);
+});
+
+test('alleen hier blijft staan als een andere computer er alleen iets bij zet', async (t) => {
+  const p = await proef(t, { meer: true });
+  const n = await vrijeTaak(p, { hier: true });
+  await p.noteer(ben, { nummer: n, stand: 'bezig' });
+  await p.nieuws(p.win);
+  await p.wek(p.win, { mens: true });
+  await p.noteer(p.win, { nummer: n, voortgang: 'De helft is af.' });
+  await p.wek(p.win, { opgepakt: n });
+  assert.deepEqual([(await p.wek(ben)).mag, (await p.wek(p.win)).mag], [[n], []]);
+  // Zegt de gebruiker daar dat het teruggaat, dan verhuist hij wel.
+  await p.noteer(p.win, { nummer: n, stand: 'te doen' });
+  await p.wek(p.win, { opgepakt: n });
+  assert.deepEqual((await p.wek(ben)).mag, []);
+});
+
+test('teruggelegd werk blijft niet liggen als de andere computer niet zelf begint', async (t) => {
+  const p = await proef(t, { meer: true });
+  const n = await vrijeTaak(p);
+  await p.noteer(ben, { nummer: n, stand: 'bezig' });
+  await p.noteer(ben, { nummer: n, stand: 'te doen' });
+  const rond = async () => { p.klok.verder(30_000); const mac = (await p.wek(ben)).taak; return [mac, (await p.wek(p.win, { lijst: false })).taak]; };
+  await rond();
+  assert.deepEqual(await rond(), [null, null]);
+  for (let i = 0; i < 20; i += 1) await rond();
+  assert.deepEqual(await rond(), [n, null]);
+});
+
+test('een klare taak kan op een andere computer opnieuw', async (t) => {
+  const p = await proef(t, { meer: true });
+  const n = await vrijeTaak(p);
+  await p.noteer(ben, { nummer: n, stand: 'klaar' });
+  assert.match(await p.noteer(p.win, { nummer: n, stand: 'bezig' }), /Bijgewerkt/);
+});

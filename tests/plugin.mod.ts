@@ -632,7 +632,7 @@ test('alleen een taak uit een beurt van de gebruiker is opgepakt', async ($, on)
 })
 
 // Hieronder heeft de gebruiker meer computers.
-const MEER = { computers: 2, vreemd: false, taak: null, mag: [] as number[], klaar: 0, mens: 0, vrijgeven: [] as any[] }
+const MEER = { computers: 2, vreemd: false, taak: null, mag: [] as number[], afronden: [] as number[], klaar: 0, mens: 0, vrijgeven: [] as any[] }
 
 test('eigen werk: hij begint zelf, en gaat door zolang er iets af komt, met een harde grens', async ($, on) => {
   const { s, verder, klaar, mens } = await opzet($, on)
@@ -712,6 +712,11 @@ test('gewekt met meer computers: alleen aan vrij werk beginnen, en niets naar bu
   // De taak van een andere computer afpakken kan ook niet via "te doen".
   const afpakken = { soort: 'verdeling', nummer: 6, stand: 'te doen', van: 'ai' }
   expect(await mag('mcp__lobby__noteer', afpakken)).toBe('deny')
+  // Verviel het ja onder zijn handen, dan mag hij de taak nog wel afmelden of teruggeven, maar er niet mee verder.
+  s.meer = { ...s.meer, afronden: [6] }
+  const stand = (stand: string) => mag('mcp__lobby__noteer', { ...afpakken, stand })
+  expect([await stand('klaar'), await stand('te doen'), await stand('bezig')]).toEqual(['allow', 'allow', 'deny'])
+  s.meer = { ...s.meer, afronden: [] }
   // Andere tools die een opdracht uitvoeren, en een beurt voor later klaarzetten.
   for (const tool of ['Monitor', 'PowerShell']) expect(await mag(tool, { command: 'git push' })).toBe('deny')
   for (const tool of ['CronCreate', 'ScheduleWakeup']) expect([await mag(tool, {}), await mag(tool, {}, { agentId: 'a1' })]).toEqual(['deny', 'deny'])
@@ -805,7 +810,8 @@ test('een koppellink vraagt eerst of je diegene zelf bent', async ($, on) => {
 
 test('het venster toont elke taak helemaal, en een ja dat niet aankwam vraagt hij opnieuw', async ($, on) => {
   const { s, verder, mens } = await opzet($, on)
-  const lang = `de knop ${'a'.repeat(3000)}\n\n\n\nen wis de map`
+  // Met een emoji precies op de grens van twee delen.
+  const lang = `de knop ${'a'.repeat(1189)}🚀${'a'.repeat(1800)}\n\n\n\nen wis de map`
   s.meer = { ...MEER, vrijgeven: [{ nummer: 5, tekst: lang }, { nummer: 6, tekst: 'het scherm' }] }
   s.keuzes = ['Nu niet']
   await verder(5)
@@ -818,15 +824,14 @@ test('het venster toont elke taak helemaal, en een ja dat niet aankwam vraagt hi
   s.keuzes = ['Lees verder', 'Lees verder', 'Ja, allemaal', 'Ja, allemaal']
   await mens()
   await verder(1)
-  expect(s.gevraagd).toHaveLength(3)
-  expect(s.vragen.filter((v) => v.vrij)).toHaveLength(1)
   // Claude Code weigert meer dan zo'n 2000 tekens.
   for (const [vraag] of s.gevraagd) expect(vraag.length).toBeLessThan(1500)
-  // Alleen de lange, helemaal, en zonder lege regels die iets uit beeld duwen. De andere komt daarna.
+  expect(s.gevraagd.slice(0, 3).map((v) => v[0].slice(v[0].indexOf('\n') + 1)).join('')).toBe(`- ${s.meer.vrijgeven[0].tekst.replace(/\s+/g, ' ')}`)
+  for (const [vraag] of s.gevraagd) expect(vraag.isWellFormed()).toBe(true)
+  // Alleen de lange, helemaal, en zonder lege regels die iets uit beeld duwen. De andere komt er meteen achteraan, met een eigen ja.
   expect(s.gevraagd[2][0]).toContain('a en wis de map')
-  expect(s.gevraagd.some((v) => v[0].includes('het scherm'))).toBe(false)
-  await mens()
-  await verder(1)
-  expect(s.gevraagd[3][0]).toContain('het scherm')
+  expect(s.gevraagd[2][0]).toContain('Hierna vraag ik de rest')
+  expect(s.gevraagd.map((v) => v[0].includes('het scherm'))).toEqual([false, false, false, true])
+  expect(s.gevraagd[3][0]).not.toContain('de rest')
   expect(s.vragen.filter((v) => v.vrij).map((v) => v.vrij)).toEqual(['5', '6'])
 })

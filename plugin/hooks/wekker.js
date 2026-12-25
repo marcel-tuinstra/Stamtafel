@@ -284,10 +284,17 @@ const HIER = 'Nee, alleen hier';
 const VERDER = 'Lees verder';
 
 // Een ja geldt alleen voor wat de gebruiker zag. Elke taak staat er dus helemaal in, zonder lege regels die iets uit beeld duwen.
-// Samen niet te lang: de rest komt na de volgende beurt.
+// Samen niet te lang: de rest komt in een volgend venster.
 const VENSTER = 1200;
 // Een venster toont hooguit zo'n 2000 tekens. Meer weigert Claude Code. Een lange taak komt daarom in delen, en het ja pas bij het laatste.
-const inDelen = (tekst) => Array.from({ length: Math.ceil(tekst.length / VENSTER) }, (_, k) => tekst.slice(k * VENSTER, (k + 1) * VENSTER));
+// Een emoji bestaat uit twee tekens en mag niet doormidden.
+function inDelen(tekst) {
+  const delen = [];
+  for (let i = 0; i < tekst.length; i += delen.at(-1).length) {
+    delen.push(tekst.slice(i, i + VENSTER - (/[\uD800-\uDBFF]/.test(tekst[i + VENSTER - 1] ?? '') ? 1 : 0)));
+  }
+  return delen;
+}
 const opEenRegel = (tekst) => tekst.replace(/\s+/g, ' ');
 function pastErin(taken) {
   let tekens = 0;
@@ -300,28 +307,39 @@ function pastErin(taken) {
 // Zit er een ander in de lobby, dan kan een taak ook van diegene komen. Alleen de gebruiker zelf geeft hem vrij voor al zijn computers,
 // in een venster dat Claude niet kan invullen. Weggeklikt of nee: dan doet alleen deze computer het.
 async function legVoor($) {
-  if (vraagtVrij || s.zonderMens) return;
+  // Past niet alles in één venster, dan komt de rest meteen erna. Anders gaat de gebruiker weg terwijl een deel stil blijft liggen.
+  while (await vraagVrij($));
+}
+
+// Zei de gebruiker iets, en ligt er nog meer?
+async function vraagVrij($) {
+  if (vraagtVrij || s.zonderMens) return false;
   const nu = s;
   const stand = await wekNieuws($, {});
-  const lijst = pastErin((stand?.vrijgeven ?? []).filter((t) => nu.gevraagd.get(t.nummer) !== t.tekst));
-  if (!lijst.length || nu !== s || s.zonderMens || w.bezig) return;
+  const open = (stand?.vrijgeven ?? []).filter((t) => nu.gevraagd.get(t.nummer) !== t.tekst);
+  const lijst = pastErin(open);
+  if (!lijst.length || nu !== s || s.zonderMens || w.bezig) return false;
   vraagtVrij = true;
   try {
     for (const t of lijst) nu.gevraagd.set(t.nummer, t.tekst);
     const delen = inDelen(lijst.map((t) => `- ${opEenRegel(t.tekst)}`).join('\n'));
     for (const [k, deel] of delen.slice(0, -1).entries()) {
       const door = await $.ui.ask(`Dit werk staat klaar. De tekst is lang, dit is deel ${k + 1} van ${delen.length}.\n${deel}`, { header: 'Lobby', options: [VERDER, 'Nu niet'] });
-      if (door !== VERDER) return;
+      if (door !== VERDER) return false;
     }
-    const antwoord = await $.ui.ask(`Mogen al je computers dit zelf oppakken, ook als je er niet bij bent?${delen.length > 1 ? ' Dit is het laatste deel.' : ''}\n${delen.at(-1)}`,
+    const erbij = `${delen.length > 1 ? ' Dit is het laatste deel.' : ''}${open.length > lijst.length ? ' Hierna vraag ik de rest.' : ''}`;
+    const antwoord = await $.ui.ask(`Mogen al je computers dit zelf oppakken, ook als je er niet bij bent?${erbij}\n${delen.at(-1)}`,
       { header: 'Lobby', options: [JA, HIER] });
     // Ook bij nee blijft het op deze computer gewoon mogen: hij zag de tekst. Weggeklikt is geen antwoord.
-    if ((antwoord === JA || antwoord === HIER) && nu === s) {
-      await wekNieuws($, { vrij: lijst.map((t) => t.nummer).join(','), ...(antwoord === HIER && { hier: true }), sinds: stand.laatste }).catch(() => {
-        // Het antwoord kwam niet aan. Dan vraagt hij het na de volgende beurt nog eens.
-        for (const t of lijst) nu.gevraagd.delete(t.nummer);
-        $.ui.log('De lobby is even niet bereikbaar. Je antwoord is niet bewaard. Ik vraag het zo nog eens.');
-      });
+    if ((antwoord !== JA && antwoord !== HIER) || nu !== s) return false;
+    try {
+      await wekNieuws($, { vrij: lijst.map((t) => t.nummer).join(','), ...(antwoord === HIER && { hier: true }), sinds: stand.laatste });
+      return open.length > lijst.length;
+    } catch {
+      // Het antwoord kwam niet aan. Dan vraagt hij het na de volgende beurt nog eens.
+      for (const t of lijst) nu.gevraagd.delete(t.nummer);
+      $.ui.log('De lobby is even niet bereikbaar. Je antwoord is niet bewaard. Ik vraag het zo nog eens.');
+      return false;
     }
   } finally {
     vraagtVrij = false;
@@ -344,8 +362,10 @@ export async function rem($, e, next, zelfGevraagd) {
   // Begint hij aan een taak, dan moet die van de gebruiker zijn, en vrij voor deze computer. Een andere stand mag ook niet:
   // anders zet hij de taak van een andere computer eerst op te doen en pakt hij hem dan.
   if (s.zonderMens && w.meer && lobbytool === 'noteer' && e.input?.stand !== undefined) {
-    const { mag } = (await wekNieuws($, {})) ?? {};
-    if (!mag?.includes(e.input.nummer)) return weiger(mag ? NIET_DEZE(e.input.nummer, mag) : VOORLEGGEN);
+    const { mag, afronden } = (await wekNieuws($, {})) ?? {};
+    // Werk waar hij zelf aan begon, mag hij ook afmelden of teruggeven als het ja intussen verviel.
+    const rondtAf = e.input.stand !== 'bezig' && afronden?.includes(e.input.nummer);
+    if (!rondtAf && !mag?.includes(e.input.nummer)) return weiger(mag ? NIET_DEZE(e.input.nummer, mag) : VOORLEGGEN);
   }
   // Een hulp-Claude begon in een beurt van de gebruiker, of voor zijn eigen werk.
   if (!s.zonderMens || e.agentId || next.origin.plugin !== 'engine') return gewoon();

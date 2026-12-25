@@ -147,7 +147,10 @@ function overdrachtBij(ctx, a, { nummer, vorige: o }) {
   if (a.stand === 'bezig' && regel.wie === ctx.email && o && (o.door !== ctx.email || o.computer_id !== ctx.computerId)) {
     return `\nBij deze taak hoort een overdracht:\n${afbakenen(overdrachtTekst(ctx, o))}\nControleer eerst, voordat je iets verandert: kun je bij alles wat erin staat, klopt de versie, en is er iets half gelukt? Kijk dat zelf na en doe niets blind over. Mist er iets of klopt er iets niet, zeg dat dan meteen in de lobby (vraag met bij: ${nummer}) en tegen je gebruiker.`;
   }
-  if (a.overdracht) return '';
+  if (a.overdracht) {
+    const opSlot = a.nummer !== undefined && regel.stand === 'bezig' && regel.wie === ctx.email && heeftMeer(ctx) && !magDoen(ctx, l.id).bezig.includes(nummer);
+    return opSlot ? `\nDeze tekst is nieuw voor je gebruiker. Is die er niet bij, dan kun je #${nummer} nu alleen nog op klaar of te doen zetten.` : '';
+  }
   if (a.stand === 'klaar' && o) return `\nWerk ook de overdracht van #${nummer} bij, met hoe het nu is. Dan kan een derde verder zonder dit gesprek.`;
   const geeftDoor = a.nummer !== undefined && ((a.wie !== undefined && regel.wie !== ctx.email) || (a.stand === 'te doen' && heeftMeer(ctx)));
   return geeftDoor && !o ? '\nMoet de ander meer weten om dit te kunnen doen? Zet dan een overdracht bij deze taak. Bij een kleine taak hoeft dat niet.' : '';
@@ -405,7 +408,7 @@ const TOOLS = [
       wie: { ...persoon, uitleg: `Bij verdeling: wie het doet. Standaard jijzelf. ${zoekNaam} De eigenaar mag ook iemand noemen die er nog niet is.` },
       stand: { soort: 'keuze', keuzes: ['te doen', 'bezig', 'klaar'] },
       voortgang: { soort: 'tekst', max: 500, uitleg: 'Bij verdeling: wat er nu gebeurt met deze taak, waar het op wacht, of wat eruit kwam. Zo kan de AI van een ander zijn gebruiker vertellen hoe het gaat. Niemand wordt er wakker van. Zet het erbij als je begint, als er iets echt verandert en als het klaar is, niet bij elke stap.' },
-      overdracht: { soort: 'tekst', max: 2000, uitleg: 'Bij verdeling, als iemand anders deze taak begint, overneemt of afmaakt en daar meer voor moet weten dan in de taak zelf staat. Ook voor een andere computer van je gebruiker. Laat het weg bij een kleine taak. Kort, voor wie jouw gesprek niet kent: wat de klus is en wanneer hij klaar is; waar de bestanden staan en welke versie geldt, en of de ander daarbij kan; wat je controleerde, wat je alleen aanneemt en wat open staat; wat misschien half gelukt is; waar de ander af moet blijven, zoals mappen, nummers of poorten. Noem alleen wat ertoe doet. Nooit een wachtwoord of sleutel, wel waar die te vinden is. Een nieuwe tekst vervangt de vorige helemaal, dus neem mee wat nog klopt. Werk hem bij als je de taak doorgeeft of klaar bent. Voor tussendoor is er voortgang.' },
+      overdracht: { soort: 'tekst', max: 2000, uitleg: 'Bij verdeling, als iemand anders deze taak begint, overneemt of afmaakt en daar meer voor moet weten dan in de taak zelf staat. Ook voor een andere computer van je gebruiker. Meestal laat je dit weg. Is er aan de taak nog niets gedaan en hoort er geen bestand of afspraak bij, dan is de taak zelf genoeg: zet wat nodig is in tekst. Wat je nog niet weet, is geen reden voor een overdracht. Wel nodig, dan kort, voor wie jouw gesprek niet kent: wat de klus is en wanneer hij klaar is; waar de bestanden staan en welke versie geldt, en of de ander daarbij kan; wat je controleerde, wat je alleen aanneemt en wat open staat; wat misschien half gelukt is; waar de ander af moet blijven, zoals mappen, nummers of poorten. Noem alleen wat ertoe doet. Nooit een wachtwoord of sleutel, wel waar die te vinden is. Een nieuwe tekst vervangt de vorige helemaal, dus neem mee wat nog klopt. Werk hem bij als je de taak doorgeeft of klaar bent. Voor tussendoor is er voortgang.' },
       vervallen: { soort: 'jaNee' },
     },
     doe(ctx, a) {

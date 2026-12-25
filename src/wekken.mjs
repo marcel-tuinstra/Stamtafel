@@ -1,5 +1,5 @@
 // Welke sessie hoort bij een lobby, is er iets waarvoor die wakker moet worden, en wat mag die dan?
-import { aantalKlaar, computersVan, INHOUD, magDoen, neemAan, nogVrijTeGeven } from './computers.mjs';
+import { aantalKlaar, computersVan, INHOUD, magAfronden, magDoen, neemAan, nogVrijTeGeven } from './computers.mjs';
 import { bevestig, sessieId, volgnummer } from './nieuws.mjs';
 
 const gelezenTot = `coalesce((SELECT laatste_id FROM gelezen
@@ -218,13 +218,19 @@ export function toonde(ctx, sessie, lobby, tot) {
 }
 
 // Legde deze computer iets terug, dan is dat voor een andere. Mag of kan geen andere het nu, dan doet hij het toch zelf.
-function losVoor(ctx, lobby, aan) {
-  const { los, voorAnder } = magDoen(ctx, lobby.id);
+// Een computer die aan staat maar niet zelf aan de lijst begint, telt tien minuten mee: hij kan net een beurt afmaken.
+function losVoor(ctx, lobby, aan, begint) {
+  const { los, voorAnder, blijftLiggen } = magDoen(ctx, lobby.id);
   if (!voorAnder.length) return los;
-  const elders = new Set(aan.filter((id) => id !== ctx.computerId).flatMap((id) => magDoen({ ...ctx, computerId: id }, lobby.id).los));
-  return los.filter((n) => !voorAnder.includes(n) || !elders.has(n));
+  const elders = (ids) => new Set(ids.filter((id) => id !== ctx.computerId).flatMap((id) => magDoen({ ...ctx, computerId: id }, lobby.id).los));
+  const [nu, straks] = [elders(aan), elders(begint)];
+  return los.filter((n) => !voorAnder.includes(n) || !(blijftLiggen.includes(n) ? straks : nu).has(n));
 }
-export const losHier = (ctx, lobby) => losVoor(ctx, lobby, actieve(ctx, lobby, { email: ctx.email, computer: ctx.computerId }));
+const DOET_LIJST = (c) => c.kan && c.lijst;
+export function losHier(ctx, lobby) {
+  const wie = { email: ctx.email, computer: ctx.computerId };
+  return losVoor(ctx, lobby, actieve(ctx, lobby, wie), actieve(ctx, lobby, wie, DOET_LIJST));
+}
 
 // Wie van de computers zonder werk krijgt welke vrije taak? Zo beginnen twee computers niet aan hetzelfde.
 // Beginnen ze toch tegelijk, dan wint de eerste (zie pakTaak in computers.mjs).
@@ -232,12 +238,13 @@ function volgendeTaak(ctx, lobby, wie) {
   const mijn = magDoen(ctx, lobby.id);
   if (!chatsBij(ctx.db, wie.email, wie.lobby).get(chatVan(wie.computer, wie.sessie))?.lijst) return null;
   if (mijn.verder.length) return mijn.verder[0];
-  const vrij = actieve(ctx, lobby, wie, (c) => c.kan && c.lijst).sort().filter((id) => !magDoen({ ...ctx, computerId: id }, lobby.id).verder.length);
+  const begint = actieve(ctx, lobby, wie, DOET_LIJST).sort();
+  const vrij = begint.filter((id) => !magDoen({ ...ctx, computerId: id }, lobby.id).verder.length);
   // Om de beurt de eerste die voor die computer mag. Niet elke taak mag overal.
   const verdeeld = new Set();
   const aan = actieve(ctx, lobby, wie);
   for (const id of vrij) {
-    const eerste = losVoor({ ...ctx, computerId: id }, lobby, aan).find((n) => !verdeeld.has(n));
+    const eerste = losVoor({ ...ctx, computerId: id }, lobby, aan, begint).find((n) => !verdeeld.has(n));
     if (id === wie.computer) return eerste ?? null;
     verdeeld.add(eerste);
   }
@@ -310,6 +317,7 @@ export function wek(ctx, sessie, lobby, sinds, kan, lijst) {
       vreemd: redenen.some((g) => g.door !== ctx.email || g.via),
       taak: stil || lobby.rol === 'meekijken' ? null : volgendeTaak(ctx, lobby, wie),
       mag: stil ? [] : [...mag.bezig, ...mag.los],
+      afronden: stil ? [] : magAfronden(ctx, lobby.id),
       klaar: aantalKlaar(ctx, lobby.id),
       mens: wekker.mens_op,
       vrijgeven: nogVrijTeGeven(ctx, lobby.id).map((r) => ({ nummer: r.nummer, tekst: r.overdracht ? `${r.tekst} (overdracht: ${r.overdracht})` : r.tekst })),

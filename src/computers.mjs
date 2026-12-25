@@ -3,6 +3,7 @@
 import { naamVan } from './namen.mjs';
 
 const DAG = 24 * 60 * 60 * 1000;
+const LANG = 10 * 60 * 1000;
 
 // Een computer die een maand niets deed, telt niet meer mee.
 export const computersVan = ({ db, nu, email }) => db.prepare(`SELECT s.id, c.naam FROM sleutels s LEFT JOIN computers c ON c.id = s.id
@@ -40,7 +41,9 @@ const laatsteId = ({ db }) => db.prepare('SELECT coalesce(max(id), 0) AS id FROM
 export function pakTaak(ctx, lobbyId, nummer, fout) {
   const rij = rijVan(ctx, lobbyId, nummer);
   const computers = computersVan(ctx);
-  const ander = rij?.bezig !== ctx.computerId && computers.find((c) => c.id === rij?.bezig);
+  // Is hij al klaar, dan is er niemand meer mee bezig. werk.bezig zegt dan alleen nog wie hem deed.
+  const af = ctx.db.prepare('SELECT stand FROM regels WHERE lobby_id = ? AND nummer = ?').get(lobbyId, nummer)?.stand === 'klaar';
+  const ander = !af && rij?.bezig !== ctx.computerId && computers.find((c) => c.id === rij?.bezig);
   if (ander) fout(`Je andere computer (${ander.naam}) is al bezig met #${nummer}. Pak iets anders. Wil je gebruiker het toch hier, zet het dan eerst op te doen.`);
   zet(ctx, lobbyId, nummer, { ...rij, bezig: ctx.computerId, terug: null });
   return computers.length > 1 && rij?.bezig !== ctx.computerId;
@@ -75,6 +78,8 @@ export function neemAan(ctx, lobbyId, nummer) {
   const rij = rijVan(ctx, lobbyId, nummer) ?? {};
   // Een ja van eerder blijft alleen staan als de tekst nog dezelfde is.
   const { geldig } = ctx.db.prepare(`SELECT ${GELDIG} AS geldig FROM werk w WHERE lobby_id = ? AND nummer = ?`).get(lobbyId, nummer) ?? {};
+  // De gebruiker zei "alleen hier" op een andere computer, en die is ermee bezig. Wie hier alleen iets bij de taak zet, neemt hem niet over.
+  if (geldig && rij.vrij === 2 && rij.bij !== ctx.computerId && rij.bezig === rij.bij) return;
   const ja = geldig && (rij.vrij === 1 || rij.bij === ctx.computerId) ? rij.vrij : 0;
   zet(ctx, lobbyId, nummer, { ...rij, bij: ctx.computerId, vrij: alleen(ctx, lobbyId) ? 1 : ja, tot: laatsteId(ctx) });
 }
@@ -114,14 +119,23 @@ export function geefVrij(ctx, lobbyId, nummers, tot, hier = false) {
 export function magDoen(ctx, lobbyId) {
   const ids = new Set(computersVan(ctx).map((c) => c.id));
   const rijen = ctx.db.prepare(`SELECT r.nummer, ${BIJ} AS bij, w.bezig, ${VRIJ} AS vrij, EXISTS (SELECT 1 FROM regels v WHERE v.lobby_id = r.lobby_id AND v.soort = 'vraag'
-      AND v.vraag_nummer = r.nummer AND v.gemaakt_door = r.wie AND v.status = 'open' AND v.aanname = 0 AND v.vervallen = 0) AS wacht, w.terug
+      AND v.vraag_nummer = r.nummer AND v.gemaakt_door = r.wie AND v.status = 'open' AND v.aanname = 0 AND v.vervallen = 0) AS wacht, w.terug, r.gewijzigd_op
     ${EIGEN_OPEN} ORDER BY r.nummer`).all({ lobby: lobbyId, email: ctx.email });
   const mij = rijen.filter((r) => r.bezig === ctx.computerId && (r.vrij === 1 || r.bij === ctx.computerId));
   const los = rijen.filter((r) => (r.vrij === 1 || (r.vrij === 2 && r.bij === ctx.computerId)) && !ids.has(r.bezig));
   const nummers = (lijst) => lijst.filter((r) => !r.wacht).map((r) => r.nummer);
   return { bezig: mij.map((r) => r.nummer), verder: nummers(mij), los: nummers(los), open: rijen.length,
-    voorAnder: nummers(los.filter((r) => r.terug === ctx.computerId)) };
+    voorAnder: nummers(los.filter((r) => r.terug === ctx.computerId)),
+    // Ligt er al een poos, en niemand begon eraan.
+    blijftLiggen: nummers(los.filter((r) => ctx.nu - r.gewijzigd_op > LANG)) };
 }
+
+// Een nieuwe overdracht kan het ja laten vervallen terwijl deze computer met de taak bezig is. Verder werken mag dan niet,
+// maar zeggen dat het af is, of het teruggeven, wel. Niet als een ander of een andere computer de tekst wijzigde: dan is het ander werk.
+export const magAfronden = (ctx, lobbyId) => ctx.db.prepare(`SELECT r.nummer ${EIGEN_OPEN} AND r.stand = 'bezig' AND w.bezig = :computer
+  AND NOT EXISTS (SELECT 1 FROM gebeurtenissen g WHERE g.lobby_id = w.lobby_id AND g.nummer = w.nummer AND g.id > w.tot AND ${INHOUD('g')}
+    AND (g.door <> :email OR g.computer_id IS NOT :computer)) ORDER BY r.nummer`)
+  .all({ lobby: lobbyId, email: ctx.email, computer: ctx.computerId }).map((r) => r.nummer);
 
 // Hoeveel eigen taken maakte deze computer af? Werk van een andere computer is geen voortgang van deze.
 export const aantalKlaar = ({ db, email, computerId }, lobbyId) => db.prepare(`SELECT count(*) AS n FROM werk w JOIN regels r ON r.lobby_id = w.lobby_id AND r.nummer = w.nummer
