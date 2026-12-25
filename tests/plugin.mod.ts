@@ -634,6 +634,31 @@ test('alleen een taak uit een beurt van de gebruiker is opgepakt', async ($, on)
 // Hieronder heeft de gebruiker meer computers.
 const MEER = { computers: 2, vreemd: false, taak: null, mag: [] as number[], afronden: [] as number[], klaar: 0, mens: 0, vrijgeven: [] as any[] }
 
+test('zonder gebruiker zegt hij dat erbij, zodat de hub een nieuwe taak van een ander dicht kan laten', async ($, on) => {
+  const { s, klaar, verder, mens } = await opzet($, on)
+  const lees = () => $.tool.run({ tool: 'mcp__lobby__lees', nummer: 6 })
+  const alleen = () => s.vragen.filter((v) => (v.tool === 'lees' || (v.vorm === 'tussendoor' && !v.gezien))).map((v) => v.alleen)
+  await mens()
+  await lees()
+  await klaar()
+  expect(alleen().length).toBeGreaterThan(1)
+  expect(alleen().some(Boolean)).toBe(false)
+  s.vragen.length = 0
+  s.tot = 5
+  await verder(15)
+  await lees()
+  await verder(125)
+  await $.tool.call({ tool: 'Read', file_path: '/x' })
+  expect(alleen().length).toBeGreaterThan(2)
+  expect(alleen().every(Boolean)).toBe(true)
+  // Typt de gebruiker weer, dan krijgt hij alles te horen.
+  await klaar()
+  s.vragen.length = 0
+  await mens()
+  await lees()
+  expect(alleen().some(Boolean)).toBe(false)
+})
+
 test('eigen werk: hij begint zelf, en gaat door zolang er iets af komt, met een harde grens', async ($, on) => {
   const { s, verder, klaar, mens } = await opzet($, on)
   s.kast.set('wekken', { aan: true, perUur: 1000 })

@@ -1,5 +1,6 @@
 // Welke sessie hoort bij een lobby, is er iets waarvoor die wakker moet worden, en wat mag die dan?
 import { aantalKlaar, computersVan, INHOUD, magAfronden, magDoen, neemAan, nogVrijTeGeven } from './computers.mjs';
+import { bevestigPost, onthoudPost, post, postGezien } from './dicht.mjs';
 import { bevestig, sessieId, volgnummer } from './nieuws.mjs';
 
 const gelezenTot = `coalesce((SELECT laatste_id FROM gelezen
@@ -84,12 +85,15 @@ export function hoortBij(ctx, sessie, lobby) {
     WHERE email = :email AND computer_id = :computer AND sessie = :sessie AND lobby_id = :lobby`).get(wieIs(ctx, sessie, lobby))) {
     bevestig(ctx, lobby, sessie, Number.MAX_SAFE_INTEGER);
   }
+  const { nieuw } = post(ctx, lobby, false);
   ctx.db.prepare(`INSERT OR REPLACE INTO wekplekken (email, lobby_id, computer_id, sessie, vanaf_id, mens_id, mens_op)
     VALUES (:email, :lobby, :computer, :sessie, (SELECT coalesce(max(id), 0) FROM gebeurtenissen), ${gelezenTot}, :nu)`)
     .run({ ...wieIs(ctx, sessie, lobby), nu: ctx.nu });
   meldt(ctx, wieIs(ctx, sessie, lobby));
   verlaatAndere(ctx, wieIs(ctx, sessie, lobby));
-  // Wat al openstaat, leest hij nu in het dossier.
+  // Wat al openstaat, leest hij nu in het dossier. Een nieuwe taak van een ander telt pas als lees hem echt toont, en is pas bekend als
+  // de gebruiker daarna iets typt. Zonder deze rij zou hij nu al als gezien tellen.
+  onthoudPost(ctx, lobby.id, nieuw, 0);
   toonde(ctx, sessie, lobby, Number.MAX_SAFE_INTEGER);
 }
 
@@ -97,6 +101,7 @@ export function hoortBij(ctx, sessie, lobby) {
 export function mensTypte(ctx, sessie, lobby) {
   ctx.db.prepare(`UPDATE wekplekken SET mens_id = max(mens_id, ${gelezenTot}), mens_op = :nu
     WHERE email = :email AND lobby_id = :lobby AND computer_id = :computer AND sessie = :sessie`).run({ ...wieIs(ctx, sessie, lobby), nu: ctx.nu });
+  postGezien(ctx, lobby.id);
 }
 
 // In een beurt van de gebruiker zette zijn AI deze taak op zijn naam of werkte hem bij: hij pakt hem op.
@@ -109,9 +114,13 @@ export function pakOp(ctx, sessie, lobby, nummer) {
       AND NOT EXISTS (SELECT 1 FROM gebeurtenissen g WHERE g.lobby_id = regels.lobby_id AND g.nummer = regels.nummer AND g.soort = 'verdeling'
         AND (g.door <> regels.wie OR (g.computer_id <> :computer AND ${INHOUD('g')}))
         AND g.id > coalesce((SELECT max(mens_id, vanaf_id) FROM wekplekken w
-          WHERE w.lobby_id = regels.lobby_id AND w.email = regels.wie AND w.computer_id = :computer AND w.sessie = :sessie), 0))`)
+          WHERE w.lobby_id = regels.lobby_id AND w.email = regels.wie AND w.computer_id = :computer AND w.sessie = :sessie), 0))
+      AND NOT EXISTS (SELECT 1 FROM taakpost p WHERE p.lobby_id = regels.lobby_id AND p.nummer = regels.nummer AND p.email = regels.wie AND p.computer_id = :computer AND p.stand < 3)`)
     .run({ ...wieIs(ctx, sessie, lobby), nummer });
-  if (changes) neemAan(ctx, lobby.id, nummer);
+  if (!changes) return;
+  neemAan(ctx, lobby.id, nummer);
+  // Nu is het eigen werk. Wijzigt een ander het later, dan begint het opnieuw.
+  ctx.db.prepare('DELETE FROM taakpost WHERE lobby_id = ? AND nummer = ? AND email = ?').run(lobby.id, nummer, ctx.email);
 }
 
 const KAN_MEEPRATEN = (adres) => `EXISTS (SELECT 1 FROM deelnemers d2
@@ -214,8 +223,14 @@ export function toonde(ctx, sessie, lobby, tot) {
   for (const g of hier) {
     ctx.db.prepare('INSERT OR IGNORE INTO getoond (lobby_id, nummer, email, computer_id) VALUES (?, ?, ?, ?)').run(lobby.id, g.nummer, ctx.email, ctx.computerId);
   }
-  return hier.length;
+  return hier.length + bevestigPost(ctx, lobby.id, tot);
 }
+
+// De computers die dit nu ook echt mogen: niet die stilliggen omdat ze iets van een ander lazen.
+const zonderStil = (ctx, lobby, ids) => {
+  const { stil } = post(ctx, lobby, true);
+  return ids.filter((id) => !stil.has(id));
+};
 
 // Legde deze computer iets terug, dan is dat voor een andere. Mag of kan geen andere het nu, dan doet hij het toch zelf.
 // Een computer die aan staat maar niet zelf aan de lijst begint, telt tien minuten mee: hij kan net een beurt afmaken.
@@ -229,7 +244,7 @@ function losVoor(ctx, lobby, aan, begint) {
 const DOET_LIJST = (c) => c.kan && c.lijst;
 export function losHier(ctx, lobby) {
   const wie = { email: ctx.email, computer: ctx.computerId };
-  return losVoor(ctx, lobby, actieve(ctx, lobby, wie), actieve(ctx, lobby, wie, DOET_LIJST));
+  return losVoor(ctx, lobby, zonderStil(ctx, lobby, actieve(ctx, lobby, wie)), zonderStil(ctx, lobby, actieve(ctx, lobby, wie, DOET_LIJST)));
 }
 
 // Wie van de computers zonder werk krijgt welke vrije taak? Zo beginnen twee computers niet aan hetzelfde.
@@ -238,17 +253,29 @@ function volgendeTaak(ctx, lobby, wie) {
   const mijn = magDoen(ctx, lobby.id);
   if (!chatsBij(ctx.db, wie.email, wie.lobby).get(chatVan(wie.computer, wie.sessie))?.lijst) return null;
   if (mijn.verder.length) return mijn.verder[0];
-  const begint = actieve(ctx, lobby, wie, DOET_LIJST).sort();
+  const begint = zonderStil(ctx, lobby, actieve(ctx, lobby, wie, DOET_LIJST)).sort();
   const vrij = begint.filter((id) => !magDoen({ ...ctx, computerId: id }, lobby.id).verder.length);
   // Om de beurt de eerste die voor die computer mag. Niet elke taak mag overal.
   const verdeeld = new Set();
-  const aan = actieve(ctx, lobby, wie);
+  const aan = zonderStil(ctx, lobby, actieve(ctx, lobby, wie));
   for (const id of vrij) {
     const eerste = losVoor({ ...ctx, computerId: id }, lobby, aan, begint).find((n) => !verdeeld.has(n));
     if (id === wie.computer) return eerste ?? null;
     verdeeld.add(eerste);
   }
   return null;
+}
+
+// Nieuwe taken van een ander die nog op geen enkele computer te lezen waren. Eén computer die niets meer te doen heeft, wordt ervoor wakker
+// en vertelt het. Hebben ze allemaal nog werk, dan gaat dat voor (zie dicht.mjs).
+const wektNog = (n) => n.stand !== 'klaar' || n.vervallen === 1;
+function takenHier(ctx, lobby, { nieuw, stil, kreeg }, actief) {
+  const vrij = actief.find((id) => {
+    const { bezig, los } = magDoen({ ...ctx, computerId: id }, lobby.id);
+    return stil.has(id) || !(bezig.length + los.length);
+  });
+  if (vrij !== ctx.computerId) return [];
+  return nieuw.filter((n) => wektNog(n) && !actief.some((id) => kreeg(id, n))).map((n) => ({ ...n, soort: 'verdeling' }));
 }
 
 // Heeft de gebruiker hier eigen werk, is er nieuws dat hij nog niet zag, en veranderde een ander intussen zijn taken?
@@ -288,7 +315,9 @@ export function wek(ctx, sessie, lobby, sinds, kan, lijst) {
   const meer = computersVan(ctx).length > 1;
   const stand = db.prepare(NIEUW).get({ ...wie, mens: wekker.mens_id });
   const mag = meer ? magDoen(ctx, lobby.id) : null;
-  const stil = Boolean(stand.nieuw && stand.veranderd);
+  // Met meer computers ligt alleen de computer stil die de nieuwe taak las. De andere gaan door.
+  const taken = post(ctx, lobby, true);
+  const stil = meer ? taken.stil.has(ctx.computerId) : Boolean(stand.nieuw && stand.veranderd);
   const werk = Boolean(stand.eigen && !stil && (!meer || mag.bezig.length));
   let redenen = db.prepare(`SELECT g.id, g.door, g.soort, g.nummer, g.computer_id, g.voor_email, r.voor,
       EXISTS (SELECT 1 FROM via v WHERE v.gebeurtenis_id = g.id) AS via FROM wekplekken w
@@ -303,7 +332,9 @@ export function wek(ctx, sessie, lobby, sinds, kan, lijst) {
   if (meer) {
     const actief = actieve(ctx, lobby, wie);
     redenen = redenen.filter((g) => !(g.soort === 'vraag' && g.voor === ctx.email) && computerVoor(ctx, lobby, wie, g, actief) === wie.computer);
-    const vragen = vragenHier(ctx, sessie, lobby) ?? [];
+    const los = new Set(taken.nieuw.filter(wektNog).map((n) => n.nummer));
+    redenen = redenen.filter((g) => !(g.soort === 'verdeling' && los.has(g.nummer)));
+    const vragen = [...(vragenHier(ctx, sessie, lobby) ?? []), ...(lobby.rol === 'meekijken' ? [] : takenHier(ctx, lobby, taken, actief))];
     open = vragen.map((g) => g.nummer);
     redenen = [...redenen, ...vragen.map((g) => ({ ...g, via: db.prepare('SELECT 1 FROM via WHERE gebeurtenis_id = ?').get(g.id) }))].sort((a, b) => b.id - a.id);
   }

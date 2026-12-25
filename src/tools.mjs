@@ -1,6 +1,7 @@
 // De MCP-tools: wat ze vragen, de invoer keuren en de tekst maken die terugkomt.
 import { heet, lijstVan, NIEMAND, nodigUit, noem } from './adresboek.mjs';
 import { geefVrij, heeftMeer, magDoen, nogVrijTeGeven, vastgelopen } from './computers.mjs';
+import { dichtDossier, leesTot, onthoudPost, post, stilUitleg } from './dicht.mjs';
 import { hernoem } from './hernoemen.mjs';
 import { computers } from './koppelen.mjs';
 import { linkNaar, persoonVan, urenOver } from './namen.mjs';
@@ -145,6 +146,8 @@ function overdrachtBij(ctx, a, { nummer, vorige: o }) {
   // vorige: zoals hij was vóór deze aanroep. Wie hem meteen vervangt, moet de oude ook gezien hebben.
   const { regel } = opslag.leesRegel(ctx, l, nummer);
   if (a.stand === 'bezig' && regel.wie === ctx.email && o && (o.door !== ctx.email || o.computer_id !== ctx.computerId)) {
+    // Is de taak van een ander en zag de gebruiker hem nog niet, dan las deze computer hem nu wel (zie dicht.mjs).
+    onthoudPost(ctx, l.id, post(ctx, l, false).nieuw.filter((n) => n.nummer === nummer), 2);
     return `\nBij deze taak hoort een overdracht:\n${afbakenen(overdrachtTekst(ctx, o))}\nControleer eerst, voordat je iets verandert: kun je bij alles wat erin staat, klopt de versie, en is er iets half gelukt? Kijk dat zelf na en doe niets blind over. Mist er iets of klopt er iets niet, zeg dat dan meteen in de lobby (vraag met bij: ${nummer}) en tegen je gebruiker.`;
   }
   if (a.overdracht) {
@@ -157,8 +160,8 @@ function overdrachtBij(ctx, a, { nummer, vorige: o }) {
 }
 
 // Wat je nodig hebt om verder te werken. Wat hier niet staat, wordt genoemd en is op te vragen.
-function kortDossier(ctx, l) {
-  const { regels, voortgang, overdrachten, antwoorden, vervallen, deelnemers } = opslag.leesDossier(ctx, l);
+function kortDossier(ctx, l, dicht = new Set(), zag = () => {}) {
+  const { regels, voortgang, overdrachten, antwoorden, vervallen, deelnemers } = dichtDossier(opslag.leesDossier(ctx, l), dicht);
   const per = (soort) => regels.filter((r) => r.soort === soort);
   const laatsteAntwoord = (r) => {
     const bij = antwoorden.filter((a) => a.vraag_nummer === r.nummer);
@@ -179,7 +182,10 @@ function kortDossier(ctx, l) {
     ...metKopjes([
       ['Doel', per('doel').flatMap(gewoon)],
       ['Verdeling', [
-        ...kies(per('verdeling').filter((r) => r.stand !== 'klaar'), (r) => [...gewoon(r), ...voortgangTekst(ctx, voortgang.get(r.nummer)), ...overdrachtTekst(ctx, overdrachten.get(r.nummer), r.nummer)], (r) => r.wie === ctx.email),
+        ...kies(per('verdeling').filter((r) => r.stand !== 'klaar'), (r) => {
+          zag(r.nummer);
+          return [...gewoon(r), ...voortgangTekst(ctx, voortgang.get(r.nummer)), ...overdrachtTekst(ctx, overdrachten.get(r.nummer), r.nummer)];
+        }, (r) => r.wie === ctx.email),
         ...(klaar.length ? [`Klaar: ${nummerRij(klaar.map((r) => r.nummer))}.`] : []),
       ]],
       ['Afspraken', kies(per('afspraak'), gewoon)],
@@ -203,13 +209,14 @@ function kortDossier(ctx, l) {
     afbakenen(items),
     `Dit is het korte dossier.${weg && ` Niet getoond: ${weg}.`} Redenen en hele teksten: lees met nummer. Alles: lees met wat "alles".`,
     ...werkUitleg(ctx, l),
+    ...stilUitleg(ctx, l),
     ...lijstUitleg(ctx, l),
     dossierUitleg,
   ].join('\n');
 }
 
-function heelDossier(ctx, l) {
-  const { regels, voortgang, overdrachten, antwoorden, vervallen, deelnemers } = opslag.leesDossier(ctx, l);
+function heelDossier(ctx, l, dicht = new Set()) {
+  const { regels, voortgang, overdrachten, antwoorden, vervallen, deelnemers } = dichtDossier(opslag.leesDossier(ctx, l), dicht);
   const per = (soort) => regels.filter((r) => r.soort === soort);
   const bij = (r) => antwoorden.filter((a) => a.vraag_nummer === r.nummer);
   const vragen = per('vraag');
@@ -253,7 +260,7 @@ function heelDossier(ctx, l) {
     ...(besloten.length ? [`Besloten vragen: ${nummerRij(besloten)}. Lees met nummer.`] : []),
     ...(vervallen.length ? [`Vervallen: ${nummerRij(vervallen)}. Lees met nummer.`] : []),
   ];
-  return [afbakenen(items), ...lijstUitleg(ctx, l), dossierUitleg].join('\n');
+  return [afbakenen(items), ...stilUitleg(ctx, l), ...lijstUitleg(ctx, l), dossierUitleg].join('\n');
 }
 
 function lees(ctx, a) {
@@ -268,12 +275,23 @@ function lees(ctx, a) {
     return afbakenen(standRegels(ctx));
   }
   const l = opslag.kiesLobby(ctx, a.lobby);
-  if (a.vanaf !== undefined) {
-    opslag.eisRol(l, 'meekijken');
-    return berichtenVanaf(ctx, l, a.vanaf);
+  opslag.eisRol(l, 'meekijken');
+  // Las deze AI een taak van een ander die zijn gebruiker nog niet zag, dan weet de hub dat vanaf nu (zie dicht.mjs).
+  const { nieuw, dicht } = post(ctx, l, a.alleen);
+  if (a.nummer === undefined) {
+    // Alleen wat er echt bij paste. Een oud bericht is niet de tekst van nu, maar gelezen is het wel.
+    const zag = (nummer, id = Infinity) => {
+      if (!dicht.has(nummer)) onthoudPost(ctx, l.id, nieuw.filter((n) => n.nummer === nummer).map((n) => ({ nummer, id: leesTot(n, id, id === Infinity || id === n.inhoud) })), 2);
+    };
+    if (a.vanaf !== undefined) return berichtenVanaf(ctx, l, a.vanaf, dicht, zag);
+    if (a.wat !== 'alles') return kortDossier(ctx, l, dicht, zag);
+    for (const n of nieuw) if (!n.vervallen) zag(n.nummer);
+    return heelDossier(ctx, l, dicht);
   }
-  if (a.nummer === undefined) return a.wat === 'alles' ? heelDossier(ctx, l) : kortDossier(ctx, l);
-  const { regel, voortgang, overdracht, antwoorden, besluiten } = opslag.leesRegel(ctx, l, a.nummer);
+  if (!dicht.has(a.nummer)) onthoudPost(ctx, l.id, nieuw.filter((n) => n.nummer === a.nummer), 2);
+  const gelezen = opslag.leesRegel(ctx, l, a.nummer);
+  const { regel, voortgang, overdracht, antwoorden, besluiten } = dicht.has(a.nummer)
+    ? { ...gelezen, regel: dichtDossier({ regels: [gelezen.regel], voortgang: [], overdrachten: [] }, dicht).regels[0], voortgang: undefined, overdracht: undefined } : gelezen;
   const items = [
     regelTekst(regel),
     ...voortgangTekst(ctx, voortgang),
@@ -281,7 +299,7 @@ function lees(ctx, a) {
     ...antwoorden.map(antwoordTekst),
     ...besluiten.map((r) => `  besluit ${regelTekst(r)}`),
   ];
-  return `${afbakenen(items)}\n${dossierUitleg}`;
+  return [afbakenen(items), ...stilUitleg(ctx, l), dossierUitleg].join('\n');
 }
 
 // Wie de eigenaar al kent, ziet de lobby vanzelf. Een ander heeft één keer de link nodig.
@@ -369,6 +387,8 @@ const TOOLS = [
       nummer: { ...nummer, uitleg: 'Eén regel helemaal: met reden en alle antwoorden.' },
       vanaf: { ...nummer, uitleg: 'Berichten vanaf dit berichtnummer, ook oude. 1 is het begin.' },
       wat: { soort: 'keuze', keuzes: ['kort', 'alles', 'lobbys'], uitleg: 'kort is standaard, alles is het hele dossier, lobbys is de lijst van je lobby\'s en uitnodigingen.' },
+      // De plugin zegt dit als er geen gebruiker bij is. Claude ziet dit veld niet.
+      alleen: { soort: 'jaNee', verborgen: true },
     },
     doe: lees,
   },
@@ -508,9 +528,9 @@ const TOOLS = [
     velden: {
       sessie: { soort: 'ruw' }, vorm: { soort: 'keuze', keuzes: ['tekst', 'tussendoor', 'wek', 'menu'] }, gezien: nummer,
       lobby: { ...lobby, uitleg: undefined }, bericht: { soort: 'jaNee' }, koppel: { soort: 'jaNee' }, los: { soort: 'jaNee' }, kan: { soort: 'jaNee' }, mens: { soort: 'jaNee' }, opgepakt: nummer,
-      sinds: { soort: 'stand' }, vrij: { soort: 'ruw' }, hier: { soort: 'jaNee' }, lijst: { soort: 'jaNee' },
+      sinds: { soort: 'stand' }, vrij: { soort: 'ruw' }, hier: { soort: 'jaNee' }, lijst: { soort: 'jaNee' }, alleen: { soort: 'jaNee' },
     },
-    doe(ctx, { sessie, vorm, gezien, bericht, lobby: bij, koppel, los, kan, mens, opgepakt, sinds, vrij, hier: alleenHier, lijst }) {
+    doe(ctx, { sessie, vorm, gezien, bericht, lobby: bij, koppel, los, kan, mens, opgepakt, sinds, vrij, hier: alleenHier, lijst, alleen }) {
       if (gezien !== undefined && vorm !== 'tussendoor') throw new LobbyFout('Veld "gezien" klopt niet.');
       if (vorm === 'menu') {
         const { lobbys, ...ik } = opslag.menu(ctx);
@@ -538,7 +558,7 @@ const TOOLS = [
         return JSON.stringify({ nieuw: bevestig(ctx, l, sessie, tot, bericht) || vragen > 0 });
       }
       const hier = vragenHier(ctx, sessie, l)?.map((g) => g.id) ?? null;
-      if (vorm === 'tussendoor') return JSON.stringify(nieuwsTussendoor(ctx, l, sessie, bericht, hier));
+      if (vorm === 'tussendoor') return JSON.stringify(nieuwsTussendoor(ctx, l, sessie, bericht, hier, alleen));
       const uit = nieuws(ctx, l, sessie, hier);
       toonde(ctx, sessie, l, Number.MAX_SAFE_INTEGER);
       return uit ?? 'Geen nieuws.';
@@ -551,7 +571,7 @@ const TYPES = { getal: 'integer', stand: 'integer', jaNee: 'boolean' };
 const objectSchema = (velden) => ({
   type: 'object',
   additionalProperties: false,
-  properties: Object.fromEntries(Object.entries(velden).map(([naam, veld]) => [naam, {
+  properties: Object.fromEntries(Object.entries(velden).filter(([, veld]) => !veld.verborgen).map(([naam, veld]) => [naam, {
     type: TYPES[veld.soort] ?? 'string',
     ...(veld.max && { maxLength: veld.max }),
     ...(veld.keuzes && { enum: veld.keuzes }),

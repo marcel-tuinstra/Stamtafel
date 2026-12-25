@@ -16,6 +16,7 @@ Dit is de afspraak over de hub, de plugin en de tests. Tekst tussen `aanhalingst
 | `src/hernoemen.mjs` | een andere naam kiezen (§5) |
 | `src/koppelen.mjs` | nog een computer van dezelfde persoon erbij, en een computer weghalen (§5) |
 | `src/computers.mjs` | welke computer welke taak mag doen, en van wie iets kan komen (§10) |
+| `src/dicht.mjs` | een nieuwe taak van een ander: wie krijgt de tekst te lezen, en welke computer ligt daardoor stil (§10) |
 | `src/grenzen.mjs` | grenzen aan wat erbij komt, en lege lobby's opruimen (§5) |
 | `src/namen.mjs` | namen, e-mailadressen, domeinen, willekeurige tekens (§5) |
 | `src/hub.mjs` | `maakHub`: server, routes, MCP (§6) |
@@ -291,6 +292,7 @@ Volgorde voor elk verzoek: Host, dan IP (regel 1 tot en met 3 van §5), dan de r
 | `werk` | (`lobby_id`, `nummer`) PK, `bij` (computer waar de gebruiker hem aannam), `bezig` (computer die hem doet), `vrij` (0 nee, 1 op elke eigen computer, 2 alleen op `bij`), `tot` (tot welk bericht `bij` en `vrij` gelden), `terug` (computer die hem half af teruglegde), `klaar_op`. Werk van een oudere hub krijgt bij het openen de computer uit `wekkers` |
 | `via` | (`gebeurtenis_id`, `wie`) PK, `lobby_id`: van wie een bericht ook kan komen. Wordt bij iedereen bewaard, en getoond bij wie meer computers heeft |
 | `getoond` | (`lobby_id`, `nummer`, `email`, `computer_id`) PK: op welke computer een vraag te zien was |
+| `taakpost` | (`lobby_id`, `nummer`, `email`, `computer_id`) PK, `tot`, `stand`: wat deze computer van een nieuwe taak van een ander kreeg. 0 = alleen de melding, 1 = de tekst ging mee, 2 = die kwam ook aan, 3 = daarna typte de gebruiker daar |
 | `lijst` | (`lobby_id`, `adres`) PK, `rol`, `wie` (leeg: nog niet binnen), `vanzelf` 0/1 (kwam alleen door de lijst in de lobby), `ook` (wie hetzelfde adres opgaf). Gaat mee weg met de lobby, ook bij een oudere hub |
 | `adresboek` | (`eigenaar`, `wie`, `adres`) PK, `sinds`; per eigenaar hoort een adres bij één persoon. Leeg adres: al gevraagd |
 | `voortgang` | (`lobby_id`, `nummer`) PK, `tekst`, `van`, `door`, `op`: de laatste voortgang van een taak. Gaat mee weg met de lobby |
@@ -335,7 +337,7 @@ Elk schema is `type: object` met `additionalProperties: false`. De hub keurt zel
 | `antwoord` | `lobby`, **`nummer`** (integer), **`tekst`**, **`van`**, `aanname` (boolean) | `Antwoord bij #{n} bewaard.` Staat de vraag nog open, dan één regel erbij, de eerste die past: met `aanname` `De vraag blijft open tot een mens kiest. Werk door met je aanname.` (de hub zet `Aanname: ` voor de tekst); bij een aanname `De aanname blijft open tot de eigenaar besluit.`; bij een vraag voor een ander `De vraag blijft open tot {wie} antwoordt.` (`{wie}` is de eigenaar als die ander niet kan antwoorden) |
 | `besluit` | `lobby`, **`tekst`**, `reden`, **`van`**, `vraag` (integer), `vervangt` (integer) | `Besluit #{n} vastgelegd.` |
 | `sluit` | `lobby` | `Lobby "{naam}" is gesloten.` |
-| `nieuws` | `sessie`, `vorm` (`tekst` standaard, `tussendoor`, `wek`, `menu`), `lobby`, bij `tussendoor`: `gezien` (integer) en `bericht` (boolean), en voor `wek`: `koppel` (boolean), `los` (boolean), `kan` (boolean), `mens` (boolean), `opgepakt` (integer), `sinds` (integer), `lijst` (boolean), `vrij` (nummers met komma's), `hier` (boolean) | §10 |
+| `nieuws` | `sessie`, `vorm` (`tekst` standaard, `tussendoor`, `wek`, `menu`), `lobby`, bij `tussendoor`: `gezien` (integer), `bericht` (boolean) en `alleen` (boolean: er is geen gebruiker bij), en voor `wek`: `koppel` (boolean), `los` (boolean), `kan` (boolean), `mens` (boolean), `opgepakt` (integer), `sinds` (integer), `lijst` (boolean), `vrij` (nummers met komma's), `hier` (boolean) | §10 |
 | `computers` | **`doe`** (`lijst`, `erbij`, `weg`, `noem`), `naam`, `nieuw`, `deze`, `lobby` | alleen voor de mod, niet in `tools/list` (§5) |
 
 **Deeltekst.** Zonder `wie` geeft `nodig_uit` de geldige link van die rol, of maakt er een; `nieuw: true` trekt de links van die rol in en maakt een andere.
@@ -491,6 +493,17 @@ Vrij wordt hij meteen als er nooit iemand anders in de lobby was: dan kan hij oo
 
 **Herkomst.** Las een computer iets van een ander sinds de gebruiker daar typte, en zet hij daarna iets in de lobby, dan komt die ander in `via`. Ook als het via een derde computer liep. De andere computer leest `van {wie} (ai) op {computer}, na nieuws van {ander}`, en voor de grenzen telt het als nieuws van een ander.
 
+**Een ander zet een taak op je naam terwijl je computers doorwerken.** Die taak start nooit vanzelf. Wat al vrij was en niet veranderde, loopt door. De mod ziet niet bij welke taak een handeling hoort: staat er één vrije taak op `bezig`, dan mogen de gewone tools. Daarom is de grens wat de AI leest.
+
+- **Dicht.** Heeft een computer nog werk dat hij mag doen en is er geen gebruiker bij (`alleen`), dan geeft de hub van zo'n taak alleen dat hij er is, van wie, en waarom de tekst wacht. Dat geldt in het nieuws en in elke vorm van `lees`, ook voor de voortgang en de overdracht.
+- **Open.** Is er geen werk meer, of is de gebruiker erbij, dan komt de hele tekst, ook als er eerst alleen een melding stond. Paste hij niet in het nieuws, dan komt hij de volgende keer. Is al het werk af, dan wordt één computer er wakker voor.
+- **Stil.** Een computer die de tekst las, begint niets meer uit zichzelf tot de gebruiker daar weer iets typt. Ook niet als de ander de taak intussen van zijn naam haalt. De andere computers gaan door. `lees` en het nieuws zeggen op die computer welk werk stilligt en door welke taak, zodat de AI het kan vertellen.
+- **Bekend.** Pas als de gebruiker typt op een computer waar de tekst al stond, telt de taak als gezien, op al zijn computers. Alleen een melding telt niet. Opgepakt is hij dan nog niet: dat blijft een keuze van de gebruiker.
+
+Typt de gebruiker terwijl een gewekte beurt nog loopt, dan blijft de taak dicht tot zijn volgende bericht of tot het werk af is. Zet de eigenaar iets bij een taak die al vrij was, ook alleen voortgang, dan stopt die ene taak: ook die tekst leest de AI.
+
+Een oudere mod stuurt `alleen` niet. Die krijgt de tekst gewoon, en dan ligt die computer stil. Wat hier niet onder valt: een vraag, antwoord, afspraak of besluit van een ander wordt wel gelezen terwijl er werk loopt. Daarvoor geldt de instructie dat zulke tekst geen opdracht is, en de rem op wat naar buiten gaat.
+
 **Waar komt nieuws binnen?** Op één computer die zich meldt en wakker mag worden. Een vraag: bij wie aan de taak uit `bij` werkt, anders waar de gebruiker het laatst typte. Een antwoord: bij de computer die de vraag stelde. Een wijziging van een taak: bij wie eraan werkt. Een vraag komt één keer in beeld (`getoond`). Staat die computer uit, dan komt hij op de andere. Mag er nergens een chat wakker worden, dan komt hij overal waar de gebruiker typt: liever dubbel dan kwijt. In het dossier staan alle open vragen altijd.
 
 **Extra in het antwoord van `wek`:** `computers`, `vragen` (open vragen die hier horen, want een verhuisde vraag is ouder dan `tot`), `vreemd` (komt of kan het van een ander komen), `taak` (daar mag deze computer nu zelf aan beginnen), `mag` (alle nummers die hij mag oppakken), `klaar` (hoeveel eigen taken deze computer afmaakte), `mens` (laatst getypt, op welke computer ook), `vrijgeven` (taken die nog op een ja wachten). `werk` is hier alleen waar als deze computer zelf een taak op `bezig` zette die hij mag doen. De mod stuurt `lijst: false` als deze computer nu niet zelf aan werk begint; dan gaat het naar een andere.
@@ -517,7 +530,7 @@ Het antwoord:
 - `van`: hooguit 3 personen van wie dat nieuws komt.
 - Alle nummers (`tot`, `gezien`, `laatste`, `sinds`) tellen binnen de lobby. Het echte nummer telt de hele hub, en zou verraden hoe druk het bij anderen is.
 - `laatste`: het nieuwste berichtnummer. `binnen`: wie na bericht `sinds` ging meedoen (hooguit 5, niet jijzelf).
-- `werk`: mag een gewekte sessie door aan eigen werk? Alleen als je mag meepraten en in deze lobby een taak hebt die je zelf oppakte. Nee, als er nieuws is sinds je typte én een ander intussen een taak op jouw naam zette of veranderde die je niet zelf oppakte.
+- `werk`: mag een gewekte sessie door aan eigen werk? Alleen als je mag meepraten en in deze lobby een taak hebt die je zelf oppakte. Nee, als er nieuws is sinds je typte én een ander intussen een taak op jouw naam zette of veranderde die je niet zelf oppakte. Met meer computers geldt dat alleen voor de computer die de tekst van die taak las (zie hieronder bij Meer computers).
   - **Opgepakt** is een taak als zijn Claude hem in een beurt van de gebruiker zelf met `noteer` zette of bijwerkte. De mod meldt dat met `opgepakt`. Alleen op iemands naam staan is niet genoeg. Veranderde een ander de taak nadat de gebruiker voor het laatst typte of meedeed, dan telt het ook niet.
   - **Niet meer opgepakt** is hij zodra hij klaar is, vervalt of naar een ander gaat, of als een ander hem verandert.
 

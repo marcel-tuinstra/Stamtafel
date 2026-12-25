@@ -99,7 +99,7 @@ export function neemAf(db, nu, id, alleLinks = false) {
     trekLinksIn(db, nu, l.lobby_id, alleLinks || l.rol === 'eigenaar' ? undefined : l.rol);
   }
   trekKoppelsIn(db, nu, wie);
-  for (const tabel of ['wekplekken', 'wekkers', 'getoond']) db.prepare(`DELETE FROM ${tabel} WHERE computer_id = ?`).run(id);
+  for (const tabel of ['wekplekken', 'wekkers', 'getoond', 'taakpost']) db.prepare(`DELETE FROM ${tabel} WHERE computer_id = ?`).run(id);
   const open = db.prepare(`DELETE FROM eigen_werk WHERE email = :wie AND (EXISTS (SELECT 1 FROM werk w
       WHERE w.lobby_id = eigen_werk.lobby_id AND w.nummer = eigen_werk.nummer AND w.bij = :id)
     OR (SELECT g.computer_id FROM gebeurtenissen g WHERE g.lobby_id = eigen_werk.lobby_id AND g.nummer = eigen_werk.nummer AND g.door = :wie

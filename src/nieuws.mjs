@@ -1,6 +1,7 @@
 // Tekst van anderen: schoonmaken, afbakenen en als nieuws doorgeven.
 import { randomBytes } from 'node:crypto';
 import { computersVan } from './computers.mjs';
+import { DICHT, leesTot, onthoudPost, post, stilUitleg } from './dicht.mjs';
 
 const MINUUT = 60 * 1000;
 const DAG = 24 * 60 * MINUUT;
@@ -107,33 +108,42 @@ const HERKOMST = `(SELECT c.naam FROM computers c WHERE c.id = g.computer_id) AS
   CASE WHEN (SELECT count(*) FROM sleutels s WHERE s.wie = g.door AND s.ingetrokken_op IS NULL) > 1
     THEN (SELECT group_concat(v.wie, ', ') FROM via v WHERE v.gebeurtenis_id = g.id) END AS via`;
 
-function berichtenSinds({ db, email, computerId }, lobby, sinds) {
+// Van een dichte taak alleen dat er iets is, en van wie (zie dicht.mjs). Ook als een eigen computer hem bijwerkte: dan staat dezelfde tekst erin.
+const sluitAf = (g, dicht) => (g.soort === 'verdeling' && dicht.has(g.nummer) ? { ...g, tekst: DICHT, ingekort: 0 } : g);
+
+function berichtenSinds({ db, email, computerId }, lobby, sinds, dicht) {
   const lijst = lijstBij(db, lobby, email);
   return db.prepare(`SELECT id AS volg, soort, nummer, tekst, van, door, voor_email, ingekort, ${HERKOMST} FROM gebeurtenissen g
     WHERE lobby_id = :lobby AND id > :sinds AND NOT (door = :email AND computer_id = :computer) ORDER BY id`)
-    .all({ lobby: lobby.id, sinds, email, computer: computerId }).map((g) => alsItem(g, lobby, email, lijst));
+    .all({ lobby: lobby.id, sinds, email, computer: computerId }).map((g) => alsItem(sluitAf(g, dicht), lobby, email, lijst));
 }
 
 function alsItem(g, lobby, email, lijst) {
   return {
-    rang: rangVan(g, email), volg: g.volg, bericht: true, ingekort: g.ingekort === 1, vraag: g.soort === 'vraag' && g.voor_email === email && g.nummer,
+    rang: rangVan(g, email), volg: g.volg, bericht: true, taak: g.soort === 'verdeling' && g.nummer, ingekort: g.ingekort === 1, vraag: g.soort === 'vraag' && g.voor_email === email && g.nummer,
     tekst: `"${lobby.naam}" (${lobby.id}): ${berichtTekst(g, email, lijst)}`,
   };
+}
+
+const bericht = ({ db }, id) => db.prepare(`SELECT id AS volg, soort, nummer, tekst, van, door, voor_email, ingekort, ${HERKOMST}
+  FROM gebeurtenissen g WHERE id = ?`).get(id);
+
+function heleTaak(ctx, lobby, n) {
+  const { tekst } = ctx.db.prepare('SELECT tekst FROM regels WHERE lobby_id = ? AND nummer = ?').get(lobby.id, n.nummer);
+  return { ...bericht(ctx, n.id), tekst: `${n.vervallen ? 'vervallen: ' : ''}[${n.stand}] ${kort(tekst, 480)}`, ingekort: Number(teLang(tekst, 480)) };
 }
 
 // Een vraag voor iemand met meer computers komt op één daarvan (zie vragenHier in wekken.mjs). Ook als deze chat al verder las.
 function metVragen(ctx, lobby, items, vragen) {
   const lijst = lijstBij(ctx.db, lobby, ctx.email);
-  const hier = vragen.map((id) => ctx.db.prepare(`SELECT id AS volg, soort, nummer, tekst, van, door, voor_email, ingekort, ${HERKOMST}
-    FROM gebeurtenissen g WHERE id = ?`).get(id)).map((g) => alsItem(g, lobby, ctx.email, lijst));
-  return [...items.filter((i) => !i.vraag), ...hier].sort((a, b) => a.volg - b.volg);
+  return [...items.filter((i) => !i.vraag), ...vragen.map((id) => alsItem(bericht(ctx, id), lobby, ctx.email, lijst))].sort((a, b) => a.volg - b.volg);
 }
 
 const INGEKORT = '[ingekort]: lees met nummer geeft de hele tekst zoals die nu is.';
 
 // Alle berichten van één lobby vanaf een volgnummer, ook je eigen. Zo is terug te lezen wat niet in het nieuws paste.
-export function berichtenVanaf({ db, email }, lobby, vanaf) {
-  const rijen = db.prepare(`SELECT *, ${HERKOMST} FROM gebeurtenissen g WHERE lobby_id = ? ORDER BY id LIMIT -1 OFFSET ?`).all(lobby.id, vanaf - 1);
+export function berichtenVanaf({ db, email }, lobby, vanaf, dicht = new Set(), zag = () => {}) {
+  const rijen = db.prepare(`SELECT *, ${HERKOMST} FROM gebeurtenissen g WHERE lobby_id = ? ORDER BY id LIMIT -1 OFFSET ?`).all(lobby.id, vanaf - 1).map((g) => sluitAf(g, dicht));
   const lijst = lijstBij(db, lobby, email);
   const getoond = [];
   let tekens = 0;
@@ -142,6 +152,7 @@ export function berichtenVanaf({ db, email }, lobby, vanaf) {
     if (getoond.length >= MAX_BERICHTEN || tekens + tekst.length > MAX_TEKENS) break;
     tekens += tekst.length;
     getoond.push(tekst);
+    if (g.soort === 'verdeling') zag(g.nummer, g.id);
   }
   if (!getoond.length) return `Geen berichten vanaf ${vanaf}.`;
   const rest = rijen.length - getoond.length;
@@ -196,8 +207,8 @@ const TUSSENDOOR = 'Dit kwam binnen terwijl je werkt. Ga door met je opdracht. W
 // Nieuws dat pas als gelezen telt na bevestigen: raakt het antwoord onderweg kwijt, dan komt het gewoon opnieuw.
 // De uitleg is voor een AI die doorwerkt. bericht: het komt mee met een bericht van de gebruiker, dan hoort de herinnering erbij.
 // vragen: de open vragen die op deze computer horen, of null als de gebruiker er maar één heeft.
-export function nieuwsTussendoor(ctx, lobby, sessie, bericht = false, vragen = null) {
-  const { tekst, tot } = haal(ctx, lobby, sessieId(sessie), { herinneren: bericht, vragen });
+export function nieuwsTussendoor(ctx, lobby, sessie, bericht = false, vragen = null, alleen = false) {
+  const { tekst, tot } = haal(ctx, lobby, sessieId(sessie), { herinneren: bericht, vragen, alleen });
   return { tekst, tot: volgnummer(ctx.db, lobby, tot), uitleg: TUSSENDOOR };
 }
 
@@ -238,7 +249,7 @@ export function nieuws(ctx, lobby, sessie, vragen = null) {
 }
 
 // Zoekt alleen op wat nieuw is; wat gelezen is, houdt de aanroeper bij.
-function haal(ctx, lobby, id, { herinneren, vragen }) {
+function haal(ctx, lobby, id, { herinneren, vragen, alleen = false }) {
   const { db, nu, email, computerId } = ctx;
   db.prepare('DELETE FROM gelezen WHERE gezien_op < ?').run(nu - 30 * DAG);
   const vorige = gelezenVan(ctx, lobby, id);
@@ -247,18 +258,31 @@ function haal(ctx, lobby, id, { herinneren, vragen }) {
   const tot = vorige?.laatste_id
     ?? db.prepare('SELECT max(laatste_id) AS id FROM gelezen WHERE email = ? AND computer_id = ? AND lobby_id = ?').get(email, computerId, lobby.id).id;
   const stand = vorige || lobby.status !== 'open' ? [] : [{ rang: RANG.stand, volg: 0, tekst: standRegel(db, email, lobby) }];
-  const nieuwe = tot === null ? [] : berichtenSinds(ctx, lobby, tot);
-  const items = [...stand, ...(vragen ? metVragen(ctx, lobby, nieuwe, vragen) : nieuwe)];
+  // Een taak van een ander: dicht, of nu te lezen, ook als hier eerst alleen de melding stond. Dan komt de hele taak zoals die nu is.
+  const taken = post(ctx, lobby, alleen);
+  const nieuwe = tot === null ? [] : berichtenSinds(ctx, lobby, tot, taken.dicht);
+  const lijst = lijstBij(db, lobby, email);
+  const alsnog = tot === null ? [] : taken.open.filter((n) => n.inhoud <= tot).map((n) => ({ ...alsItem(heleTaak(ctx, lobby, n), lobby, email, lijst), heel: true }));
+  const items = [...stand, ...alsnog, ...(vragen ? metVragen(ctx, lobby, nieuwe, vragen) : nieuwe)];
   const herinner = herinneren && moetHerinneren(ctx, lobby, vorige);
+
+  // Wat er niet bij paste, komt de volgende keer. Tot dan telt het als een melding.
+  const { getoond, rest } = begrens(items);
+  onthoudPost(ctx, lobby.id, taken.nieuw.filter((n) => taken.dicht.has(n.nummer) || taken.open.includes(n)), 0);
+  for (const n of taken.open) {
+    const hier = getoond.filter((item) => item.taak === n.nummer);
+    const heel = hier.some((item) => item.heel || item.volg === n.inhoud);
+    if (hier.length) onthoudPost(ctx, lobby.id, [{ nummer: n.nummer, id: leesTot(n, Math.max(...hier.map((item) => item.volg)), heel) }], 1);
+  }
 
   const delen = [];
   if (items.length) {
-    const { getoond, rest } = begrens(items);
     const teksten = getoond.map((item) => item.tekst);
     delen.push(afbakenen(stand.length ? [jijBent(ctx), ...teksten] : teksten, { nieuws: true }));
     if (getoond.some((item) => item.ingekort)) delen.push(INGEKORT);
     delen.push(...restRegel(db, lobby, rest));
   }
+  if (items.length) delen.push(...stilUitleg(ctx, lobby));
   if (herinner) delen.push('Is werk van jou klaar? Werk de stand bij met noteer.');
   return { tekst: delen.join('\n') || null, tot: laatste, herinnerdOp: herinner ? nu : vorige?.herinnerd_op ?? null };
 }

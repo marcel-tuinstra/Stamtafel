@@ -161,7 +161,7 @@ export async function hubTool($, naam, e, vanMens) {
   const { tools: lijst } = await bewaardeTools($, k.hub);
   const velden = Object.keys(lijst.find((t) => t.name === naam)?.inputSchema.properties ?? {});
   const invoer = Object.fromEntries(velden.filter((v) => e[v] !== undefined).map((v) => [v, e[v]]));
-  const uit = await roep($, k.hub, naam, { ...invoer, lobby: k.lobby });
+  const uit = await roep($, k.hub, naam, { ...invoer, lobby: k.lobby, ...(naam === 'lees' && !vanMens && { alleen: true }) });
   // In een beurt van de gebruiker een taak op zijn naam gezet of bijgewerkt? Dan is dat zijn eigen werk.
   const nummer = naam === 'noteer' && e.soort === 'verdeling' && vanMens && !uit.isFout
     && /(?:Genoteerd als|Bijgewerkt:|Niets veranderd:) #(\d+)/.exec(uit.tekst)?.[1];
@@ -170,13 +170,13 @@ export async function hubTool($, naam, e, vanMens) {
 }
 
 // Wat Claude erbij krijgt, of niets. Een fout hier mag het werk nooit tegenhouden.
-async function erbij($, k, tussendoor) {
+async function erbij($, k, tussendoor, alleen) {
   const delen = [];
   try {
     if (instructiesNodig) delen.push((await bewaardeTools($, k.hub)).instructies);
     instructiesNodig = false;
     if ((await $.clock.now()) < weg) return delen;
-    const { tekst, uitleg, tot } = await ongelezen($, k, !tussendoor);
+    const { tekst, uitleg, tot } = await ongelezen($, k, !tussendoor, alleen);
     // Eerst bevestigen, dan pas tonen: anders komt het bij het volgende bericht nog eens. Lukt dat niet, dan liever dubbel dan kwijt.
     if (tekst && await gezien($, k, tot, !tussendoor)) delen.push(tussendoor ? `${tekst}\n${uitleg}` : tekst);
   } catch (fout) {
@@ -190,8 +190,9 @@ async function erbij($, k, tussendoor) {
 
 // Het nieuws telt pas als gelezen na gezien(). Die zegt false als het intussen al op een andere weg binnenkwam.
 // bericht: het komt mee met een bericht van de gebruiker.
-async function ongelezen($, k, bericht = false) {
-  const { tekst, uitleg, tot } = JSON.parse(await nieuws($, k, { vorm: 'tussendoor', bericht }, GEDULD) ?? '{}');
+// alleen: er is geen gebruiker bij. Dan geeft de hub de tekst van een taak die hij nog niet zag niet altijd.
+async function ongelezen($, k, bericht = false, alleen = false) {
+  const { tekst, uitleg, tot } = JSON.parse(await nieuws($, k, { vorm: 'tussendoor', bericht, ...(alleen && { alleen }) }, GEDULD) ?? '{}');
   return { tekst, uitleg, tot };
 }
 
@@ -204,7 +205,7 @@ async function gezien($, k, tot, bericht = false) {
 // Daarom staat het nieuws in de tekst. Kwam die niet aan, dan is het ook niet gelezen.
 export async function wekMetNieuws($, begin) {
   const k = await koppeling($);
-  const { tekst, tot } = k ? await ongelezen($, k).catch(() => ({})) : {};
+  const { tekst, tot } = k ? await ongelezen($, k, false, true).catch(() => ({})) : {};
   const { drop } = await $.prompt.submit({ text: tekst ? `${begin}\n\n${tekst}` : begin });
   if (drop === undefined && tekst) await gezien($, k, tot);
   return drop === undefined;
@@ -215,13 +216,13 @@ export function vertelStraks(tekst) {
   straks = tekst;
 }
 
-export async function nieuwsBijBericht($) {
+export async function nieuwsBijBericht($, alleen) {
   const k = await stemAf($).catch(() => null);
   const delen = straks ? [straks] : [];
   straks = null;
   if (!k) return delen;
   laatst = await $.clock.now();
-  delen.push(...await erbij($, k, false));
+  delen.push(...await erbij($, k, false, alleen));
   // Net geweigerd bij dit bericht? Dan hoort Claude het meteen.
   if (straks) delen.push(straks);
   straks = null;
@@ -229,14 +230,14 @@ export async function nieuwsBijBericht($) {
 }
 
 // Terwijl Claude doorwerkt, na een stap: hooguit eens per twee minuten.
-export async function nieuwsTussendoor($) {
+export async function nieuwsTussendoor($, alleen) {
   if (!toolsVan) return [];
   const nu = await $.clock.now();
   if (!instructiesNodig && nu - laatst < TUSSENDOOR) return [];
   const k = await koppeling($).catch(() => null);
   if (!k) return [];
   laatst = nu;
-  return erbij($, k, true);
+  return erbij($, k, true, alleen);
 }
 
 export function naInkorten() {

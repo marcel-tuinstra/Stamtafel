@@ -116,6 +116,10 @@ CREATE TABLE IF NOT EXISTS getoond (
   lobby_id TEXT NOT NULL REFERENCES lobbys ON DELETE CASCADE, nummer INTEGER NOT NULL, email TEXT NOT NULL, computer_id TEXT NOT NULL,
   PRIMARY KEY (lobby_id, nummer, email, computer_id)
 ) STRICT;
+CREATE TABLE IF NOT EXISTS taakpost (
+  lobby_id TEXT NOT NULL REFERENCES lobbys ON DELETE CASCADE, nummer INTEGER NOT NULL, email TEXT NOT NULL, computer_id TEXT NOT NULL,
+  tot INTEGER NOT NULL, stand INTEGER NOT NULL CHECK (stand IN (0, 1, 2, 3)), PRIMARY KEY (lobby_id, nummer, email, computer_id)
+) STRICT;
 CREATE TABLE IF NOT EXISTS eigen_werk (
   email TEXT NOT NULL, lobby_id TEXT NOT NULL REFERENCES lobbys, nummer INTEGER NOT NULL, PRIMARY KEY (lobby_id, nummer)
 ) STRICT;

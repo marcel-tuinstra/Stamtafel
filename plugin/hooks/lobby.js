@@ -490,7 +490,7 @@ export function register(on, options) {
     if (vanMens(e)) onthoudBericht(e.text);
     const delen = e.command ? [] : [
       ...(e.origin.kind === 'plugin' ? [] : await tipBijLink($, e.text).catch(() => [])),
-      ...await nieuwsBijBericht($),
+      ...await nieuwsBijBericht($, zonderMens()),
     ];
     return next(delen.length ? { ...e, context: [...(e.context ?? []), ...delen] } : e);
   }));
@@ -511,7 +511,7 @@ export function register(on, options) {
     const uit = await next(e);
     // Een hulp-Claude deelt de chat. Zag alleen hij het nieuws, dan miste het hoofdgesprek het.
     if (e.agentId || uit.deny !== undefined) return uit;
-    const delen = await nieuwsTussendoor($).catch(() => []);
+    const delen = await nieuwsTussendoor($, zonderMens()).catch(() => []);
     return delen.length ? { ...uit, context: [...(uit.context ?? []), ...delen] } : uit;
   });
 
