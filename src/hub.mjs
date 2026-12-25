@@ -169,7 +169,7 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
   }
 
   // Een link of code inwisselen voor een sleutel, en zo meedoen.
-  function meedoen({ code, naam, email }, bron, koppen) {
+  function meedoen({ code, naam, email, koppel, computer }, bron, koppen) {
     const gelezen = leesCode(code);
     const nee = (reden, max) => {
       toegang.tel(reden, bron, gelezen);
@@ -179,13 +179,15 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
     const sleutel = koppen['x-lobby-sleutel'];
     if (sleutel && !sleutels.zoek(sleutel)) toegang.telFout(bron, sleutel);
     const uit = sleutels.wissel({
-      code: gelezen, sleutel, naam: typeof naam === 'string' ? naam : '', email, magErbij: () => grenzen.sleutel(bron),
+      code: gelezen, sleutel, naam: typeof naam === 'string' ? naam : '', email, koppel, computer: typeof computer === 'string' ? computer : '',
+      magErbij: () => grenzen.sleutel(bron),
     });
     if (uit.sleutel) grenzen.tel('sleutels', bron);
     if (uit.ok) return uit;
     // Nog geen naam is geen weigering: de plugin vraagt hem en komt terug.
     if (uit.reden === 'naam') return vraagNaam(naam);
     if (uit.reden === 'email') return { ...geweigerd(uit.reden, linkFout(uit.reden).tekst), van: uit.van };
+    if (uit.reden === 'koppel') return { ...geweigerd(uit.reden, linkFout(uit.reden).tekst), wie: uit.wie, was: uit.was };
     if (uit.reden === 'onbekend') toegang.telFout(bron, gelezen);
     return nee(uit.reden, uit.max);
   }

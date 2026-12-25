@@ -6,10 +6,10 @@ import { fout, gebeurtenis, openLobbys } from './opslag.mjs';
 const DAG = 24 * 60 * 60 * 1000;
 const PER_DAG = 5;
 
-const PLEKKEN = [
+export const PLEKKEN = [
   ['sleutels', 'wie'], ['verbindingen', 'email'], ['lobbys', 'eigenaar'], ['deelnemers', 'email'], ['links', 'wie'], ['links', 'door'],
   ['regels', 'door'], ['regels', 'gemaakt_door'], ['regels', 'wie'], ['regels', 'voor'], ['voortgang', 'door'], ['antwoorden', 'door'],
-  ['gebeurtenissen', 'door'], ['gebeurtenissen', 'voor_email'], ['gelezen', 'email'], ['wekkers', 'email'], ['eigen_werk', 'email'],
+  ['gebeurtenissen', 'door'], ['gebeurtenissen', 'voor_email'], ['gelezen', 'email'], ['wekkers', 'email'], ['wekplekken', 'email'], ['via', 'wie'], ['getoond', 'email'], ['eigen_werk', 'email'],
   ['lijst', 'wie'], ['adresboek', 'eigenaar'], ['adresboek', 'wie'], ['hernoemd', 'nu'],
 ];
 
@@ -23,6 +23,13 @@ const BESTAAT = [['sleutels', 'wie'], ['deelnemers', 'email'], ['links', 'wie'],
 export function maakBestaat(db) {
   const zoek = db.prepare(`${BESTAAT} LIMIT 1`);
   return (wie) => Boolean(zoek.get({ wie }));
+}
+
+// In lijst.ook staan meer namen achter elkaar.
+export function hernoemOok(db, oud, naam) {
+  for (const { rowid, ook } of db.prepare("SELECT rowid, ook FROM lijst WHERE instr(', ' || ook || ', ', ', ' || ? || ', ') > 0").all(oud)) {
+    db.prepare('UPDATE lijst SET ook = ? WHERE rowid = ?').run([...new Set(ook.split(', ').map((wie) => (wie === oud ? naam : wie)))].join(', '), rowid);
+  }
 }
 
 // De aanroeper zorgt voor de transactie.
@@ -40,9 +47,7 @@ export function hernoem(ctx, gevraagd) {
   }
   db.prepare('DELETE FROM hernoemd WHERE oud = ?').run(naam);
   for (const [tabel, veld] of PLEKKEN) db.prepare(`UPDATE ${tabel} SET ${veld} = ? WHERE ${veld} = ?`).run(naam, oud);
-  for (const { rowid, ook } of db.prepare("SELECT rowid, ook FROM lijst WHERE instr(', ' || ook || ', ', ', ' || ? || ', ') > 0").all(oud)) {
-    db.prepare('UPDATE lijst SET ook = ? WHERE rowid = ?').run(ook.split(', ').map((wie) => (wie === oud ? naam : wie)).join(', '), rowid);
-  }
+  hernoemOok(db, oud, naam);
   db.prepare('INSERT INTO hernoemd (oud, nu, op) VALUES (?, ?, ?)').run(oud, naam, nu);
   const nieuw = { ...ctx, email: naam };
   // De anderen kennen hem nog onder zijn oude naam.

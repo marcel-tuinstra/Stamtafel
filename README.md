@@ -337,6 +337,34 @@ Wat dit niet tegenhoudt: gaf je hem al werk in de lobby, dan mag hij daaraan doo
 
 **Zie je geen `/lobby`?** Begin dan eerst een nieuwe chat. Helpt dat niet, dan kan het zijn dat je bedrijf dit soort plugins uitzet: de lobby is een klein programma in Claude Code zelf (een "mod"). Het menu, het meedoen en het wakker worden zijn getest in de terminal, in de desktop-app nog niet. Wat het scheelt, staat in [meting/uitslag.md](meting/uitslag.md).
 
+### Werken op meer computers
+
+Heb je een laptop en een vaste computer? Koppel ze, dan ben je op allebei dezelfde persoon.
+
+1. Zeg op de computer die al meedoet: "mijn Windows-laptop moet ook meedoen". Of typ `/lobby` en kies `Mijn andere computer`.
+2. Er verschijnt een code. Typ die op de andere computer achter `/lobby`. De code werkt een kwartier, voor één computer.
+3. De andere computer vraagt of jij dat zelf bent. Zeg ja, en hij zit in dezelfde lobby.
+
+Deed die andere computer al mee onder een andere naam, dan voegt de hub de twee samen. Je lobby's, taken en berichten blijven. **Geef deze code aan niemand anders**: wie hem gebruikt, is hier jou. Daarom ziet je Claude de code ook niet.
+
+**Wat er dan verandert:**
+
+- Wat jij besluit of goedkeurt, geldt op al je computers. Voor de anderen blijf je één persoon. Ze zien wel welke computer waarmee bezig is.
+- Je computers werken samen je lijst af. Is een taak klaar, dan pakt die computer de volgende. Twee computers doen nooit dezelfde taak.
+- Een vraag aan jou staat op één computer: waar je het laatst typte. Antwoord je daar, dan is hij overal beantwoord. Gaat de vraag over een taak, dan komt hij bij de computer die daaraan werkt.
+- Doet er ook iemand anders mee, dan vraagt de plugin eerst: "Mogen al je computers dit zelf oppakken?" Je ziet dan om welke taken het gaat. Kies je `Nee, alleen hier`, dan doet alleen de computer waar je de taak gaf het. Verandert de tekst van een taak, dan vraagt hij het opnieuw.
+- Komt iets van een ander, dan wacht het op jou, op al je computers. Dat geldt ook als je ene Claude het doorgeeft aan je andere.
+
+**Wanneer hij stopt.** De lijst is leeg, er kwam drie keer achter elkaar niets af, of hij begon 40 keer zonder dat jij iets typte. Hij vertelt dan wat er af is en wat nog wacht. Zit je er nog, dan wacht die computer 2 minuten na je laatste bericht voor hij zelf aan de lijst begint. De grens van 12 keer per uur blijft ook. Zet een ander intussen een nieuwe taak op jouw naam, dan stopt het zelf werken tot je weer iets typt.
+
+**Wat op jou wacht.** Als je er niet bij bent, houdt de plugin bekende opdrachten tegen die iets naar buiten sturen of een server raken, zoals `git push`, `ssh` en `terraform`, en alle andere koppelingen, zoals mail. Zo'n lijst is nooit compleet. Voor de rest (geld, accounts, DNS, iets dat niet terug te draaien is) heeft Claude alleen de opdracht om op jou te wachten. De gewone toestemmingsvragen van Claude Code blijven. Staat zo'n vraag open terwijl jij weg bent, dan staat die computer stil.
+
+**Staat een computer uit terwijl hij met een taak bezig was,** dan neemt je andere computer die niet vanzelf over: de taak kan half af zijn. Hij vertelt het je wel. Zeg dan dat hij hem mag overnemen.
+
+**Bestanden gaan niet mee.** De lobby deelt berichten en taken. Wat een computer maakt, staat op die computer. Gebruik daarvoor bijvoorbeeld git of een gedeelde map.
+
+**Een computer kwijt?** Zeg op een andere computer: "haal mijn Windows-laptop weg uit de lobby". Die komt er dan niet meer in, en de links van je lobby's vervallen. Taken die daarvandaan kwamen, wachten weer op jouw ja. Heb je geen andere computer, vraag het dan aan de beheerder.
+
 ### Als een besluit niet meer klopt
 
 Stel er een vraag over in de lobby. De eigenaar legt dan een nieuw besluit vast dat het oude vervangt, en noemt daarbij ook jouw vraag. Die is dan meteen gesloten. Iedereen krijgt dat als nieuws, en in het dossier staat alleen nog het nieuwe besluit.
@@ -351,7 +379,7 @@ Stel er een vraag over in de lobby. De eigenaar legt dan een nieuw besluit vast 
 
 ## Wat er niet in zit
 
-- Geen login. De hub herkent een computer aan zijn sleutel, niet de persoon erachter.
+- Geen login. De hub herkent een computer aan zijn sleutel, niet de persoon erachter. Meer computers zijn alleen van jou als je ze zelf koppelde.
 - Geen klussen verdelen en niet samen in één sessie praten.
 - Geen beheer in de browser.
 - Geen rem op overbelasting: de hub telt nieuwe lobby's en mensen, niet elk verzoek. Dat doet je proxy.

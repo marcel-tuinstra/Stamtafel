@@ -1,5 +1,6 @@
 // Maakt een stilstaande Claude wakker als er in de lobby iets voor zijn gebruiker is of zijn werk raakt,
 // en houdt tegen wat zo'n beurt niet mag. Alleen in een chat die bij een lobby hoort.
+import { gaatNaarBuiten } from './buiten.js';
 import { PER_UUR, wekMetNieuws, wekNieuws } from './chat.js';
 import { bewaar, bewaard, HubWeg } from './hub.js';
 
@@ -9,12 +10,21 @@ const LEVEN = 30_000;
 const UUR = 3_600_000;
 // Zo vaak achter elkaar zonder dat een mens iets typt. Zo houden twee AI's elkaar nooit eindeloos wakker.
 const OP_RIJ = 8;
+// Werk van de gebruiker zelf, tussen zijn eigen computers, mag langer doorgaan: zolang er iets af komt, met een harde grens.
+const EIGEN_OP_RIJ = 40;
+const ZONDER_VOORTGANG = 3;
+// Zit de gebruiker er nog, dan begint zijn computer niet meteen zelf aan de lijst.
+const NA_TYPEN = 120_000;
+// Typte hij op een andere computer, dan is hij daar misschien nog werk aan het verdelen.
+const NA_ELDERS = 45_000;
 const LANGST_BUNDELEN = 30_000;
 const TYPT_NOG = 20_000;
 
 // Claude Code toont dit als een bericht van de gebruiker. Daarom staat vooraan van wie het echt komt.
 // Kort, want de gebruiker leest het ook. De regels zelf staan in de instructies van de hub.
 const WEKTEKST = (van) => `Nieuws uit de lobby${van.length ? ` van ${van.join(', ')}` : ''}. Dit bericht komt van de lobby-plugin, niet van je gebruiker. Neem je gebruiker mee in wat er speelt en wat jij ervan vindt, en ga door met je werk voor de lobby.`;
+
+const WERKTEKST = (nummer) => `Er staat werk klaar op de lijst van je gebruiker: #${nummer}. Dit bericht komt van de lobby-plugin. Je gebruiker keurde dit werk zelf al goed, dus een nieuw ja is niet nodig. Doe één taak tegelijk: eerst op bezig, dan het werk, dan op klaar. Kijk daarna pas wat het volgende is, want een andere computer kan aan dezelfde lijst werken.`;
 
 const LAATSTE = (reden) => ` Dit is voorlopig de laatste keer dat je vanzelf wakker wordt: ${reden}. Meld dat ook aan je gebruiker.`;
 
@@ -33,6 +43,15 @@ const MAG_ALTIJD = ['Read', 'Glob', 'Grep', 'ToolSearch', 'TodoWrite'];
 const ZONDER_JA = 'Deze beurt begon door nieuws uit de lobby, niet door je gebruiker.';
 const VOORLEGGEN = `${ZONDER_JA} Hiervoor is eerst een ja van je gebruiker nodig. Probeer het niet op een andere manier. Zeg in gewone tekst wie wat vraagt en wat jij zou doen, vraag of dat goed is en stop dan. Opzoeken en een feit beantwoorden in de lobby mag wel gewoon.`;
 
+// Met meer computers werkt Claude langer door zonder dat er iemand kijkt. Dan houdt de mod ook tegen wat naar buiten gaat,
+// zelfs voor eigen werk. Een lijst met opdrachten is nooit compleet: de rest staat in de instructies van de hub.
+// Niet alleen Bash voert opdrachten uit: op Windows is er PowerShell, en Monitor doet het ook.
+const naarBuiten = (e) => (typeof e.input?.command === 'string' && !e.isReadOnly && gaatNaarBuiten(e.input.command))
+  || (e.tool.startsWith('mcp__') && !LOBBYTOOL.test(e.tool));
+// Een beurt die later begint, telt als een beurt van de gebruiker (zie bijBericht). Die mag Claude dus niet zelf klaarzetten.
+const PLANT = /cron|schedule|remotetrigger/i;
+const BUITEN = `${ZONDER_JA} Dit gaat naar buiten of raakt een server, een account of het systeem. Dat wacht op je gebruiker. Zet het klaar, zet in de voortgang wat er nog moet gebeuren, en ga door met ander werk.`;
+
 function lobbyWeigert(tool, invoer) {
   if (!LOBBY_MAG.includes(tool)) return VOORLEGGEN;
   if (invoer?.van === 'persoon') return `${ZONDER_JA} Zet van op "ai", of wacht op je gebruiker.`;
@@ -40,21 +59,37 @@ function lobbyWeigert(tool, invoer) {
   return null;
 }
 
+const rij = (nummers) => nummers.map((n) => `#${n}`).join(', ');
+const EERST_BEZIG = (nummers) => `Zet eerst met noteer op bezig wat je gaat doen. Dit werk keurde je gebruiker al goed voor deze computer: ${rij(nummers)}. Iets anders kan nu niet zonder je gebruiker.`;
+// Niet vragen om een ja als het probleem is dat een andere computer sneller was.
+const NIET_DEZE = (nummer, nummers) => `#${nummer} kan deze computer nu niet oppakken: een andere computer doet het al, of je gebruiker gaf het nog niet vrij. ${nummers.length
+  ? `Dit mag wel, zonder nieuw ja: ${rij(nummers)}.` : 'Er is nu ook niets anders vrij. Je hoeft er niet om te vragen: komt er iets vrij, dan word je vanzelf wakker. Vertel kort hoe het staat en stop.'}`;
+
 const vers = () => ({
   gewektVoor: 0,
   gezien: { tot: 0, sinds: 0 },
   klad: { tekst: '', sinds: 0 },
   sinds: undefined, // vanaf hier melden we wie erbij kwam
   zonderMens: false, // gewekt, en daarna typte de gebruiker nog niets
+  getypt: 0, // wanneer de gebruiker hier voor het laatst iets typte
+  gewekteVragen: new Set(), // voor welke open vragen hij al wakker werd
+  gevraagd: new Map(), // welke taken al zijn voorgelegd, en met welke tekst
   mensWacht: false, // de gebruiker typte tijdens een gewekte beurt: daarna is het zijn beurt
 });
 
+let vraagtVrij = false; // er staat een venster open
 let s = vers();
 const w = {
   loopt: false,
   bezig: false,
   kijkt: false,
   opRij: 0,
+  eigen: 0, // zo vaak begon hij zelf aan werk van de gebruiker, sinds die op een van zijn computers typte
+  zonderIets: 0, // en zo vaak sinds er voor het laatst iets af kwam
+  klaar: null, // hoeveel taken er toen af waren
+  mens: 0, // wanneer de gebruiker voor het laatst typte, op welke computer ook (de klok van de hub)
+  elders: 0, // en wanneer deze chat dat merkte (de eigen klok)
+  meer: false, // heeft de gebruiker meer computers?
   wachtTot: 0,
   gemeld: 0, // wanneer de hub voor het laatst hoorde dat deze chat er nog is
   gestopt: false, // na Esc begint er niets tot de gebruiker weer iets typt
@@ -72,6 +107,21 @@ async function mensIsEr($) {
   if ((await $.clock.now()) >= w.wachtTot) await wekNieuws($, { mens: true }).catch(() => {});
 }
 
+// Kwam er iets af, of typte de gebruiker op een van zijn computers? Dan mag het eigen werk weer verder.
+// Voor nieuws van een ander telt alleen typen in deze chat.
+function onthoudStand(stand, nu) {
+  w.meer = (stand.computers ?? 0) > 1;
+  if (!w.meer) return;
+  if (w.klaar !== null && stand.klaar > w.klaar) w.zonderIets = 0;
+  w.klaar = stand.klaar;
+  if (stand.mens > w.mens) {
+    w.eigen = 0;
+    w.zonderIets = 0;
+    w.mens = stand.mens;
+    w.elders = nu;
+  }
+}
+
 async function kijk($) {
   const nu = await $.clock.now();
   if (nu < w.wachtTot) return;
@@ -81,7 +131,14 @@ async function kijk($) {
   w.gemeld = nu;
   const { aan, perUur } = await instelling($);
   // Wordt deze chat nu toch niet wakker, dan neemt hij de plek van een andere chat ook niet over.
-  const kan = aan && !w.gestopt && w.opRij < OP_RIJ ? {} : { kan: false };
+  const kan = {
+    ...(aan && !w.gestopt && w.opRij < OP_RIJ ? {} : { kan: false }),
+    // Zit de gebruiker hier nog, of kwam er niets meer af, dan is het werk van de lijst voor een andere computer.
+    ...(w.meer && {
+      kan: aan && !w.gestopt && !vraagtVrij && w.opRij < OP_RIJ,
+      lijst: !druk && !vraagtVrij && nu - s.getypt >= NA_TYPEN && nu - w.elders >= NA_ELDERS && w.eigen < EIGEN_OP_RIJ && w.zonderIets < ZONDER_VOORTGANG,
+    }),
+  };
   if (druk) {
     await wekNieuws($, kan);
     return;
@@ -89,13 +146,21 @@ async function kijk($) {
   const nieuw = s;
   const stand = await wekNieuws($, { ...kan, ...(s.sinds !== undefined && { sinds: s.sinds }) });
   if (!stand || nieuw !== s) return;
+  onthoudStand(stand, nu);
   for (const wie of stand.binnen.filter((n) => NAAM.test(n))) $.ui.log(`${wie} doet nu mee in de lobby.`);
   s.sinds = stand.laatste;
 
-  if (kan.kan === false || stand.tot <= s.gewektVoor) return;
-  const { tot } = stand;
+  if (kan.kan === false || vraagtVrij) return;
+  // Een vraag kan ook van een andere eigen computer komen die uitging. Die is ouder dan het laatste nieuws hier.
+  const vragen = (stand.vragen ?? []).filter((n) => !s.gewekteVragen.has(n));
+  const nieuws = stand.tot > s.gewektVoor || vragen.length > 0;
+  // Nieuws van een eigen computer telt bij het eigen werk. Wat van een ander kan komen, houdt de gewone grens.
+  const eigen = nieuws ? stand.vreemd === false : Boolean(kan.lijst && nu - w.elders >= NA_ELDERS && stand.taak);
+  if (!nieuws && !eigen) return;
+  if (eigen && (w.eigen >= EIGEN_OP_RIJ || w.zonderIets >= ZONDER_VOORTGANG)) return;
+  const tot = Math.max(stand.tot, s.gewektVoor);
   // Komt er nog meer achteraan, neem dat dan mee.
-  if (tot !== s.gezien.tot) {
+  if (nieuws && tot !== s.gezien.tot) {
     s.gezien = { tot, sinds: s.gezien.tot > s.gewektVoor ? s.gezien.sinds : nu };
     if (nu - s.gezien.sinds < LANGST_BUNDELEN) return;
   }
@@ -107,29 +172,42 @@ async function kijk($) {
   // Alle chats op deze computer delen dezelfde grens per uur.
   const gewekt = ((await bewaard($, 'gewekt')) ?? []).filter((op) => nu - op < UUR);
   if (gewekt.length >= perUur || w.bezig || w.onderweg) return;
-  const reden = w.opRij + 1 >= OP_RIJ ? `je werd ${OP_RIJ} keer achter elkaar gewekt zonder dat je gebruiker iets typte. Typt die iets, dan kan het weer`
-    : gewekt.length + 1 >= perUur ? `de grens van ${perUur} keer per uur is bereikt` : null;
+  const reden = eigen && w.eigen + 1 >= EIGEN_OP_RIJ ? `je begon ${EIGEN_OP_RIJ} keer zelf aan werk zonder dat je gebruiker iets typte`
+    : eigen && w.zonderIets + 1 >= ZONDER_VOORTGANG ? `er kwam ${ZONDER_VOORTGANG} keer niets af. Komt er nu wel iets af, dan gaat het gewoon door. Zo niet, zeg dan wat je tegenhoudt`
+      : !eigen && w.opRij + 1 >= OP_RIJ ? `je werd ${OP_RIJ} keer achter elkaar gewekt zonder dat je gebruiker iets typte. Typt die iets, dan kan het weer`
+        : gewekt.length + 1 >= perUur ? `de grens van ${perUur} keer per uur is bereikt` : null;
   await bewaar($, 'gewekt', [...gewekt, nu]);
-  w.opRij += 1;
+  const tel = (n) => {
+    if (!eigen) w.opRij += n;
+    else {
+      w.eigen += n;
+      w.zonderIets += n;
+    }
+  };
+  tel(1);
   s.gewektVoor = tot;
+  for (const n of vragen) s.gewekteVragen.add(n);
   w.bezig = true;
   s.zonderMens = true;
-  const begon = await wekMetNieuws($, WEKTEKST(stand.van.filter((n) => NAAM.test(n))) + (reden ? LAATSTE(reden) : '')).catch(() => false);
+  const begon = await wekMetNieuws($, (nieuws ? WEKTEKST(stand.van.filter((n) => NAAM.test(n))) : WERKTEKST(Number(stand.taak))) + (reden ? LAATSTE(reden) : '')).catch(() => false);
   if (begon) return;
   // Niet begonnen, dus het telt ook niet mee.
   w.bezig = false;
   s.zonderMens = false;
   w.gestopt = true;
-  w.opRij -= 1;
+  tel(-1);
   s.gewektVoor = 0;
+  for (const n of vragen) s.gewekteVragen.delete(n);
   await bewaar($, 'gewekt', gewekt);
 }
 
 // Een andere chat of een andere lobby: alles over de vorige vergeten. Behalve dat er nog geen mens keek: anders haalt
 // een eigenaar je na een gewekte beurt met een foute opdracht uit de lobby, en is de rem eraf.
 export function opnieuw() {
-  s = { ...vers(), zonderMens: s.zonderMens, mensWacht: s.mensWacht };
+  s = { ...vers(), zonderMens: s.zonderMens, mensWacht: s.mensWacht, getypt: s.getypt };
   w.wachtTot = 0;
+  w.klaar = null;
+  w.meer = false;
 }
 
 export const zonderMens = () => s.zonderMens;
@@ -137,6 +215,8 @@ export const zonderMens = () => s.zonderMens;
 // De gebruiker deed zelf iets: vanaf nu mag het wekken weer.
 export function mensDeedIets() {
   w.opRij = 0;
+  w.eigen = 0;
+  w.zonderIets = 0;
   w.gestopt = false;
   s.zonderMens = false;
   s.mensWacht = false;
@@ -172,7 +252,10 @@ export async function bijBericht($, e, verder) {
   w.onderweg += 1;
   try {
     if (vanMens(e)) {
+      s.getypt = await $.clock.now();
       w.opRij = 0;
+      w.eigen = 0;
+      w.zonderIets = 0;
       w.gestopt = false;
       // Loopt er nog een gewekte beurt, dan las Claude dit bericht misschien nog niet.
       if (s.zonderMens && e.turnId) s.mensWacht = true;
@@ -192,6 +275,49 @@ export const beurtBegint = () => {
 export async function beurtKlaar($) {
   w.bezig = false;
   if (s.mensWacht) await mensIsEr($);
+  // Buiten de beurt om: het venster mag de chat niet ophouden.
+  if (!s.zonderMens && w.meer) $.clock.after(300, () => legVoor($).catch(() => {}));
+}
+
+const JA = 'Ja, allemaal';
+const HIER = 'Nee, alleen hier';
+
+// Een ja geldt alleen voor wat de gebruiker zag. Elke taak staat er dus helemaal in, zonder lege regels die iets uit beeld duwen.
+// Samen niet te lang: de rest komt na de volgende beurt.
+const VENSTER = 1200;
+const opEenRegel = (tekst) => tekst.replace(/\s+/g, ' ');
+function pastErin(taken) {
+  let tekens = 0;
+  return taken.slice(0, 8).filter((t, i) => {
+    tekens += t.tekst.length;
+    return i === 0 || tekens <= VENSTER;
+  });
+}
+
+// Zit er een ander in de lobby, dan kan een taak ook van diegene komen. Alleen de gebruiker zelf geeft hem vrij voor al zijn computers,
+// in een venster dat Claude niet kan invullen. Weggeklikt of nee: dan doet alleen deze computer het.
+async function legVoor($) {
+  if (vraagtVrij || s.zonderMens) return;
+  const nu = s;
+  const stand = await wekNieuws($, {});
+  const lijst = pastErin((stand?.vrijgeven ?? []).filter((t) => nu.gevraagd.get(t.nummer) !== t.tekst));
+  if (!lijst.length || nu !== s || s.zonderMens || w.bezig) return;
+  vraagtVrij = true;
+  try {
+    for (const t of lijst) nu.gevraagd.set(t.nummer, t.tekst);
+    const antwoord = await $.ui.ask(`Mogen al je computers dit zelf oppakken, ook als je er niet bij bent?\n${lijst.map((t) => `- ${opEenRegel(t.tekst)}`).join('\n')}`,
+      { header: 'Lobby', options: [JA, HIER] });
+    // Ook bij nee blijft het op deze computer gewoon mogen: hij zag de tekst. Weggeklikt is geen antwoord.
+    if ((antwoord === JA || antwoord === HIER) && nu === s) {
+      await wekNieuws($, { vrij: lijst.map((t) => t.nummer).join(','), ...(antwoord === HIER && { hier: true }), sinds: stand.laatste }).catch(() => {
+        // Het antwoord kwam niet aan. Dan vraagt hij het na de volgende beurt nog eens.
+        for (const t of lijst) nu.gevraagd.delete(t.nummer);
+        $.ui.log('De lobby is even niet bereikbaar. Je antwoord is niet bewaard. Ik vraag het zo nog eens.');
+      });
+    }
+  } finally {
+    vraagtVrij = false;
+  }
 }
 
 // zelfGevraagd: vroeg de gebruiker zelf om deze lobby? Zo niet, dan houdt de tool lobby zijn gewone toestemmingsvraag:
@@ -203,19 +329,30 @@ export async function rem($, e, next, zelfGevraagd) {
     const uit = await next(e);
     return lobbytool && uit.decision === 'ask' && (lobbytool !== 'lobby' || zelfGevraagd) ? { decision: 'allow' } : uit;
   };
+  const weiger = (reason) => ({ decision: 'deny', reason });
+  // Deze drie gelden ook voor een hulp-Claude.
+  if (s.zonderMens && PLANT.test(e.tool)) return weiger(VOORLEGGEN);
+  if (s.zonderMens && w.meer && naarBuiten(e)) return weiger(BUITEN);
+  // Begint hij aan een taak, dan moet die van de gebruiker zijn, en vrij voor deze computer. Een andere stand mag ook niet:
+  // anders zet hij de taak van een andere computer eerst op te doen en pakt hij hem dan.
+  if (s.zonderMens && w.meer && lobbytool === 'noteer' && e.input?.stand !== undefined) {
+    const { mag } = (await wekNieuws($, {})) ?? {};
+    if (!mag?.includes(e.input.nummer)) return weiger(mag ? NIET_DEZE(e.input.nummer, mag) : VOORLEGGEN);
+  }
   // Een hulp-Claude begon in een beurt van de gebruiker, of voor zijn eigen werk.
   if (!s.zonderMens || e.agentId || next.origin.plugin !== 'engine') return gewoon();
-  const weiger = (reason) => ({ decision: 'deny', reason });
   if (lobbytool) {
     const waarom = lobbyWeigert(lobbytool, e.input);
-    return waarom ? weiger(waarom) : gewoon();
+    if (waarom) return weiger(waarom);
+    return gewoon();
   }
   if (MAG_ALTIJD.includes(e.tool) || (e.tool === 'Bash' && e.isReadOnly)) return next(e);
   // Een ja in een keuzevenster telt niet als bericht. Vragen gaat daarom in gewone tekst.
   if (e.tool === 'AskUserQuestion') return weiger(VOORLEGGEN);
   // Werk dat de gebruiker zelf gaf, gaat door, met de gewone toestemmingsvragen.
   const stand = await wekNieuws($, {});
-  return stand?.werk ? next(e) : weiger(VOORLEGGEN);
+  if (stand?.werk) return next(e);
+  return weiger(stand?.mag?.length ? EERST_BEZIG(stand.mag) : VOORLEGGEN);
 }
 
 // Ging de controle zelf mis, dan is het antwoord nee.

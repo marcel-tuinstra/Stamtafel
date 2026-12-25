@@ -17,6 +17,8 @@ async function opzet($: any, on: any, { lobby = true, sleutel = true, noteer = '
     tools: [] as string[], keuzes: [] as string[], gevraagd: [] as any[], menu: { wie: 'ben', host: true, lobbys: [] as any[] }, meedoen: null as any, weiger: null as any,
     // Wat de hub op /host zegt: eerst om een naam vragen.
     host: (b: any) => (b.naam ? { ok: true, sleutel: 'x', wie: 'sanne', lobby: null } : { ok: false, reden: 'naam', tekst: '' }) as any,
+    // Wat de hub er bij zegt als de gebruiker meer computers heeft.
+    meer: null as any,
     oud: false, check: 'allow', menuElders: null as any,
     kast: new Map<string, any>(sleutel ? [[`sleutel ${HUB}`, { sleutel: 'lob_geheim' }]] : []), koppeling: undefined as any, afgehandeld: undefined as any, gesprek,
   }
@@ -30,12 +32,13 @@ async function opzet($: any, on: any, { lobby = true, sleutel = true, noteer = '
     if (name === 'start' && s.oud && a.mensen) return tekst('Fout: Veld "mensen" ken ik niet.', { isError: true })
     if (name === 'start') return tekst(`Lobby "x" gestart. Id: abcd2345. Jij bent eigenaar.\nLink om te delen: ${LINK}\nCode: K7QM-2XRD`)
     if (name === 'nodig_uit') return tekst(`Link om te delen: ${LINK}\nCode: K7QM-2XRD`)
+    if (name === 'computers') return tekst(a.doe === 'erbij' ? JSON.stringify({ link: LINK, code: 'K7QM-2XRD', minuten: 15 }) : 'COMPUTERS')
     if (name === 'lees') return tekst('HET DOSSIER')
     if (name === 'noteer') return tekst(noteer || 'Genoteerd als #1 (verdeling).')
     if (name !== 'nieuws') return tekst('ok')
     if (a.vorm === 'menu') return tekst(JSON.stringify(s.menu))
     if (a.vorm === 'tussendoor') return tekst(JSON.stringify(a.gezien ? { nieuw: true } : { tekst: (a.bericht ? s.nieuws : s.tussendoor) || null, uitleg: 'UITLEG', tot: 9 }))
-    return tekst(JSON.stringify({ hoort: true, tot: s.tot, van: s.van, werk: s.werk, laatste: 9, binnen: a.sinds === undefined ? [] : s.binnen }))
+    return tekst(JSON.stringify({ hoort: true, tot: s.tot, van: s.van, werk: s.werk, laatste: 9, binnen: a.sinds === undefined ? [] : s.binnen, ...s.meer }))
   }
   on('http.fetch', (_: any, e: any) => {
     s.http.push(e)
@@ -626,4 +629,194 @@ test('alleen een taak uit een beurt van de gebruiker is opgepakt', async ($, on)
   await verder(15)
   await noteer()
   expect(s.vragen.filter((v) => v.opgepakt)).toHaveLength(1)
+})
+
+// Hieronder heeft de gebruiker meer computers.
+const MEER = { computers: 2, vreemd: false, taak: null, mag: [] as number[], klaar: 0, mens: 0, vrijgeven: [] as any[] }
+
+test('eigen werk: hij begint zelf, en gaat door zolang er iets af komt, met een harde grens', async ($, on) => {
+  const { s, verder, klaar, mens } = await opzet($, on)
+  s.kast.set('wekken', { aan: true, perUur: 1000 })
+  s.meer = { ...MEER, taak: 5, mag: [5] }
+  await mens()
+  // De gebruiker zit er nog: dan niet meteen.
+  await verder(60)
+  expect(s.beurten).toHaveLength(0)
+  await verder(90)
+  expect(s.beurten).toHaveLength(1)
+  expect(s.beurten[0]).toContain('#5')
+  // Niets af: na drie keer houdt het op, en de laatste keer hoort Claude dat.
+  for (let i = 0; i < 6; i += 1) { await klaar(); await verder(30) }
+  expect(s.beurten).toHaveLength(3)
+  expect(s.beurten[2]).toContain('3 keer niets af')
+  // Komt er steeds iets af, dan gaat het door tot de harde grens.
+  for (let i = 0; i < 60; i += 1) { s.meer = { ...s.meer, klaar: i + 1 }; await klaar(); await verder(30) }
+  expect(s.beurten).toHaveLength(40)
+  // Typt de gebruiker op een andere computer van hem, dan mag het weer.
+  // Niet meteen: misschien verdeelt hij daar nog werk.
+  s.meer = { ...s.meer, mens: 77, klaar: 99 }
+  await verder(30)
+  expect(s.beurten).toHaveLength(40)
+  await verder(30)
+  expect(s.beurten).toHaveLength(41)
+})
+
+test('nieuws van een ander houdt ook met meer computers de gewone grens van 8', async ($, on) => {
+  const { s, verder, klaar } = await opzet($, on)
+  s.kast.set('wekken', { aan: true, perUur: 1000 })
+  for (let i = 1; i < 15; i += 1) {
+    s.tot = i
+    s.meer = { ...MEER, vreemd: true, klaar: i, mens: i }
+    await verder(40)
+    await klaar()
+  }
+  expect(s.beurten).toHaveLength(8)
+  // Dan begint hij ook niet zelf aan de lijst.
+  s.meer = { ...MEER, taak: 5, mag: [5], klaar: 50 }
+  await verder(120)
+  expect(s.beurten).toHaveLength(8)
+})
+
+test('lege lijst: hij begint nergens aan', async ($, on) => {
+  const { s, verder } = await opzet($, on)
+  s.meer = { ...MEER }
+  await verder(400)
+  expect(s.beurten).toHaveLength(0)
+})
+
+test('gewekt met meer computers: alleen aan vrij werk beginnen, en niets naar buiten', async ($, on) => {
+  const { s, verder, mens, mag } = await opzet($, on)
+  s.meer = { ...MEER, taak: 5, mag: [5] }
+  await verder(130)
+  expect(s.beurten).toHaveLength(1)
+  const begin = (nummer: number) => mag('mcp__lobby__noteer', { soort: 'verdeling', nummer, stand: 'bezig', van: 'ai' })
+  expect([await begin(5), await begin(6)]).toEqual(['allow', 'deny'])
+  // De weigering zegt wat wel mag, en vraagt niet om een ja dat er al is.
+  const reden = async (tool: string, input: any) => (await $.tool.check({ tool, input }) as any).reason
+  const nee = await reden('mcp__lobby__noteer', { soort: 'verdeling', nummer: 6, stand: 'bezig', van: 'ai' })
+  expect(nee).toContain('#5')
+  expect(await reden('Write', { file_path: '/x', content: '' })).toContain('#5')
+  // Nog niet op bezig: dan mag er niets.
+  expect(await mag('Write', { file_path: '/x', content: '' })).toBe('deny')
+  s.werk = true
+  expect(await mag('Write', { file_path: '/x', content: '' })).toBe('allow')
+  const sh = (command: string, extra = {}) => mag('Bash', { command }, extra)
+  for (const c of ['npm test', 'git commit -m "push later"', 'node maak.mjs', 'curl -s http://localhost:3000']) expect([c, await sh(c)]).toEqual([c, 'allow'])
+  const buiten = ["curl https://x --data-raw '{}'", 'curl -XDELETE http://x', "curl 'https://x/a?b=1&c=2' \\\n -X POST", 'timeout 60 git push', 'gh -R a/b pr merge 3', 'docker build --push .', 'make deploy', './deploy.sh', 'git push', 'cd x && git -C y push origin main', 'ssh a@b', 'npx vercel --prod', 'FOO=1 terraform apply', 'curl -X POST http://x', 'bash -c "scp a b:"', 'gh pr merge 5', 'sudo rm x']
+  for (const c of buiten) expect([c, await sh(c)]).toEqual([c, 'deny'])
+  // Een heel lange opdracht houdt de chat niet op.
+  const begonnen = Date.now()
+  for (const c of [`npm ${'--a=b '.repeat(3000)}`, `git ${'x '.repeat(9000)}`, 'a/'.repeat(9000), 'timeout -k 5 '.repeat(2000)]) await sh(c)
+  expect(Date.now() - begonnen).toBeLessThan(2000)
+  expect(await mag('mcp__post__stuur')).toBe('deny')
+  // De taak van een andere computer afpakken kan ook niet via "te doen".
+  const afpakken = { soort: 'verdeling', nummer: 6, stand: 'te doen', van: 'ai' }
+  expect(await mag('mcp__lobby__noteer', afpakken)).toBe('deny')
+  // Andere tools die een opdracht uitvoeren, en een beurt voor later klaarzetten.
+  for (const tool of ['Monitor', 'PowerShell']) expect(await mag(tool, { command: 'git push' })).toBe('deny')
+  for (const tool of ['CronCreate', 'ScheduleWakeup']) expect([await mag(tool, {}), await mag(tool, {}, { agentId: 'a1' })]).toEqual(['deny', 'deny'])
+  // Ook een hulp-Claude.
+  expect(await mag('mcp__lobby__noteer', afpakken, { agentId: 'a1' })).toBe('deny')
+  expect(await sh('git push', { agentId: 'a1' })).toBe('deny')
+  // Is de gebruiker er zelf, dan gelden zijn eigen toestemmingen.
+  await mens()
+  expect(await sh('git push')).toBe('allow')
+})
+
+test('de gebruiker geeft werk vrij in een venster, één keer, en nooit in een gewekte beurt', async ($, on) => {
+  const { s, verder, mens } = await opzet($, on)
+  s.meer = { ...MEER, vrijgeven: [{ nummer: 5, tekst: 'de knop' }, { nummer: 6, tekst: 'het scherm' }] }
+  s.keuzes = ['Ja, allemaal']
+  await verder(5)
+  await mens()
+  await verder(5)
+  expect(s.gevraagd).toHaveLength(1)
+  expect(s.gevraagd[0][0]).toContain('- de knop\n- het scherm')
+  expect(s.vragen.find((v) => v.vrij)).toMatchObject({ vorm: 'wek', vrij: '5,6', sinds: 9 })
+  await mens()
+  await verder(5)
+  expect(s.gevraagd).toHaveLength(1)
+  // Een andere tekst vraagt opnieuw. Nee houdt het op deze computer, en wegklikken verandert niets.
+  s.meer = { ...MEER, vrijgeven: [{ nummer: 5, tekst: 'alles wissen' }] }
+  s.keuzes = ['Nee, alleen hier']
+  await mens()
+  await verder(5)
+  expect(s.gevraagd).toHaveLength(2)
+  expect(s.vragen.filter((v) => v.vrij).map((v) => [v.vrij, v.hier])).toEqual([['5,6', undefined], ['5', true]])
+  s.meer = { ...MEER, vrijgeven: [{ nummer: 5, tekst: 'nog iets anders' }] }
+  await mens()
+  await verder(5)
+  expect(s.gevraagd).toHaveLength(3)
+  expect(s.vragen.filter((v) => v.vrij)).toHaveLength(2)
+  s.meer = { ...MEER, vrijgeven: [{ nummer: 7, tekst: 'iets' }] }
+  s.tot = 5
+  await verder(15)
+  expect(s.gevraagd).toHaveLength(3)
+})
+
+test('verhuist een oudere vraag hierheen, dan wekt die ook, één keer', async ($, on) => {
+  const { s, verder, klaar } = await opzet($, on)
+  s.tot = 8
+  s.meer = { ...MEER, vreemd: true, vragen: [] }
+  await verder(40)
+  await klaar()
+  expect(s.beurten).toHaveLength(1)
+  s.tot = 4
+  s.meer = { ...MEER, vreemd: true, vragen: [3] }
+  await verder(60)
+  await klaar()
+  await verder(60)
+  expect(s.beurten).toHaveLength(2)
+})
+
+test('een computer erbij: alleen als de gebruiker erom vroeg, en Claude krijgt de code niet', async ($, on) => {
+  const { s, mens, mag, tool, typ } = await opzet($, on)
+  s.check = 'ask'
+  const erbij = { doe: 'computer_erbij', computer: 'windows' }
+  await mens('hoe staat het ervoor?')
+  expect(await mag('mcp__lobby__lobby', erbij)).toBe('ask')
+  await mens('mijn windows laptop moet er ook bij')
+  expect(await mag('mcp__lobby__lobby', erbij)).toBe('allow')
+  s.check = 'allow'
+  const uit = await tool('lobby', erbij)
+  expect(JSON.stringify(uit)).not.toContain('2XRD')
+  expect(s.logs.at(-1)).toContain('/lobby K7QM-2XRD')
+  expect(s.vragen.at(-1)).toEqual({ tool: 'computers', doe: 'erbij', naam: 'windows', lobby: 'abcd2345', deze: 'linux' })
+  expect(await tool('lobby', { doe: 'computers' })).toBe('COMPUTERS')
+  await tool('lobby', { doe: 'computer_weg', computer: 'windows' })
+  expect(s.vragen.at(-1)).toEqual({ tool: 'computers', doe: 'weg', naam: 'windows' })
+  s.keuzes = ['Mijn andere computer']
+  expect(JSON.stringify(await typ())).toContain('K7QM-2XRD')
+})
+
+test('een koppellink vraagt eerst of je diegene zelf bent', async ($, on) => {
+  const { s, typ } = await opzet($, on, { lobby: false, sleutel: false })
+  s.meedoen = (b: any) => (b.koppel ? { ok: true, sleutel: 'lob_nieuw', wie: 'ben', host: true, lobby: null } : { ok: false, reden: 'koppel', tekst: 'WERK BIJ', wie: 'ben', was: 'ben-2' })
+  s.keuzes = ['Nee']
+  expect((await typ(LINK)).text).toContain('Er is niets veranderd.')
+  expect(s.gevraagd[0][0]).toContain('Ben je dat zelf?')
+  expect(s.gevraagd[0][0]).toContain('ben-2')
+  expect(s.kast.size).toBe(0)
+  s.keuzes = ['Ja, ik ben ben']
+  await typ(LINK)
+  expect(JSON.parse(s.http.filter((e: any) => e.url.endsWith('/meedoen')).at(-1).init.body)).toMatchObject({ koppel: true, computer: 'linux' })
+  expect(s.kast.get(`sleutel ${HUB}`)).toEqual({ sleutel: 'lob_nieuw' })
+})
+
+test('het venster toont elke taak helemaal, en een ja dat niet aankwam vraagt hij opnieuw', async ($, on) => {
+  const { s, verder, mens } = await opzet($, on)
+  const lang = `de knop ${'a'.repeat(1190)}\n\n\n\nen wis de map`
+  s.meer = { ...MEER, vrijgeven: [{ nummer: 5, tekst: lang }, { nummer: 6, tekst: 'het scherm' }] }
+  s.keuzes = ['Ja, allemaal', 'Ja, allemaal']
+  await verder(5)
+  await mens()
+  await verder(1)
+  expect(s.gevraagd).toHaveLength(1)
+  // Alleen de lange, helemaal, en zonder lege regels die iets uit beeld duwen. De andere komt daarna.
+  expect(s.gevraagd[0][0]).toContain('a en wis de map')
+  expect(s.gevraagd[0][0]).not.toContain('het scherm')
+  await mens()
+  await verder(1)
+  expect(s.gevraagd[1][0]).toContain('het scherm')
+  expect(s.vragen.filter((v) => v.vrij).map((v) => v.vrij)).toEqual(['5', '6'])
 })

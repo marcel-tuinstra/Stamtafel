@@ -1,0 +1,150 @@
+// Eén persoon met meer computers. Rechten en besluiten horen bij de persoon, taken en wakker worden bij de computer.
+// Welke computers van iemand zijn, zegt alleen de sleutel (zie koppelen.mjs). Een naam, adres of IP bewijst niets.
+import { naamVan } from './namen.mjs';
+
+const DAG = 24 * 60 * 60 * 1000;
+
+// Een computer die een maand niets deed, telt niet meer mee.
+export const computersVan = ({ db, nu, email }) => db.prepare(`SELECT s.id, c.naam FROM sleutels s LEFT JOIN computers c ON c.id = s.id
+  WHERE s.wie = ? AND s.ingetrokken_op IS NULL AND coalesce(s.laatst_gebruikt_op, s.gemaakt_op) > ? ORDER BY s.gemaakt_op, s.rowid`)
+  .all(email, nu - 30 * DAG).map((c, i) => ({ id: c.id, naam: c.naam ?? `computer-${i + 1}` }));
+
+export const heeftMeer = (ctx) => computersVan(ctx).length > 1;
+
+// Een eigen naam per computer. Is die bij deze persoon al in gebruik, dan komt er een nummer achter.
+export function noemComputer({ db, nu, email }, id, gevraagd) {
+  const basis = naamVan(gevraagd).slice(0, 24).replace(/-$/, '') || 'computer';
+  const bezet = new Set(db.prepare('SELECT c.naam FROM computers c JOIN sleutels s ON s.id = c.id WHERE s.wie = ? AND c.id <> ? AND s.ingetrokken_op IS NULL')
+    .all(email, id).map((c) => c.naam));
+  let naam = basis;
+  for (let n = 2; bezet.has(naam); n += 1) naam = `${basis}-${n}`;
+  db.prepare('INSERT INTO computers (id, naam, op) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET naam = excluded.naam').run(id, naam, nu);
+  return naam;
+}
+
+// --- Wie is er met een taak bezig, en wie mag hem oppakken?
+// werk.bij: de computer waar de tekst vandaan komt of waar de gebruiker hem goedkeurde. werk.bezig: de computer die hem doet.
+// werk.vrij: 1 = elke computer van de gebruiker mag hem oppakken, 2 = alleen de computer in bij. werk.tot: bij en vrij golden voor de tekst tot dat bericht. Is de tekst
+// daarna anders, dan gelden ze niet meer, ook als een oudere hub hem wijzigde. eigen_werk: de gebruiker nam de taak zelf aan (zie wekken.mjs).
+
+const rijVan = ({ db }, lobbyId, nummer) => db.prepare('SELECT * FROM werk WHERE lobby_id = ? AND nummer = ?').get(lobbyId, nummer);
+
+const zet = ({ db }, lobbyId, nummer, { bij = null, bezig = null, vrij = 0, tot = 0, klaar_op = null }) =>
+  db.prepare('INSERT OR REPLACE INTO werk (lobby_id, nummer, bij, bezig, vrij, tot, klaar_op) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(lobbyId, nummer, bij, bezig, vrij, tot, klaar_op);
+
+const laatsteId = ({ db }) => db.prepare('SELECT coalesce(max(id), 0) AS id FROM gebeurtenissen').get().id;
+
+// Deze computer begint eraan. Een andere computer van dezelfde persoon die er al mee bezig is, gaat voor.
+// In dezelfde transactie als het opschrijven, dus twee computers krijgen nooit dezelfde taak.
+export function pakTaak(ctx, lobbyId, nummer, fout) {
+  const rij = rijVan(ctx, lobbyId, nummer);
+  const computers = computersVan(ctx);
+  const ander = rij?.bezig !== ctx.computerId && computers.find((c) => c.id === rij?.bezig);
+  if (ander) fout(`Je andere computer (${ander.naam}) is al bezig met #${nummer}. Pak iets anders. Wil je gebruiker het toch hier, zet het dan eerst op te doen.`);
+  zet(ctx, lobbyId, nummer, { ...rij, bezig: ctx.computerId });
+  return computers.length > 1 && rij?.bezig !== ctx.computerId;
+}
+
+// Na elke wijziging van een taak. inhoud: de tekst of de persoon is anders. Wat iemand vrijgaf, gold voor de oude tekst.
+export function volgTaak(ctx, lobbyId, nummer, { wie, stand, inhoud }) {
+  const rij = rijVan(ctx, lobbyId, nummer) ?? {};
+  const ik = wie === ctx.email;
+  // Ging de taak naar een ander, dan is de computer van de vorige er niet meer mee bezig.
+  if (rij.bezig && !ctx.db.prepare('SELECT 1 FROM sleutels WHERE id = ? AND wie = ?').get(rij.bezig, wie)) rij.bezig = null;
+  const nam = Boolean(ctx.db.prepare('SELECT 1 FROM eigen_werk WHERE lobby_id = ? AND nummer = ?').get(lobbyId, nummer));
+  zet(ctx, lobbyId, nummer, {
+    ...rij,
+    // Bij welke computer hij hoort, blijkt pas als de gebruiker hem aanneemt (neemAan). In een gewekte beurt gebeurt dat niet.
+    ...((inhoud || !ik) && { bij: null, vrij: 0 }),
+    ...(stand === 'te doen' && { bezig: null }),
+    // Meteen klaar gemeld, zonder eerst bezig: dan deed deze computer het.
+    ...(stand === 'klaar' && ik && !rij.bezig && { bezig: ctx.computerId }),
+    // Alleen werk dat de gebruiker zelf aannam, telt als voortgang, en één keer.
+    ...(stand === 'klaar' && ik && nam && !rij.klaar_op && { klaar_op: ctx.nu }),
+  });
+}
+
+// Zit er niemand anders in de lobby, en zat er ook nooit iemand? Dan kan een taak ook niet van een ander komen.
+const alleen = ({ db, email }, lobbyId) => !db.prepare(`SELECT 1 FROM deelnemers WHERE lobby_id = :lobby AND email <> :email
+  UNION ALL SELECT 1 FROM gebeurtenissen WHERE lobby_id = :lobby AND door <> :email LIMIT 1`).get({ lobby: lobbyId, email });
+
+// De gebruiker nam deze taak aan op deze computer.
+export function neemAan(ctx, lobbyId, nummer) {
+  const rij = rijVan(ctx, lobbyId, nummer) ?? {};
+  // Een ja van eerder blijft alleen staan als de tekst nog dezelfde is.
+  const { geldig } = ctx.db.prepare(`SELECT ${GELDIG} AS geldig FROM werk w WHERE lobby_id = ? AND nummer = ?`).get(lobbyId, nummer) ?? {};
+  const ja = geldig && (rij.vrij === 1 || rij.bij === ctx.computerId) ? rij.vrij : 0;
+  zet(ctx, lobbyId, nummer, { ...rij, bij: ctx.computerId, vrij: alleen(ctx, lobbyId) ? 1 : ja, tot: laatsteId(ctx) });
+}
+
+// De inhoud van een taak staat in een bericht dat nieuw is of met "gewijzigd: " begint. De stand staat vóór de vrije tekst,
+// dus dat is niet na te maken (zie noteer in opslag.mjs).
+export const INHOUD = (g) => `(${g}.tekst LIKE 'gewijzigd: %' OR NOT EXISTS (SELECT 1 FROM gebeurtenissen e0
+  WHERE e0.lobby_id = ${g}.lobby_id AND e0.nummer = ${g}.nummer AND e0.id < ${g}.id))`;
+
+const EIGEN_OPEN = `FROM regels r JOIN eigen_werk o ON o.lobby_id = r.lobby_id AND o.nummer = r.nummer AND o.email = r.wie
+  JOIN werk w ON w.lobby_id = r.lobby_id AND w.nummer = r.nummer
+  WHERE r.lobby_id = :lobby AND r.wie = :email AND r.soort = 'verdeling' AND r.vervallen = 0 AND r.stand <> 'klaar'`;
+
+// Kwam er na het ja nog een andere tekst, dan geldt het niet meer.
+const GELDIG = `NOT EXISTS (SELECT 1 FROM gebeurtenissen g WHERE g.lobby_id = w.lobby_id AND g.nummer = w.nummer AND g.id > w.tot AND ${INHOUD('g')})`;
+const VRIJ = `CASE WHEN ${GELDIG} THEN w.vrij ELSE 0 END`;
+const BIJ = `CASE WHEN ${GELDIG} THEN w.bij END`;
+
+// Taken die nog op een ja van de gebruiker wachten voordat zijn andere computers eraan mogen. Op de computer waar hij ze gaf,
+// of waar een taak nu bezig is zonder dat het daar mag. Weten we niet meer waar hij hem gaf, dan op allebei.
+export const nogVrijTeGeven = (ctx, lobbyId) => (heeftMeer(ctx) ? ctx.db.prepare(`SELECT r.nummer, r.tekst ${EIGEN_OPEN}
+  AND ((${VRIJ} = 0 AND r.stand = 'te doen' AND coalesce(${BIJ}, :computer) = :computer) OR (${VRIJ} <> 1 AND w.bezig = :computer AND coalesce(${BIJ}, '') <> :computer)) ORDER BY r.nummer LIMIT 20`)
+  .all({ lobby: lobbyId, email: ctx.email, computer: ctx.computerId }) : []);
+
+// De gebruiker zei ja, in een venster van de plugin zelf. tot: het laatste bericht toen hij de tekst zag.
+// Veranderde er daarna iets aan een taak, dan geldt het ja daar niet voor. hier: alleen deze computer mag het.
+export function geefVrij(ctx, lobbyId, nummers, tot, hier = false) {
+  const mag = new Set(nogVrijTeGeven(ctx, lobbyId).map((r) => r.nummer));
+  for (const nummer of nummers.filter((n) => mag.has(n))) {
+    ctx.db.prepare(`UPDATE werk SET vrij = :vrij, bij = :computer, tot = :tot WHERE lobby_id = :lobby AND nummer = :nummer AND NOT EXISTS (
+      SELECT 1 FROM gebeurtenissen g WHERE g.lobby_id = :lobby AND g.nummer = :nummer AND g.id > :tot AND ${INHOUD('g')})`)
+      .run({ lobby: lobbyId, nummer, tot, vrij: hier ? 2 : 1, computer: ctx.computerId });
+  }
+}
+
+// Wat deze computer nu zelf mag doen: eerst waar hij al aan begon, dan wat vrij is. Wacht een taak op antwoord, dan slaan we hem over.
+export function magDoen(ctx, lobbyId) {
+  const ids = new Set(computersVan(ctx).map((c) => c.id));
+  const rijen = ctx.db.prepare(`SELECT r.nummer, ${BIJ} AS bij, w.bezig, ${VRIJ} AS vrij, EXISTS (SELECT 1 FROM regels v WHERE v.lobby_id = r.lobby_id AND v.soort = 'vraag'
+      AND v.vraag_nummer = r.nummer AND v.gemaakt_door = r.wie AND v.status = 'open' AND v.aanname = 0 AND v.vervallen = 0) AS wacht
+    ${EIGEN_OPEN} ORDER BY r.nummer`).all({ lobby: lobbyId, email: ctx.email });
+  const mij = rijen.filter((r) => r.bezig === ctx.computerId && (r.vrij === 1 || r.bij === ctx.computerId));
+  const los = rijen.filter((r) => (r.vrij === 1 || (r.vrij === 2 && r.bij === ctx.computerId)) && !ids.has(r.bezig));
+  const nummers = (lijst) => lijst.filter((r) => !r.wacht).map((r) => r.nummer);
+  return { bezig: mij.map((r) => r.nummer), verder: nummers(mij), los: nummers(los), open: rijen.length };
+}
+
+// Hoeveel eigen taken maakte deze computer af? Werk van een andere computer is geen voortgang van deze.
+export const aantalKlaar = ({ db, email, computerId }, lobbyId) => db.prepare(`SELECT count(*) AS n FROM werk w JOIN regels r ON r.lobby_id = w.lobby_id AND r.nummer = w.nummer
+  WHERE w.lobby_id = ? AND r.wie = ? AND w.bezig = ? AND w.klaar_op IS NOT NULL`).get(lobbyId, email, computerId).n;
+
+// Een taak kan blijven hangen op een eigen computer die uit staat.
+export const vastgelopen = (ctx, lobbyId) => ctx.db.prepare(`SELECT r.nummer, coalesce(c.naam, 'een andere computer') AS naam, s.laatst_gebruikt_op AS op
+  FROM regels r JOIN werk w ON w.lobby_id = r.lobby_id AND w.nummer = r.nummer JOIN sleutels s ON s.id = w.bezig AND s.wie = r.wie AND s.ingetrokken_op IS NULL
+  LEFT JOIN computers c ON c.id = s.id WHERE r.lobby_id = ? AND r.wie = ? AND r.vervallen = 0 AND r.stand = 'bezig' AND w.bezig <> ? AND s.laatst_gebruikt_op < ?
+  ORDER BY r.nummer LIMIT 5`).all(lobbyId, ctx.email, ctx.computerId, ctx.nu - DAG / 24);
+
+// Welke computer doet welke taak? Alleen van wie zijn computers koppelde.
+export const waarBezig = (db, lobbyId) => new Map(db.prepare(`SELECT w.nummer, c.naam FROM werk w JOIN computers c ON c.id = w.bezig
+  JOIN sleutels s ON s.id = c.id AND s.ingetrokken_op IS NULL WHERE w.lobby_id = ?`).all(lobbyId).map((r) => [r.nummer, r.naam]));
+
+// Van wie las de AI op deze computer iets, sinds zijn gebruiker daar voor het laatst typte? Wat hij daarna in de lobby zet,
+// kan daar vandaan komen. Een andere computer van dezelfde persoon hoort dat erbij, ook als het via een derde ging.
+export function invloedVan({ db, email, computerId }, lobbyId) {
+  return db.prepare(`WITH plek AS (
+      SELECT coalesce((SELECT mens_id FROM wekplekken WHERE email = :email AND lobby_id = :lobby AND computer_id = :computer), 0) AS mens,
+        (SELECT max(k.laatste_id) FROM gelezen k WHERE k.email = :email AND k.computer_id = :computer AND k.lobby_id = :lobby) AS gelezen)
+    SELECT DISTINCT wie FROM (
+      SELECT g.door AS wie FROM gebeurtenissen g, plek WHERE g.lobby_id = :lobby AND g.id > plek.mens AND g.id <= plek.gelezen AND g.door <> :email
+        AND g.soort IN ('vraag', 'antwoord', 'doel', 'verdeling', 'afspraak', 'besluit')
+      UNION SELECT v.wie FROM via v JOIN gebeurtenissen g ON g.id = v.gebeurtenis_id, plek
+        WHERE v.lobby_id = :lobby AND g.door = :email AND g.computer_id <> :computer AND g.id > plek.mens AND g.id <= plek.gelezen)
+    WHERE wie <> :email ORDER BY wie LIMIT 5`).all({ email, computer: computerId, lobby: lobbyId }).map((r) => r.wie);
+}

@@ -3,6 +3,7 @@ import { createHash, randomInt } from 'node:crypto';
 import { hoortErbij, moetAdres, noemtAdres } from './adresboek.mjs';
 import { GRENS_TEKST } from './grenzen.mjs';
 import { maakBestaat } from './hernoemen.mjs';
+import { koppelVan, lobbyVan, neemAf, rondAf, zitVol } from './koppelen.mjs';
 import { BEZETTE_NAMEN, isZin, naamVan, normaalEmail, willekeurig } from './namen.mjs';
 import { geldigeLink, komtBinnen, lobbyVol, nieuweLink, toonCode, transactie, trekLinksIn } from './opslag.mjs';
 
@@ -25,6 +26,9 @@ const NIET_GELUKT = {
   naam: [200, 'Onder welke naam doe je mee?'],
   // Ook geen fout: de eigenaar wacht op iemand van zijn lijst.
   email: [200, 'Met welk e-mailadres ben je uitgenodigd?'],
+  // Een link voor nog een computer van dezelfde persoon. De plugin vraagt eerst of dat klopt. Een oude plugin toont deze zin.
+  koppel: [200, 'Met deze link hoort deze computer bij iemand die al meedoet. Werk eerst de lobby in Claude bij, en gebruik de link dan opnieuw.'],
+  computers_vol: [410, 'Bij deze persoon horen al te veel computers. Haal er eerst een weg.'],
 };
 
 // Dezelfde zinnen op de pagina en in de chat. Nooit de naam van een lobby.
@@ -81,8 +85,25 @@ export function maakSleutels(db, { klok = Date.now } = {}) {
   // Hosten hoort bij de persoon, dus bij al zijn computers.
   const maakHost = (wie) => db.prepare('UPDATE sleutels SET host = 1 WHERE wie = ?').run(wie);
 
+  function koppelComputer({ link, houder, erbij, koppel, computer, nee }) {
+    const { wie } = link;
+    if (houder?.wie !== wie) {
+      if (koppel !== true) return { ...nee('koppel'), wie, ...(houder && { was: houder.wie }) };
+      if (zitVol(db, wie)) return nee('computers_vol');
+      // Starten mag hij hier alleen als hij dat op zijn andere computer ook mocht.
+      const host = Boolean(db.prepare('SELECT 1 FROM sleutels WHERE wie = ? AND host = 1').get(wie));
+      const nieuw = houder ? null : nieuweSleutel(wie, host);
+      rondAf({ db, nu: klok(), wie, id: nieuw?.id ?? houder.id }, erbij, houder?.wie, computer);
+      if (host) maakHost(wie);
+      db.prepare('UPDATE links SET gebruikt = gebruikt + 1 WHERE code = ?').run(link.code);
+      return { ok: true, ...(nieuw && { sleutel: nieuw.sleutel }), wie, host, lobby: lobbyVan(db, wie, erbij) };
+    }
+    return { ok: true, wie, host: houder.host, lobby: lobbyVan(db, wie, erbij) };
+  }
+
   // email: niet meegestuurd is een oude plugin of een weggeklikte vraag, null is nog niet gevraagd, leeg is liever niet.
-  function wissel({ code, sleutel, naam, email, magErbij }) {
+  // koppel: de gebruiker zei dat deze computer ook van hem is. computer: hoe die heet, als de link dat niet zegt.
+  function wissel({ code, sleutel, naam, email, magErbij, koppel, computer }) {
     const link = zoekLink(code);
     const reden = waaromNiet(link);
     const nee = (waarom) => ({ ok: false, reden: waarom, max: link?.max });
@@ -96,6 +117,8 @@ export function maakSleutels(db, { klok = Date.now } = {}) {
     const alBinnen = Boolean(houder && (!link.wie || link.wie === houder.wie)
       && (link.lobby_id ? deelname?.status === 'actief' : houder.host));
     if (reden && !alBinnen) return nee(reden);
+    const erbij = koppelVan(db, link.code);
+    if (erbij) return koppelComputer({ link, houder, erbij, koppel, computer, nee });
     if (link.lobby_id && !deelname && lobbyVol(db, link.lobby_id)) return nee('lobby_vol');
     // Een persoonlijke link komt van de beheerder: daar gelden de grenzen niet voor.
     if (!houder && !link.wie) {
@@ -155,20 +178,16 @@ export function maakSleutels(db, { klok = Date.now } = {}) {
 
     geef: ({ wie, host = false }) => transactie(db, () => nieuweSleutel(wie, host)),
 
-    lijst: () => db.prepare('SELECT * FROM sleutels ORDER BY gemaakt_op, rowid').all().map((rij) => ({
+    lijst: () => db.prepare('SELECT s.*, c.naam AS computer FROM sleutels s LEFT JOIN computers c ON c.id = s.id ORDER BY s.gemaakt_op, s.rowid').all().map((rij) => ({
       id: rij.id,
       wie: rij.wie,
+      computer: rij.computer,
       host: rij.host === 1,
       status: rij.ingetrokken_op === null ? 'geldig' : 'ingetrokken',
       laatstGebruiktOp: rij.laatst_gebruikt_op,
     })),
 
     // Ook de links van zijn lobby's, anders is die computer met dezelfde link zo weer binnen.
-    trekIn: (id) => transactie(db, () => {
-      const rij = db.prepare('UPDATE sleutels SET ingetrokken_op = ? WHERE id = ? AND ingetrokken_op IS NULL RETURNING wie').get(klok(), String(id));
-      if (!rij) return false;
-      for (const l of db.prepare("SELECT lobby_id FROM deelnemers WHERE email = ? AND status = 'actief'").all(rij.wie)) trekLinksIn(db, klok(), l.lobby_id);
-      return true;
-    }),
+    trekIn: (id) => transactie(db, () => Boolean(neemAf(db, klok(), String(id), true))),
   };
 }

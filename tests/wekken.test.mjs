@@ -111,26 +111,25 @@ test('voortgang staat in het dossier en het nieuws, met wie en hoe lang geleden'
   assert.match(await h.mis(sanne, 'noteer', { soort: 'aanname', tekst: 'x', van: 'ai', voortgang: 'y' }), /voortgang/);
 });
 
-test('precies één sessie per persoon en lobby', async (t) => {
+test('precies één sessie per computer en lobby', async (t) => {
   const { h, lobby, wek, doe } = await opzet(t);
   const niets = async (wie, sessie) => {
     const { laatste, binnen, ...rest } = await wek(wie, sessie);
     assert.deepEqual(rest, { hoort: false, tot: 0, van: [], werk: false });
   };
   await niets(ben, 'ben-2');
-  // Koppelen in een andere sessie, ook op een andere computer, neemt het over.
-  const laptop2 = { ...ben, kenmerk: 'b'.repeat(32) };
-  assert.equal((await wek(laptop2, 'ben-2', { koppel: true })).hoort, true);
+  // Koppelen in een andere sessie neemt het over.
+  assert.equal((await wek(ben, 'ben-2', { koppel: true })).hoort, true);
   await doe(sanne, 'vraag', { tekst: 'met btw?', van: 'persoon', voor: ben.email });
   await niets(ben, 'ben-1');
-  assert.deepEqual((await wek(laptop2, 'ben-2')).van, [sanne.email]);
+  assert.deepEqual((await wek(ben, 'ben-2')).van, [sanne.email]);
   // Wie er niet bij hoort, kan zich ook niet melden.
   assert.match((await h.mis(persoon('eva'), 'nieuws', { vorm: 'wek', sessie: 'x', lobby })), /geen toegang/);
   // Weg uit de lobby of een gesloten lobby: niets meer.
   await doe(ben, 'nodig_uit', { wie: sanne.email, rol: 'geen' });
   assert.match(await h.mis(sanne, 'nieuws', { lobby, vorm: 'wek', sessie: 'sanne-1' }), /geen toegang/);
   await doe(ben, 'sluit', {});
-  assert.equal((await wek(laptop2, 'ben-2')).hoort, false);
+  assert.equal((await wek(ben, 'ben-2')).hoort, false);
 });
 
 // Ben zit in drie chats: "ben-1", "ben-2" en "ben-3".

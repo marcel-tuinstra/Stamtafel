@@ -73,7 +73,7 @@ function beheer(instellingen, { doe, wat }) {
       if (!lijst.length) console.log('Nog niemand.');
       for (const s of lijst) {
         const laatst = s.laatstGebruiktOp === null ? '-' : datumTijd(s.laatstGebruiktOp);
-        console.log([s.id, s.wie, laatst, s.status].join('  '));
+        console.log([s.id, s.wie, laatst, s.status, s.computer].filter(Boolean).join('  '));
       }
     } else {
       if (!sleutels.trekIn(wat)) throw new Error(`Er is geen geldige sleutel met id ${wat}.`);
