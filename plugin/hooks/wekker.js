@@ -1,8 +1,8 @@
 // Maakt een stilstaande Claude wakker als er in de lobby iets voor zijn gebruiker is of zijn werk raakt,
 // en houdt tegen wat zo'n beurt niet mag. Alleen in een chat die bij een lobby hoort.
-import { gaatNaarBuiten } from './buiten.js';
+import { gaatNaarBuiten, raaktPlugins } from './buiten.js';
 import { PER_UUR, wekMetNieuws, wekNieuws } from './chat.js';
-import { bewaar, bewaard, HubWeg } from './hub.js';
+import { alleBewaard, bewaar, bewaard, HubWeg, wis } from './hub.js';
 
 const KIJK = 5_000;
 const HUB_WEG = 60_000;
@@ -93,6 +93,7 @@ const w = {
   wachtTot: 0,
   gemeld: 0, // wanneer de hub voor het laatst hoorde dat deze chat er nog is
   gestopt: false, // na Esc begint er niets tot de gebruiker weer iets typt
+  geklopt: 0, // wanneer andere chats voor het laatst hoorden dat hier werk loopt zonder gebruiker
   onderweg: 0, // een bericht dat al verstuurd is, maar waarvan de beurt nog niet begon
 };
 
@@ -122,8 +123,27 @@ function onthoudStand(stand, nu) {
   }
 }
 
+// Zo kan elke chat op deze computer zien dat er werk loopt zonder dat er iemand bij is. Dan wordt de plugin niet bijgewerkt.
+const ONBEMAND = 'onbemand ';
+async function klop($, nu) {
+  if (!w.bezig || !s.zonderMens || (w.geklopt && nu - w.geklopt < LEVEN)) return;
+  w.geklopt = nu;
+  await bewaar($, ONBEMAND + await $.session.id(), nu);
+}
+
+export async function onbemandWerk($) {
+  const nu = await $.clock.now();
+  let loopt = false;
+  for (const [sessie, op] of await alleBewaard($, ONBEMAND)) {
+    if (nu - op > 3 * LEVEN) await wis($, ONBEMAND + sessie);
+    else loopt = true;
+  }
+  return loopt;
+}
+
 async function kijk($) {
   const nu = await $.clock.now();
+  await klop($, nu);
   if (nu < w.wachtTot) return;
   const druk = w.bezig || w.onderweg > 0;
   // Tijdens een beurt wekt hij niet, maar de hub moet wel weten dat deze chat er nog is.
@@ -132,11 +152,11 @@ async function kijk($) {
   const { aan, perUur } = await instelling($);
   // Wordt deze chat nu toch niet wakker, dan neemt hij de plek van een andere chat ook niet over.
   const kan = {
-    ...(aan && !w.gestopt && w.opRij < OP_RIJ ? {} : { kan: false }),
+    ...(aan && !w.gestopt && !dicht() && w.opRij < OP_RIJ ? {} : { kan: false }),
     // Zit de gebruiker hier nog, of kwam er niets meer af, dan is het werk van de lijst voor een andere computer.
     ...(w.meer && {
-      kan: aan && !w.gestopt && !vraagtVrij && w.opRij < OP_RIJ,
-      lijst: !druk && !vraagtVrij && nu - s.getypt >= NA_TYPEN && nu - w.elders >= NA_ELDERS && w.eigen < EIGEN_OP_RIJ && w.zonderIets < ZONDER_VOORTGANG,
+      kan: aan && !w.gestopt && !dicht() && w.opRij < OP_RIJ,
+      lijst: !druk && !dicht() && nu - s.getypt >= NA_TYPEN && nu - w.elders >= NA_ELDERS && w.eigen < EIGEN_OP_RIJ && w.zonderIets < ZONDER_VOORTGANG,
     }),
   };
   if (druk) {
@@ -150,7 +170,7 @@ async function kijk($) {
   for (const wie of stand.binnen.filter((n) => NAAM.test(n))) $.ui.log(`${wie} doet nu mee in de lobby.`);
   s.sinds = stand.laatste;
 
-  if (kan.kan === false || vraagtVrij) return;
+  if (kan.kan === false || dicht()) return;
   // Een vraag kan ook van een andere eigen computer komen die uitging. Die is ouder dan het laatste nieuws hier.
   const vragen = (stand.vragen ?? []).filter((n) => !s.gewekteVragen.has(n));
   const nieuws = stand.tot > s.gewektVoor || vragen.length > 0;
@@ -171,7 +191,10 @@ async function kijk($) {
 
   // Alle chats op deze computer delen dezelfde grens per uur.
   const gewekt = ((await bewaard($, 'gewekt')) ?? []).filter((op) => nu - op < UUR);
-  if (gewekt.length >= perUur || w.bezig || w.onderweg) return;
+  if (gewekt.length >= perUur || w.bezig || w.onderweg || dicht()) return;
+  // Meteen: anders begint het bijwerken er net tussendoor.
+  w.bezig = true;
+  s.zonderMens = true;
   const reden = eigen && w.eigen + 1 >= EIGEN_OP_RIJ ? `je begon ${EIGEN_OP_RIJ} keer zelf aan werk zonder dat je gebruiker iets typte`
     : eigen && w.zonderIets + 1 >= ZONDER_VOORTGANG ? `er kwam ${ZONDER_VOORTGANG} keer niets af. Komt er nu wel iets af, dan gaat het gewoon door. Zo niet, zeg dan wat je tegenhoudt`
       : !eigen && w.opRij + 1 >= OP_RIJ ? `je werd ${OP_RIJ} keer achter elkaar gewekt zonder dat je gebruiker iets typte. Typt die iets, dan kan het weer`
@@ -187,8 +210,8 @@ async function kijk($) {
   tel(1);
   s.gewektVoor = tot;
   for (const n of vragen) s.gewekteVragen.add(n);
-  w.bezig = true;
-  s.zonderMens = true;
+  w.geklopt = 0;
+  await klop($, nu);
   const begon = await wekMetNieuws($, (nieuws ? WEKTEKST(stand.van.filter((n) => NAAM.test(n))) : WERKTEKST(Number(stand.taak))) + (reden ? LAATSTE(reden) : '')).catch(() => false);
   if (begon) return;
   // Niet begonnen, dus het telt ook niet mee.
@@ -211,6 +234,24 @@ export function opnieuw() {
 }
 
 export const zonderMens = () => s.zonderMens;
+
+// Bij het bijwerken herlaadt de plugin en begint alles hier op nul. Wat de grenzen bewaakt, gaat daarom mee.
+export const bewaarStand = () => ({
+  zonderMens: s.zonderMens, getypt: s.getypt, opRij: w.opRij, eigen: w.eigen, zonderIets: w.zonderIets, klaar: w.klaar, mens: w.mens, elders: w.elders,
+});
+export function zetStand({ zonderMens: zonder, getypt, ...rest }) {
+  s.zonderMens ||= Boolean(zonder);
+  s.getypt = Math.max(s.getypt, getypt ?? 0);
+  for (const veld of ['opRij', 'eigen', 'zonderIets', 'klaar', 'mens', 'elders']) if (rest[veld] !== undefined) w[veld] = rest[veld];
+}
+
+// Het bijwerken (bijwerken.js). bezig: het loopt, en dan begint hier niets anders. venster: er staat alleen een vraag over open, of die komt eraan.
+export const bijwerking = { bezig: false, venster: 0 };
+const dicht = () => vraagtVrij || bijwerking.bezig;
+// Er loopt geen beurt.
+export const stil = () => !w.bezig && !w.onderweg && !vraagtVrij;
+// Er kan een venster bij: geen beurt, geen ander venster, en de gebruiker was de laatste die iets deed.
+export const magVenster = () => stil() && !bijwerking.bezig && !bijwerking.venster && !s.zonderMens;
 
 // De gebruiker deed zelf iets: vanaf nu mag het wekken weer.
 export function mensDeedIets() {
@@ -275,6 +316,11 @@ export const beurtBegint = () => {
 export async function beurtKlaar($) {
   w.bezig = false;
   if (s.mensWacht) await mensIsEr($);
+  // Tussen twee gewekte beurten door blijft het staan: het werk is dan niet klaar. Komt er niets meer, dan verloopt het vanzelf.
+  if (w.geklopt && !s.zonderMens) {
+    w.geklopt = 0;
+    await wis($, ONBEMAND + await $.session.id()).catch(() => {});
+  }
   // Buiten de beurt om: het venster mag de chat niet ophouden.
   if (!s.zonderMens && w.meer) $.clock.after(300, () => legVoor($).catch(() => {}));
 }
@@ -311,14 +357,20 @@ async function legVoor($) {
   while (await vraagVrij($));
 }
 
+// Stond er een ander venster in de weg, dan komt dit er alsnog.
+export function naVenster($) {
+  if (!s.zonderMens && w.meer) $.clock.after(300, () => legVoor($).catch(() => {}));
+}
+
 // Zei de gebruiker iets, en ligt er nog meer?
 async function vraagVrij($) {
-  if (vraagtVrij || s.zonderMens) return false;
+  const kan = () => !vraagtVrij && !bijwerking.bezig && !bijwerking.venster && !s.zonderMens;
+  if (!kan()) return false;
   const nu = s;
   const stand = await wekNieuws($, {});
   const open = (stand?.vrijgeven ?? []).filter((t) => nu.gevraagd.get(t.nummer) !== t.tekst);
   const lijst = pastErin(open);
-  if (!lijst.length || nu !== s || s.zonderMens || w.bezig) return false;
+  if (!lijst.length || nu !== s || !kan() || w.bezig) return false;
   vraagtVrij = true;
   try {
     for (const t of lijst) nu.gevraagd.set(t.nummer, t.tekst);
@@ -356,7 +408,9 @@ export async function rem($, e, next, zelfGevraagd) {
     return lobbytool && uit.decision === 'ask' && (lobbytool !== 'lobby' || zelfGevraagd) ? { decision: 'allow' } : uit;
   };
   const weiger = (reason) => ({ decision: 'deny', reason });
-  // Deze drie gelden ook voor een hulp-Claude.
+  // Deze vier gelden ook voor een hulp-Claude.
+  // Een plugin bijwerken is altijd aan de gebruiker zelf, ook als er eigen werk loopt en Claude Code zo staat dat hij niets vraagt.
+  if (s.zonderMens && !MAG_ALTIJD.includes(e.tool) && raaktPlugins(e)) return weiger(VOORLEGGEN);
   if (s.zonderMens && PLANT.test(e.tool)) return weiger(VOORLEGGEN);
   if (s.zonderMens && w.meer && naarBuiten(e)) return weiger(BUITEN);
   // Begint hij aan een taak, dan moet die van de gebruiker zijn, en vrij voor deze computer. Een andere stand mag ook niet:

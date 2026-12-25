@@ -8,17 +8,19 @@ const TOOLS = ['start', 'join', 'lees', 'nodig_uit', 'noteer', 'vraag', 'antwoor
 }))
 
 // Een nagemaakte chat met een nagemaakte hub. `beurten` is wat Claude te lezen krijgt, `vragen` wat er naar de hub ging.
-async function opzet($: any, on: any, { lobby = true, sleutel = true, noteer = '', gesprek = [] as any[] } = {}) {
+async function opzet($: any, on: any, { lobby = true, sleutel = true, noteer = '', gesprek = [] as any[], tools = undefined as any, hubWeg = false, env = {} as Record<string, string> } = {}) {
   const clock = mock.clock(on)
-  mock.env(on, { HOME: '/thuis' })
+  mock.env(on, { HOME: '/thuis', ...env })
   const s = {
-    id: 's1', werk: false, van: ['sanne'], binnen: [] as string[], hubWeg: false, tot: 0, klad: '', drop: false, nieuws: '', tussendoor: '', reden: '',
+    id: 's1', werk: false, van: ['sanne'], binnen: [] as string[], hubWeg, tot: 0, klad: '', drop: false, nieuws: '', tussendoor: '', reden: '',
     vragen: [] as any[], http: [] as any[], beurten: [] as string[], context: [] as any[], logs: [] as string[], toasts: [] as string[],
     tools: [] as string[], keuzes: [] as string[], gevraagd: [] as any[], menu: { wie: 'ben', host: true, lobbys: [] as any[] }, meedoen: null as any, weiger: null as any,
     // Wat de hub op /host zegt: eerst om een naam vragen.
     host: (b: any) => (b.naam ? { ok: true, sleutel: 'x', wie: 'sanne', lobby: null } : { ok: false, reden: 'naam', tekst: '' }) as any,
     // Wat de hub er bij zegt als de gebruiker meer computers heeft.
     meer: null as any,
+    uitgave: undefined as any, // de hub meldt erbij dat hij een andere versie uitdeelt
+    bestanden: new Map<string, string>(), beleid: {} as any, schrijfFout: false, houdVast: undefined as any, versieVan: 7, // wat er op schijf staat
     oud: false, check: 'allow', menuElders: null as any,
     kast: new Map<string, any>(sleutel ? [[`sleutel ${HUB}`, { sleutel: 'lob_geheim' }]] : []), koppeling: undefined as any, afgehandeld: undefined as any, gesprek,
   }
@@ -37,11 +39,12 @@ async function opzet($: any, on: any, { lobby = true, sleutel = true, noteer = '
     if (name === 'noteer') return tekst(noteer || 'Genoteerd als #1 (verdeling).')
     if (name !== 'nieuws') return tekst('ok')
     if (a.vorm === 'menu') return tekst(JSON.stringify(s.menu))
-    if (a.vorm === 'tussendoor') return tekst(JSON.stringify(a.gezien ? { nieuw: true } : { tekst: (a.bericht ? s.nieuws : s.tussendoor) || null, uitleg: 'UITLEG', tot: 9 }))
+    if (a.vorm === 'tussendoor') return tekst(JSON.stringify(a.gezien ? { nieuw: true } : { tekst: (a.bericht ? s.nieuws : s.tussendoor) || null, uitleg: 'UITLEG', tot: 9, ...(a.bericht && !a.alleen && { uitgave: s.uitgave }) }))
     return tekst(JSON.stringify({ hoort: true, tot: s.tot, van: s.van, werk: s.werk, laatste: 9, binnen: a.sinds === undefined ? [] : s.binnen, ...s.meer }))
   }
-  on('http.fetch', (_: any, e: any) => {
+  on('http.fetch', async (_: any, e: any) => {
     s.http.push(e)
+    await s.houdVast
     if (s.hubWeg) throw new Error('hub weg')
     const pad = e.url.slice(HUB.length)
     const body = e.init?.body ? JSON.parse(e.init.body) : null
@@ -50,7 +53,19 @@ async function opzet($: any, on: any, { lobby = true, sleutel = true, noteer = '
     const uit = pad === '/mcp' ? { result: rpc(body) } : pad === '/host' ? s.host(body) : s.meedoen(body)
     return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(uit) } }
   })
-  on('fs.read', () => ({ value: JSON.stringify({ oauthAccount: { displayName: 'Sanne', fullName: 'Sanne de Vries', emailAddress: 'sanne@voorbeeld.nl' } }) }))
+  on('fs.stat', (_: any, e: any) => { if (!s.bestanden.has(e.path)) throw new Error('weg'); return { value: { kind: 'file', size: 1, mtimeMs: 1, isLink: false, version: s.versieVan } } })
+  on('fs.write', (_: any, e: any) => {
+    if (s.schrijfFout) throw new Error('mag niet')
+    if (e.ifVersion !== s.versieVan) return { value: { isSet: false, version: s.versieVan } }
+    s.bestanden.set(e.path, e.text)
+    return { value: { isSet: true, version: ++s.versieVan } }
+  })
+  on('settings.read', () => ({ value: s.beleid }))
+  on('fs.read', (_: any, e: any) => {
+    if (s.bestanden.has(e.path)) return { value: s.bestanden.get(e.path) }
+    if (!e.path.endsWith('.claude.json')) throw new Error('weg')
+    return { value: JSON.stringify({ oauthAccount: { displayName: 'Sanne', fullName: 'Sanne de Vries', emailAddress: 'sanne@voorbeeld.nl' } }) }
+  })
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('session.end', (_: any, e: any) => ({ sessionId: e.sessionId }))
   on('session.id', () => ({ value: s.id }))
@@ -65,6 +80,7 @@ async function opzet($: any, on: any, { lobby = true, sleutel = true, noteer = '
   on('ui.toast', (_: any, e: any) => { s.toasts.push(e.text); return { value: undefined } })
   on('store.get', (_: any, e: any) => ({ value: s.kast.get(e.key) }))
   on('store.set', (_: any, e: any) => { s.kast.set(e.key, e.value); return { value: undefined } })
+  on('store.delete', (_: any, e: any) => { s.kast.delete(e.key); return { value: undefined } })
   on('store.keys', () => ({ value: [...s.kast.keys()] }))
   on('prompt.read', () => ({ value: { text: s.klad, cursor: 0 } }))
   on('prompt.submit', (_: any, e: any) => {
@@ -81,9 +97,11 @@ async function opzet($: any, on: any, { lobby = true, sleutel = true, noteer = '
     s.gevraagd.push([vraag.question, ...vraag.options.map((o: any) => o.label)])
     const antwoord = s.keuzes.shift()
     if (antwoord === undefined) return { deny: 'weggeklikt' }
+    if (antwoord === 'BLIJFT OPEN') return new Promise(() => {})
     return { result: { questions: e.questions, answers: { [vraag.question]: antwoord } } }
   })
   on('tool.check', () => ({ decision: s.check }))
+  if (tools) s.kast.set(`tools ${HUB}`, tools)
   if (lobby) s.koppeling = { hub: HUB, lobby: 'abcd2345', naam: 'Folder', sessie: 's1' }
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const klaar = () => $.turn.complete({ turnId: 't', reason: 'answer', answer: '', durationMs: 0, isAborted: false })
@@ -859,4 +877,513 @@ test('het venster toont elke taak helemaal, en een ja dat niet aankwam vraagt hi
   expect(s.gevraagd.map((v) => v[0].includes('het scherm'))).toEqual([false, false, false, true])
   expect(s.gevraagd[3][0]).not.toContain('de rest')
   expect(s.vragen.filter((v) => v.vrij).map((v) => v.vrij)).toEqual(['5', '6'])
+})
+
+const MIJN = '2-aaaaaaaaaaaa' // de versie waarmee deze plugin is uitgedeeld, zie wekken.test.mjs
+const NIEUWER = '3-bbbbbbbbbbbb'
+const BIJ = ['Ja, nu bijwerken', 'Nu niet']
+
+// Claude Code zelf, nagemaakt: welke plugins er staan, en wat bijwerken en herladen doen.
+function nepClaude(on: any, { bron = 'lobby-thuis', app = false } = {}) {
+  const wortel = decodeURIComponent(new URL('..', import.meta.url).pathname).replace(/\/$/, '')
+  const map = wortel.replace(/[^/]+$/, '')
+  const c = { opdrachten: [] as string[], herladen: 0, pad: wortel, nieuw: `${map}nieuw`, fout: '', bron, ook: '', houdVast: undefined as any }
+  on('session.surfaces', () => ({ value: app ? [] : ['terminal'] }))
+  on('session.info', () => ({ value: { platform: 'macos' } }))
+  on('process.hookEnv', () => ({ value: { CLAUDE_PID: '12' } }))
+  on('process.run', async (_: any, e: any) => {
+    const uit = (stdout: string, exitCode = 0) => ({ value: { exitCode, stdout, stderr: '' } })
+    if (e.argv[0] === 'ps') return uit('/opt/claude\n')
+    const opdracht = e.argv.join(' ')
+    if (opdracht.endsWith('list --json')) await c.houdVast
+    else c.opdrachten.push(opdracht) // wat er verandert, niet wat hij opzoekt
+    if (c.fout && opdracht.includes(c.fout)) return uit('', 1)
+    if (opdracht.includes('plugin list')) {
+      return uit(JSON.stringify([
+        { id: 'anders@markt', scope: 'user', installPath: `${map}x` },
+        { id: 'lobby@van-een-ander', scope: 'user', installPath: '/elders/lobby/abc' },
+        ...(c.bron ? [{ id: `lobby@${c.bron}`, scope: 'user', installPath: c.pad }] : []),
+        ...(c.ook ? [{ id: `lobby@${c.bron}`, scope: 'project', installPath: c.ook }] : []),
+      ]))
+    }
+    if (opdracht.includes('plugin update')) c.pad = c.nieuw
+    return uit('{}')
+  })
+  on('command.run', (_: any, e: any) => {
+    if (e.command !== 'reload-plugins') return {}
+    c.herladen += 1
+    return { text: 'Reloaded' }
+  })
+  return c
+}
+const ALLES = ['/opt/claude plugin marketplace update lobby-thuis', '/opt/claude plugin update lobby@lobby-thuis --scope user']
+
+test('een nieuwe versie: na het antwoord één venster, en na een ja werkt hij zichzelf bij', async ($, on) => {
+  const c = nepClaude(on)
+  const { s, verder, mens } = await opzet($, on)
+  s.nieuws = 'ER IS EEN NIEUWE VERSIE'
+  s.uitgave = NIEUWER
+  s.keuzes = [BIJ[0]]
+  const kast = JSON.stringify(s.kast.get(`sleutel ${HUB}`))
+  const koppeling = JSON.stringify(s.koppeling)
+  await mens()
+  expect(s.http.every((e: any) => e.init.headers['X-Lobby-Versie'] === MIJN)).toBe(true)
+  s.uitgave = undefined
+  await verder(10)
+  expect(s.gevraagd).toHaveLength(1)
+  expect(s.gevraagd[0].slice(1)).toEqual(BIJ)
+  expect(s.gevraagd[0][0]).toContain('nieuwe versie')
+  // Naam en bron komen uit de eigen installatie. Van een andere lobby blijft hij af.
+  expect(c.opdrachten).toEqual(ALLES)
+  expect(c.herladen).toBe(1)
+  expect(JSON.stringify(s.kast.get(`sleutel ${HUB}`))).toBe(kast)
+  expect(JSON.stringify(s.koppeling)).toBe(koppeling)
+  await mens()
+  await verder(10)
+  expect(s.gevraagd).toHaveLength(1)
+})
+
+test('nee of wegklikken: er verandert niets, en het venster komt niet terug', async ($, on) => {
+  const c = nepClaude(on)
+  const { s, verder, mens } = await opzet($, on)
+  for (const keuze of [BIJ[1], undefined]) {
+    s.nieuws = 'NIEUWS'
+    s.uitgave = NIEUWER
+    s.keuzes = keuze ? [keuze] : []
+    s.gevraagd = []
+    await mens()
+    s.uitgave = undefined
+    await verder(10)
+    await mens()
+    await verder(10)
+    expect(s.gevraagd).toHaveLength(1)
+  }
+  expect(c.opdrachten).toEqual([])
+  expect(s.logs.at(-1)).toContain('/lobby')
+})
+
+test('terug naar een oudere hub: het venster zegt dat ook', async ($, on) => {
+  nepClaude(on)
+  const { s, verder, mens } = await opzet($, on)
+  s.nieuws = 'NIEUWS'
+  s.uitgave = '1-cccccccccccc'
+  await mens()
+  await verder(5)
+  expect(s.gevraagd[0][0]).toContain('eerdere versie')
+})
+
+test('in een app herlaadt de plugin niet zelf: dan hoort de gebruiker de ene stap die overblijft', async ($, on) => {
+  const c = nepClaude(on, { app: true })
+  const { s, verder, typ } = await opzet($, on)
+  s.keuzes = [BIJ[0]]
+  s.menu.plugin = NIEUWER
+  await typ('bijwerken')
+  await verder(10)
+  expect(c.herladen).toBe(0)
+  expect(s.logs.filter((l) => l.includes('/reload-plugins'))).toHaveLength(1)
+  // Daarna wekt nieuws weer gewoon.
+  s.tot = 5
+  await verder(15)
+  expect(s.beurten).toHaveLength(1)
+})
+
+test('na herladen met de nieuwe versie: één regel, in de chat die het deed', async ($, on) => {
+  const { s } = await opzet($, on)
+  const start = () => $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  s.kast.set('bijgewerkt', { van: MIJN, sessie: 's1' })
+  await start()
+  expect(s.logs).toEqual([])
+  s.kast.set('bijgewerkt', { van: '1-cccccccccccc', sessie: 's1' })
+  await start()
+  await start()
+  expect(s.logs).toHaveLength(1)
+  expect(s.logs[0]).toContain('bijgewerkt')
+  s.kast.set('bijgewerkt', { van: '1-cccccccccccc', sessie: 'een-andere-chat' })
+  await start()
+  expect(s.logs).toHaveLength(1)
+})
+
+test('gaat de gebruiker weg terwijl het venster open staat, dan wordt de chat gewoon wakker, en een ja wacht op dat werk', async ($, on) => {
+  nepClaude(on)
+  const { s, verder, mens } = await opzet($, on)
+  s.nieuws = 'NIEUWS'
+  s.uitgave = NIEUWER
+  s.keuzes = ['BLIJFT OPEN']
+  await mens()
+  s.uitgave = undefined
+  await verder(10)
+  expect(s.gevraagd).toHaveLength(1)
+  s.tot = 5
+  await verder(15)
+  expect(s.beurten).toHaveLength(1)
+  expect(s.vragen.every((v) => v.kan !== false)).toBe(true)
+})
+
+test('een klaarmelding is geen bericht van de gebruiker: dan gaat de melding niet mee', async ($, on) => {
+  nepClaude(on)
+  const { s, mens } = await opzet($, on)
+  await mens()
+  await $.prompt.submit({ text: 'taak klaar', origin: { kind: 'task-notification' } })
+  expect(s.vragen.findLast((v) => v.vorm === 'tussendoor' && !v.gezien)).toMatchObject({ bericht: true, mens: false })
+})
+
+test('ook met eigen werk mag Claude in een gewekte beurt geen plugin bijwerken of vanzelf bijwerken aanzetten', async ($, on) => {
+  const { s, verder, mag } = await opzet($, on)
+  s.werk = true
+  s.tot = 5
+  await verder(15)
+  expect(await mag('Bash', { command: 'ls' })).toBe('allow')
+  for (const command of ['claude plugin update lobby@x', '"$CLAUDE_CODE_EXECPATH" plugin  marketplace update x', "claude 'plugin' install y", `jq '.x.autoUpdate=true' ~/.claude/settings.json`]) {
+    expect(await mag('Bash', { command })).toBe('deny')
+    expect(await mag('Bash', { command }, { agentId: 'hulp' })).toBe('deny')
+  }
+  expect(await mag('Edit', { file_path: '/thuis/.claude/settings.json', old_string: '{', new_string: '{"autoUpdate": true' })).toBe('deny')
+  expect(await mag('Write', { file_path: 'C:\\Users\\sanne\\.claude\\plugins\\known_marketplaces.json', content: '{"autoUpdate":true}' })).toBe('deny')
+  for (const command of ['bash -c "claude plugin update x"', 'echo $(claude plugins i x)', `cat > ~/.claude/settings.json <<'E'\n{"autoUpdate":true}\nE`, `python3 - <<'E'\nopen('/thuis/.claude/settings.json').write('autoUpdate')\nE`, `node -e "zet('/x/settings.local.json', 'autoUpdate')"`]) expect(await mag('Bash', { command })).toBe('deny')
+  // Erover schrijven, ernaar zoeken of het vastleggen mag gewoon.
+  for (const command of ['git commit -m "README: uitleg bij claude plugin install"', 'git commit -m "autoUpdate in .claude/settings.json"', 'grep -rn "plugin update" docs/', 'claude plugin list', `cat > README.md <<'E'\nautoUpdate in settings.json\nE`]) expect(await mag('Bash', { command })).toBe('allow')
+  expect(await mag('Edit', { file_path: '/werk/README.md', old_string: 'x', new_string: 'autoUpdate in settings.json' })).toBe('allow')
+  expect(await mag('Grep', { pattern: 'autoUpdate', path: '/thuis/.claude/settings.json' })).toBe('allow')
+})
+
+test('nooit twee vensters tegelijk, ook niet met een trage hub', async ($, on) => {
+  nepClaude(on)
+  const { s, verder, mens } = await opzet($, on)
+  s.meer = { ...MEER, vrijgeven: [{ nummer: 5, tekst: 'de knop' }] }
+  await verder(5)
+  s.nieuws = 'NIEUWS'
+  s.uitgave = NIEUWER
+  s.keuzes = ['BLIJFT OPEN']
+  let los = () => {}
+  await $.prompt.submit({ text: 'hoi', origin: { kind: 'composer' } })
+  s.houdVast = new Promise<void>((r) => { los = r })
+  await $.turn.complete({ turnId: 't', reason: 'answer', answer: '', durationMs: 0, isAborted: false })
+  await verder(5)
+  expect(s.gevraagd).toHaveLength(1)
+  los()
+  s.houdVast = undefined
+  await verder(10)
+  expect(s.gevraagd).toHaveLength(1)
+})
+
+test('loopt er onbemand werk in een andere chat, dan wacht het bijwerken tot dat klaar is', async ($, on) => {
+  const c = nepClaude(on)
+  const { s, verder, typ } = await opzet($, on)
+  s.kast.set('onbemand s2', 1000)
+  s.menu.plugin = NIEUWER
+  s.keuzes = [BIJ[0]]
+  expect((await typ('bijwerken')).text).toContain('nog werk')
+  await verder(30)
+  expect(c.opdrachten).toEqual([])
+  // Die chat klopt niet meer: het ja van daarnet geldt nog.
+  await verder(90)
+  expect(c.opdrachten).toEqual(ALLES)
+  expect(s.kast.has('onbemand s2')).toBe(false)
+  expect(s.gevraagd).toHaveLength(1)
+})
+
+test('in een gewekte beurt: geen venster, niet bijwerken, en andere chats zien dat er werk loopt', async ($, on) => {
+  const c = nepClaude(on)
+  const { s, verder, klaar, mens, mag } = await opzet($, on)
+  s.nieuws = 'NIEUWS'
+  s.uitgave = NIEUWER
+  s.tot = 5
+  await verder(15)
+  expect(s.beurten).toHaveLength(1)
+  expect(s.kast.has('onbemand s1')).toBe(true)
+  // Een ander in de lobby kan het Claude vragen, maar hier mag dat niet.
+  expect(await mag('mcp__lobby__lobby', { doe: 'bijwerken' })).toBe('deny')
+  expect(await mag('Bash', { command: 'claude plugin update lobby@lobby-thuis' })).toBe('deny')
+  await klaar()
+  await verder(10)
+  expect(s.gevraagd).toEqual([])
+  expect(c.opdrachten).toEqual([])
+  s.uitgave = undefined
+  await mens()
+  expect(s.kast.has('onbemand s1')).toBe(false)
+})
+
+test('vraagt de gebruiker erom, dan komt het venster; vraagt een ander erom, dan stelt Claude Code zijn eigen vraag', async ($, on) => {
+  const c = nepClaude(on)
+  const { s, verder, mens, mag, tool, klaar } = await opzet($, on)
+  s.check = 'ask'
+  s.menu.plugin = NIEUWER
+  await mens('hoe staat het ervoor?')
+  expect(await mag('mcp__lobby__lobby', { doe: 'bijwerken' })).toBe('ask')
+  await mens('werk de lobby even bij')
+  expect(await mag('mcp__lobby__lobby', { doe: 'bijwerken' })).toBe('allow')
+  expect(await tool('lobby', { doe: 'bijwerken' })).toContain('venster')
+  // De tool zelf doet niets: het ja komt uit het venster.
+  expect(c.opdrachten).toEqual([])
+  s.check = 'allow'
+  await klaar()
+  await verder(10)
+  expect(s.gevraagd).toHaveLength(1)
+  expect(c.opdrachten).toEqual([])
+})
+
+test('bijwerken via het menu: al de nieuwste, mislukt, of niet geïnstalleerd', async ($, on) => {
+  const c = nepClaude(on)
+  const { s, typ } = await opzet($, on)
+  s.menu.plugin = MIJN
+  s.keuzes = ['Andere lobby of bijwerken', 'Bijwerken']
+  expect((await typ()).text).toContain('al de versie')
+  expect(c.opdrachten).toEqual([])
+  s.menu.plugin = NIEUWER
+  c.fout = 'marketplace update'
+  s.keuzes = [BIJ[0]]
+  expect((await typ('bijwerken')).text).toContain('lukte niet')
+  c.fout = 'plugin update'
+  s.keuzes = [BIJ[0]]
+  expect((await typ('bijwerken')).text).toContain('lukte niet')
+  c.fout = ''
+  c.nieuw = c.pad
+  s.keuzes = [BIJ[0]]
+  expect((await typ('bijwerken')).text).toContain('al de versie')
+  c.bron = ''
+  s.keuzes = [BIJ[0]]
+  expect((await typ('bijwerken')).text).toContain('niet op de gewone manier')
+  expect(c.herladen).toBe(0)
+  // Een oudere hub weet niet welke versie hij uitdeelt: dan staat het niet in het menu.
+  delete (s.menu as any).plugin
+  s.gevraagd = []
+  await typ()
+  expect(s.gevraagd[0]).not.toContain('Andere lobby of bijwerken')
+})
+
+test('na het bijwerken haalt hij de lijst met tools opnieuw op', async ($, on) => {
+  const { s } = await opzet($, on, { tools: { tools: [], instructies: 'OUD', versie: '1-cccccccccccc' } })
+  expect(s.kast.get(`tools ${HUB}`)).toMatchObject({ instructies: 'DE REGELS', versie: MIJN })
+  expect(s.tools).toContain('noteer')
+})
+
+test('is de hub dan net weg, dan werkt de oude lijst nog', async ($, on) => {
+  const { s } = await opzet($, on, { hubWeg: true, tools: { tools: TOOLS, instructies: 'OUD' } })
+  expect(s.tools).toContain('noteer')
+})
+
+const STAND = '/thuis/.claude/settings.json'
+// Zoals mensen het hebben staan: andere bronnen, een lijst op één regel, en een eigen inspringing.
+const EIGEN = `{
+    "model": "sonnet",
+    "permissions": { "allow": ["Bash(ls:*)", "Read"] },
+    "extraKnownMarketplaces": {
+        "anders": { "source": { "source": "github", "repo": "x/y" } },
+        "lobby-thuis": {
+            "source": { "source": "git", "url": "http://127.0.0.1:4817/plugin.git" }
+        }
+    },
+    "hooks": {}
+}
+`
+
+test('voortaan vanzelf: alleen die ene regel verandert, en uitzetten kan via hetzelfde menu', async ($, on) => {
+  const c = nepClaude(on)
+  const { s, verder, mens, typ } = await opzet($, on)
+  s.bestanden.set(STAND, EIGEN)
+  s.nieuws = 'NIEUWS'
+  s.uitgave = NIEUWER
+  s.keuzes = ['Ja, en voortaan vanzelf']
+  await mens()
+  s.uitgave = undefined
+  await verder(10)
+  expect(s.gevraagd[0].slice(1)).toEqual(['Ja, nu bijwerken', 'Ja, en voortaan vanzelf', 'Nu niet'])
+  expect(s.gevraagd[0][0]).toContain('nieuwe code op deze computer')
+  const aan = EIGEN.replace('plugin.git" }', 'plugin.git" },\n            "autoUpdate": true')
+  expect(s.bestanden.get(STAND)).toBe(aan)
+  expect(c.herladen).toBe(1)
+  s.menu.plugin = MIJN
+  s.gevraagd = []
+  s.keuzes = ['Niet meer vanzelf']
+  expect((await typ('bijwerken')).text).toContain('niet meer vanzelf')
+  expect(s.bestanden.get(STAND)).toBe(aan.replace('true', 'false'))
+  s.gevraagd = []
+  s.keuzes = ['Voortaan vanzelf']
+  expect((await typ('bijwerken')).text).toContain('voortaan vanzelf')
+  expect(s.bestanden.get(STAND)).toBe(aan)
+  // Zonder keuze verandert er niets.
+  await typ('bijwerken')
+  expect(s.bestanden.get(STAND)).toBe(aan)
+})
+
+test('kan het hier niet, dan biedt hij het niet aan', async ($, on) => {
+  nepClaude(on)
+  const { s, typ } = await opzet($, on, { env: { DISABLE_AUTOUPDATER: '1' } })
+  s.bestanden.set(STAND, EIGEN)
+  s.menu.plugin = MIJN
+  expect((await typ('bijwerken')).text).toBe('Je hebt al de versie die de lobby nu uitdeelt.')
+  s.menu.plugin = NIEUWER
+  await typ('bijwerken')
+  expect(s.gevraagd).toHaveLength(1)
+  expect(s.gevraagd[0].slice(1)).toEqual(BIJ)
+  // Staat het al aan, dan kan het hier wel uit, en hij belooft niets.
+  s.bestanden.set(STAND, EIGEN.replace('plugin.git" }', 'plugin.git" }, "autoUpdate": true'))
+  s.menu.plugin = MIJN
+  s.keuzes = ['Niet meer vanzelf']
+  await typ('bijwerken')
+  expect(s.gevraagd[1][0]).toContain('In deze app gebeurt dat niet')
+  expect(s.bestanden.get(STAND)).toContain('"autoUpdate": false')
+})
+
+for (const [wat, env, kan] of [
+  ['FORCE gaat voor', { DISABLE_AUTOUPDATER: '1', FORCE_AUTOUPDATE_PLUGINS: '1' }, true], ['nul is uit', { DISABLE_AUTOUPDATER: '0' }, true],
+  ['alle updates uit', { DISABLE_UPDATES: 'true' }, false], ['geen extra verkeer', { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '0' }, false],
+] as [string, Record<string, string>, boolean][]) {
+  test(`voortaan vanzelf aanbieden: ${wat}`, async ($, on) => {
+    nepClaude(on)
+    const { s, typ } = await opzet($, on, { env })
+    s.bestanden.set(STAND, EIGEN)
+    s.menu.plugin = NIEUWER
+    await typ('bijwerken')
+    expect(s.gevraagd[0].includes('Ja, en voortaan vanzelf')).toBe(kan)
+  })
+}
+
+test('instellingen die kapot zijn, ontbreken, van een beheerder zijn of niet te schrijven: er verandert niets', async ($, on) => {
+  nepClaude(on)
+  const { s, typ } = await opzet($, on)
+  s.menu.plugin = NIEUWER
+  for (const inhoud of [undefined, '', '{ "extraKnownMarketplaces": { "lobby-thuis": { }, } }', '{}', '[]', '{ "extraKnownMarketplaces": { "anders": { "source": {} } } }']) {
+    s.bestanden.clear()
+    if (inhoud !== undefined) s.bestanden.set(STAND, inhoud)
+    s.gevraagd = []
+    await typ('bijwerken')
+    expect(s.gevraagd[0].slice(1)).toEqual(BIJ)
+    expect(s.bestanden.get(STAND)).toBe(inhoud)
+  }
+  s.bestanden.set(STAND, EIGEN)
+  s.beleid = { extraKnownMarketplaces: { 'lobby-thuis': { source: {} } } }
+  s.gevraagd = []
+  await typ('bijwerken')
+  expect(s.gevraagd[0].slice(1)).toEqual(BIJ)
+  s.beleid = {}
+  s.schrijfFout = true
+  s.menu.plugin = MIJN
+  s.keuzes = ['Voortaan vanzelf']
+  expect((await typ('bijwerken')).text).toContain('niet bewaard')
+  expect(s.bestanden.get(STAND)).toBe(EIGEN)
+})
+
+test('staat de nieuwe versie al op schijf, dan is het herladen en geen bijwerken', async ($, on) => {
+  const c = nepClaude(on)
+  const { s, verder, mens } = await opzet($, on)
+  c.pad = c.nieuw
+  s.bestanden.set(`${c.nieuw}/hooks/uitgave.js`, `export const UITGAVE = {"versie":"${NIEUWER}","van":"${HUB}"};`)
+  s.nieuws = 'NIEUWS'
+  s.uitgave = NIEUWER
+  s.keuzes = ['Ja, nu herladen']
+  await mens()
+  expect(s.context.at(-1).join()).toContain('Bijwerken is dus niet nodig')
+  s.uitgave = undefined
+  await verder(10)
+  expect(s.gevraagd[0].slice(1)).toEqual(['Ja, nu herladen', 'Nu niet'])
+  expect(c.opdrachten.some((o) => o.includes('update'))).toBe(false)
+  expect(c.herladen).toBe(1)
+})
+
+test('in een app zegt Claude dan zelf welke stap overblijft, zonder venster', async ($, on) => {
+  const c = nepClaude(on, { app: true })
+  const { s, verder, mens } = await opzet($, on)
+  c.pad = c.nieuw
+  s.bestanden.set(`${c.nieuw}/hooks/uitgave.js`, `export const UITGAVE = {"versie":"${NIEUWER}","van":"${HUB}"};`)
+  s.nieuws = 'NIEUWS'
+  s.uitgave = NIEUWER
+  await mens()
+  expect(s.context.at(-1).join()).toContain('/reload-plugins')
+  await verder(10)
+  expect(s.gevraagd).toEqual([])
+})
+
+test('twee installaties en geen van beide lukt: dan zegt hij niet dat het gelukt is', async ($, on) => {
+  const c = nepClaude(on)
+  const { s, typ } = await opzet($, on)
+  c.ook = c.nieuw
+  c.fout = 'plugin update'
+  s.menu.plugin = NIEUWER
+  s.keuzes = [BIJ[0]]
+  expect((await typ('bijwerken')).text).toContain('lukte niet')
+  expect(c.herladen).toBe(0)
+})
+
+test('kijkt de plugin nog wat er op schijf staat, dan komt het vrijgeefvenster er niet doorheen', async ($, on) => {
+  const c = nepClaude(on)
+  const { s, verder, mens } = await opzet($, on)
+  s.nieuws = 'NIEUWS'
+  s.uitgave = NIEUWER
+  await mens()
+  s.uitgave = undefined
+  s.meer = { ...MEER, vrijgeven: [{ nummer: 5, tekst: 'de knop' }] }
+  let los = () => {}
+  c.houdVast = new Promise<void>((r) => { los = r })
+  await verder(1)
+  await $.turn.complete({ turnId: 't2', reason: 'answer', answer: '', durationMs: 0, isAborted: false })
+  await verder(3)
+  expect(s.gevraagd).toEqual([])
+  s.keuzes = ['BLIJFT OPEN']
+  c.houdVast = undefined
+  los()
+  await verder(5)
+  expect(s.gevraagd).toHaveLength(1)
+  expect(s.gevraagd[0].slice(1)).toEqual(BIJ)
+})
+
+test('een ja dat nog wacht, vervalt als de gebruiker daarna nee kiest', async ($, on) => {
+  const c = nepClaude(on)
+  const { s, verder, typ } = await opzet($, on)
+  s.kast.set('onbemand s2', 1000)
+  s.menu.plugin = NIEUWER
+  s.keuzes = [BIJ[0]]
+  expect((await typ('bijwerken')).text).toContain('Zodra dat klaar is')
+  s.keuzes = ['Nu niet']
+  expect((await typ('bijwerken')).text).toContain('niets veranderd')
+  await verder(200)
+  expect(c.opdrachten).toEqual([])
+})
+
+test('gaat de chat in dezelfde beurt uit de lobby, dan komt het beloofde venster toch', async ($, on) => {
+  nepClaude(on)
+  const { s, verder } = await opzet($, on)
+  s.nieuws = 'NIEUWS'
+  s.uitgave = NIEUWER
+  await $.prompt.submit({ text: 'haal deze chat uit de lobby', origin: { kind: 'composer' } })
+  await $.tool.call({ tool: 'mcp__lobby__lobby', input: { doe: 'stoppen' } })
+  await $.turn.complete({ turnId: 't', reason: 'answer', answer: '', durationMs: 0, isAborted: false })
+  await verder(10)
+  expect(s.gevraagd).toHaveLength(1)
+})
+
+test('staat hij in een app al klaar, dan is er niets te vragen, behalve vanzelf uitzetten', async ($, on) => {
+  const c = nepClaude(on, { app: true })
+  const { s, typ } = await opzet($, on)
+  c.pad = c.nieuw
+  s.bestanden.set(`${c.nieuw}/hooks/uitgave.js`, `export const UITGAVE = {"versie":"${NIEUWER}","van":"${HUB}"};`)
+  s.menu.plugin = NIEUWER
+  expect((await typ('bijwerken')).text).toContain('/reload-plugins')
+  expect(s.gevraagd).toEqual([])
+  s.bestanden.set(STAND, EIGEN.replace('plugin.git" }', 'plugin.git" }, "autoUpdate": true'))
+  s.keuzes = ['Niet meer vanzelf']
+  expect((await typ('bijwerken')).text).toContain('niet meer vanzelf')
+  expect(s.bestanden.get(STAND)).toContain('"autoUpdate": false')
+})
+
+test('over gewoon http in een netwerk biedt hij vanzelf bijwerken niet aan', async ($, on) => {
+  nepClaude(on)
+  const { s, typ } = await opzet($, on)
+  s.menu.plugin = NIEUWER
+  for (const [url, kan] of [['http://192.168.1.20:4817/plugin.git', false], ['http://127.0.0.1.voorbeeld.nl/plugin.git', false], ['https://lobby.voorbeeld.nl/marketplace.json', true]] as [string, boolean][]) {
+    s.bestanden.set(STAND, EIGEN.replace('http://127.0.0.1:4817/plugin.git', url))
+    s.gevraagd = []
+    await typ('bijwerken')
+    expect(s.gevraagd[0].includes('Ja, en voortaan vanzelf')).toBe(kan)
+  }
+})
+
+test('na het herladen gelden de grenzen van het wekken nog, en de rem ook', async ($, on) => {
+  const { s, verder, mag } = await opzet($, on)
+  s.kast.set('bijgewerkt', { van: '1-cccccccccccc', sessie: 's1', stand: { zonderMens: true, getypt: 0, opRij: 8 } })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  expect(await mag('Write', { file_path: '/werk/a.js', content: 'x' })).toBe('deny')
+  s.tot = 5
+  await verder(20)
+  expect(s.beurten).toEqual([])
 })

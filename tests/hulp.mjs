@@ -87,6 +87,8 @@ export async function startHub(t, env = {}, { klok = maakKlok(), tls, grenzen } 
   function koppenVan(wie) {
     const koppen = {};
     if (sleutel(wie)) koppen['x-lobby-sleutel'] = sleutel(wie);
+    // Een plugin uit een map. Met versie: null stuurt hij niets mee, zoals een oude plugin.
+    if (wie.versie !== null) koppen['x-lobby-versie'] = wie.versie ?? 'los';
     if (wie.xff !== undefined) koppen['x-forwarded-for'] = wie.xff;
     return koppen;
   }

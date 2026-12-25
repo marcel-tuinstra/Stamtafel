@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { crc32, deflateSync, gunzipSync } from 'node:zlib';
 import { linkNaar } from './namen.mjs';
 import { bereikVan } from './netwerk.mjs';
+import { NR } from './uitgave.mjs';
 
 const MAX_BODY = 64 * 1024;
 const PAD_REFS = '/plugin.git/info/refs';
@@ -145,6 +146,12 @@ export function maakPluginRepo({ adres, map }) {
   const manifest = JSON.parse(manifestMap.get('plugin.json'));
   manifest.userConfig.hub.default = adres;
   manifestMap.set('plugin.json', Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`));
+  // De vingerafdruk van alles wat we uitdelen, voordat hij er zelf in staat. Dezelfde plugin geeft zo altijd dezelfde versie.
+  plugin.get('hooks').delete('uitgave.js');
+  const afdruk = createHash('sha256');
+  for (const [pad, data] of platteLijst(plugin)) afdruk.update(`${pad}\0${data.length}\0`).update(data);
+  const versie = `${NR}-${afdruk.digest('hex').slice(0, 12)}`;
+  plugin.get('hooks').set('uitgave.js', Buffer.from(`export const UITGAVE = ${JSON.stringify({ versie, van: adres })};\n`));
   const catalogus = (source) => `${JSON.stringify({ name: marketplace, owner: { name: 'Lobby-hub' }, plugins: [{ name: 'lobby', source }] })}\n`;
   const { commit, pack } = bouwCommit(new Map([
     ['.claude-plugin', new Map([['marketplace.json', Buffer.from(catalogus('./plugins/lobby'))]])],
@@ -228,5 +235,5 @@ export function maakPluginRepo({ adres, map }) {
     return pad === PAD_REFS ? advertentie() : uploadPack(verzoek);
   }
 
-  return { marketplace, commit, catalogus: zipCatalogus, zip, zonderGit, opdracht, prompt, link, uitnodiging, behandel };
+  return { versie, marketplace, commit, catalogus: zipCatalogus, zip, zonderGit, opdracht, prompt, link, uitnodiging, behandel };
 }

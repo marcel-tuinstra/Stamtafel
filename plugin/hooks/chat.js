@@ -48,6 +48,7 @@ let weg = 0; // de hub was weg: tot dan niet opnieuw proberen
 let gemeld = false; // één melding per storing
 let instructiesNodig = false; // na het inkorten van een gesprek is Claude ze kwijt
 let straks = null; // wat Claude nog moet weten, bij het volgende bericht
+let uitgave = null; // Claude hoorde net dat de hub een andere versie van deze plugin uitdeelt
 let hier = null; // de koppeling van deze chat: bij /clear is die uit $.state al weg voordat wij het horen
 let bijWissel = () => {};
 
@@ -170,15 +171,18 @@ export async function hubTool($, naam, e, vanMens) {
 }
 
 // Wat Claude erbij krijgt, of niets. Een fout hier mag het werk nooit tegenhouden.
-async function erbij($, k, tussendoor, alleen) {
+async function erbij($, k, tussendoor, alleen, mens = true) {
   const delen = [];
   try {
     if (instructiesNodig) delen.push((await bewaardeTools($, k.hub)).instructies);
     instructiesNodig = false;
     if ((await $.clock.now()) < weg) return delen;
-    const { tekst, uitleg, tot } = await ongelezen($, k, !tussendoor, alleen);
+    const { tekst, uitleg, tot, uitgave: andere } = await ongelezen($, k, !tussendoor, alleen, mens);
     // Eerst bevestigen, dan pas tonen: anders komt het bij het volgende bericht nog eens. Lukt dat niet, dan liever dubbel dan kwijt.
-    if (tekst && await gezien($, k, tot, !tussendoor)) delen.push(tussendoor ? `${tekst}\n${uitleg}` : tekst);
+    if (tekst && await gezien($, k, tot, !tussendoor)) {
+      delen.push(tussendoor ? `${tekst}\n${uitleg}` : tekst);
+      uitgave = andere ?? uitgave;
+    }
   } catch (fout) {
     if (!(fout instanceof HubWeg)) return delen;
     weg = (await $.clock.now()) + MINUUT;
@@ -191,9 +195,9 @@ async function erbij($, k, tussendoor, alleen) {
 // Het nieuws telt pas als gelezen na gezien(). Die zegt false als het intussen al op een andere weg binnenkwam.
 // bericht: het komt mee met een bericht van de gebruiker.
 // alleen: er is geen gebruiker bij. Dan geeft de hub de tekst van een taak die hij nog niet zag niet altijd.
-async function ongelezen($, k, bericht = false, alleen = false) {
-  const { tekst, uitleg, tot } = JSON.parse(await nieuws($, k, { vorm: 'tussendoor', bericht, ...(alleen && { alleen }) }, GEDULD) ?? '{}');
-  return { tekst, uitleg, tot };
+// mens: false: het bericht zelf komt niet van de gebruiker, bijvoorbeeld een klaarmelding.
+async function ongelezen($, k, bericht = false, alleen = false, mens = true) {
+  return JSON.parse(await nieuws($, k, { vorm: 'tussendoor', bericht, ...(alleen && { alleen }), ...(!mens && { mens }) }, GEDULD) ?? '{}');
 }
 
 async function gezien($, k, tot, bericht = false) {
@@ -211,18 +215,25 @@ export async function wekMetNieuws($, begin) {
   return drop === undefined;
 }
 
+// Eén keer: daarna is het venster al geweest (zie bijwerken.js).
+export function nieuweUitgave() {
+  const wat = uitgave;
+  uitgave = null;
+  return wat;
+}
+
 // Deze chat ging meedoen buiten een beurt om. Claude hoort het bij het volgende bericht.
 export function vertelStraks(tekst) {
   straks = tekst;
 }
 
-export async function nieuwsBijBericht($, alleen) {
+export async function nieuwsBijBericht($, alleen, mens) {
   const k = await stemAf($).catch(() => null);
   const delen = straks ? [straks] : [];
   straks = null;
   if (!k) return delen;
   laatst = await $.clock.now();
-  delen.push(...await erbij($, k, false, alleen));
+  delen.push(...await erbij($, k, false, alleen, mens));
   // Net geweigerd bij dit bericht? Dan hoort Claude het meteen.
   if (straks) delen.push(straks);
   straks = null;
@@ -247,8 +258,9 @@ export function naInkorten() {
 // Na /clear en /resume gaat hetzelfde venster verder als een andere chat.
 async function andereChat() {
   await haalWeg();
-  bijWissel();
+  bijWissel(true);
   straks = null;
+  uitgave = null;
   laatst = 0;
   instructiesNodig = false;
 }

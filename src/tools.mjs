@@ -10,6 +10,7 @@ import {
 } from './nieuws.mjs';
 import * as opslag from './opslag.mjs';
 import { leesCode } from './sleutels.mjs';
+import { bevestigUitgave, meldUitgave } from './uitgave.mjs';
 import { andereChat, gaatWeg, hoortBij, losHier, mensTypte, pakOp, toonde, vragenHier, wek } from './wekken.mjs';
 
 const { LobbyFout } = opslag;
@@ -534,7 +535,7 @@ const TOOLS = [
       if (gezien !== undefined && vorm !== 'tussendoor') throw new LobbyFout('Veld "gezien" klopt niet.');
       if (vorm === 'menu') {
         const { lobbys, ...ik } = opslag.menu(ctx);
-        return JSON.stringify({ ...ik, lobbys: lobbys.map((l) => ({ ...l, andereChat: andereChat(ctx, sessie, l.id) })) });
+        return JSON.stringify({ ...ik, plugin: ctx.plugin?.hub, lobbys: lobbys.map((l) => ({ ...l, andereChat: andereChat(ctx, sessie, l.id) })) });
       }
       // Nieuws is altijd van één lobby: een gewone chat krijgt niets.
       if (!bij) throw new LobbyFout('Veld "lobby" ontbreekt.');
@@ -555,10 +556,16 @@ const TOOLS = [
       if (gezien !== undefined) {
         const tot = idVan(ctx.db, l, gezien);
         const vragen = toonde(ctx, sessie, l, tot);
-        return JSON.stringify({ nieuw: bevestig(ctx, l, sessie, tot, bericht) || vragen > 0 });
+        const uitgave = Boolean(bericht) && bevestigUitgave(ctx, sessie);
+        return JSON.stringify({ nieuw: bevestig(ctx, l, sessie, tot, bericht) || vragen > 0 || uitgave });
       }
       const hier = vragenHier(ctx, sessie, l)?.map((g) => g.id) ?? null;
-      if (vorm === 'tussendoor') return JSON.stringify(nieuwsTussendoor(ctx, l, sessie, bericht, hier, alleen));
+      if (vorm === 'tussendoor') {
+        const uit = nieuwsTussendoor(ctx, l, sessie, bericht, hier, alleen);
+        // Alleen bij een bericht van de gebruiker zelf: hiervoor wordt niemand wakker.
+        const melding = meldUitgave(ctx, sessie, Boolean(bericht) && !alleen && mens !== false);
+        return JSON.stringify(melding ? { ...uit, tekst: [uit.tekst, melding].filter(Boolean).join('\n\n'), uitgave: ctx.plugin.hub } : uit);
+      }
       const uit = nieuws(ctx, l, sessie, hier);
       toonde(ctx, sessie, l, Number.MAX_SAFE_INTEGER);
       return uit ?? 'Geen nieuws.';

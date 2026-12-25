@@ -13,6 +13,7 @@ import { leesCode, linkFout, maakSleutels } from './sleutels.mjs';
 import { statusPagina } from './status.mjs';
 import { maakToegang, netwerkTekst, startTekst } from './toegang.mjs';
 import { bestaatTool, INSTRUCTIES, roepTool, TOOL_LIJST } from './tools.mjs';
+import { aantalAnders, leesVersie, noteerVersie } from './uitgave.mjs';
 import { uitnodigingsPagina } from './uitnodiging.mjs';
 
 const MAX_BODY = 64 * 1024;
@@ -73,6 +74,7 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
   function cijfers() {
     return {
       ...tellingen(db, klok()),
+      anderePlugin: aantalAnders(db, repo.versie),
       geweigerdVandaag: toegang.geweigerdVandaag(),
       starten: startTekst(instellingen),
       netwerk: netwerkTekst(instellingen),
@@ -92,13 +94,17 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
     // Zonder domeinlijst mag iedereen starten.
     const host = !domeinen.length || keuring.host;
     const nu = klok();
-    transactie(db, () => noteerVerbinding(db, keuring, nu));
+    const plugin = { hier: leesVersie(koppen['x-lobby-versie']), hub: repo.versie };
+    transactie(db, () => {
+      noteerVerbinding(db, keuring, nu);
+      noteerVersie(db, computerId, plugin, nu);
+    });
     const grens = name === 'start' && host ? transactie(db, () => grenzen.lobby(bron, email)) : null;
     if (grens) {
       toegang.tel(grens, bron);
       return mislukt(GRENS_TEKST[grens]);
     }
-    const uit = roepTool(name, invoer, { db, nu, email, computerId, host, adres });
+    const uit = roepTool(name, invoer, { db, nu, email, computerId, host, adres, plugin });
     if (name === 'start' && !uit.isError) grenzen.tel('lobbys', bron);
     return uit;
   }

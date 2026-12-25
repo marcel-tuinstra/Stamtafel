@@ -1,4 +1,5 @@
 // Praten met de hub, en wat deze computer onthoudt. De sleutel komt hier nooit uit: niet in een bericht, toolantwoord of log.
+import { UITGAVE } from './uitgave.js';
 
 // Geen antwoord waar de chat iets mee kan. Zei de hub waarom, bijvoorbeeld door het netwerk, dan staat dat erin.
 export class HubWeg extends Error {}
@@ -13,6 +14,15 @@ export async function bewaard($, wat) {
 export async function bewaar($, wat, waarde) {
   return $.store.set(await plek($, wat), waarde);
 }
+export async function wis($, wat) {
+  return $.store.delete(await plek($, wat));
+}
+// Wat er onder dit begin bewaard is: van naam naar waarde.
+export async function alleBewaard($, begin) {
+  const eind = await plek($, '');
+  const namen = (await $.store.keys()).filter((k) => k.startsWith(begin) && k.endsWith(eind)).map((k) => k.slice(begin.length, k.length - eind.length));
+  return new Map(await Promise.all(namen.map(async (naam) => [naam, await bewaard($, begin + naam)])));
+}
 
 const SLEUTEL = 'sleutel ';
 export function sleutelVoor($, hub) {
@@ -21,10 +31,11 @@ export function sleutelVoor($, hub) {
 
 // Alle hubs waar deze computer een sleutel van heeft.
 export async function bekendeHubs($) {
-  const eind = await plek($, '');
-  return (await $.store.keys()).filter((k) => k.startsWith(SLEUTEL) && k.endsWith(eind)).map((k) => k.slice(SLEUTEL.length, k.length - eind.length))
-    .filter((hub) => /^https?:\/\/[^\s/]+$/.test(hub));
+  return [...(await alleBewaard($, SLEUTEL)).keys()].filter((hub) => /^https?:\/\/[^\s/]+$/.test(hub));
 }
+
+// Een andere hub deelt een andere plugin uit, en gaat dus niet over deze versie.
+const versieVoor = (hub) => (hub === UITGAVE.van ? UITGAVE.versie : 'los');
 
 async function haal($, hub, pad, invoer, timeoutMs) {
   const eigen = await sleutelVoor($, hub);
@@ -35,7 +46,7 @@ async function haal($, hub, pad, invoer, timeoutMs) {
       timeoutMs,
       redirect: 'manual', // de sleutel gaat alleen naar de hub zelf
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(eigen && { 'X-Lobby-Sleutel': eigen.sleutel }) },
+      headers: { 'Content-Type': 'application/json', 'X-Lobby-Versie': versieVoor(hub), ...(eigen && { 'X-Lobby-Sleutel': eigen.sleutel }) },
       body: JSON.stringify(invoer),
     });
     const inhoud = JSON.parse(antwoord.text);
@@ -74,11 +85,17 @@ export async function roep($, hub, name, args, timeoutMs) {
 // De hub bepaalt welke tools er zijn en wat erin staat. Zo hoeft de plugin niet mee te veranderen.
 export async function haalTools($, hub) {
   const [{ tools }, { instructions }] = await Promise.all([rpc($, hub, 'tools/list'), rpc($, hub, 'initialize', {})]);
-  const lijst = { tools, instructies: instructions };
+  const lijst = { tools, instructies: instructions, versie: UITGAVE.versie };
   await bewaar($, `tools ${hub}`, lijst);
   return lijst;
 }
 
+// Is de plugin net bijgewerkt, dan hoort daar ook een verse lijst bij. Is de hub weg, dan werkt de oude nog.
 export async function bewaardeTools($, hub) {
-  return (await bewaard($, `tools ${hub}`)) ?? haalTools($, hub);
+  const oud = await bewaard($, `tools ${hub}`);
+  if (oud?.versie === UITGAVE.versie) return oud;
+  return haalTools($, hub).catch((fout) => {
+    if (oud) return oud;
+    throw fout;
+  });
 }

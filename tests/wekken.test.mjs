@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync } from 'node:fs';
+import { cpSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { nummer, persoon, project, startHub, tijdelijk } from './hulp.mjs';
@@ -383,6 +383,8 @@ test('de wekker in de plugin houdt zich aan zijn grenzen', { skip: !heeftClaude 
   const map = join(tijdelijk(t), 'plugin');
   cpSync(join(project, 'plugin'), map, { recursive: true });
   cpSync(join(project, 'tests', 'plugin.mod.ts'), join(map, 'hooks', 'plugin.test.ts'));
+  // Zoals de hub hem uitdeelt.
+  writeFileSync(join(map, 'hooks', 'uitgave.js'), "export const UITGAVE = { versie: '2-aaaaaaaaaaaa', van: 'http://127.0.0.1:4817' };\n");
   const uit = execFileSync('claude', ['plugin', 'test', map], { encoding: 'utf8', stdio: 'pipe' });
   assert.match(uit, /\b0 fail/);
 });

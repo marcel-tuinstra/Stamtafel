@@ -24,6 +24,7 @@ Dit is de afspraak over de hub, de plugin en de tests. Tekst tussen `aanhalingst
 | `src/tools.mjs` | lijst van MCP-tools, invoer keuren, tekst maken (§9) |
 | `src/nieuws.mjs` | nieuws en afbakening (§10) |
 | `src/wekken.mjs` | welke sessie wakker wordt, waarvoor, en wat die mag (§10) |
+| `src/uitgave.mjs` | welke pluginversie een computer heeft, en de melding als dat een andere is dan de hub uitdeelt (§11) |
 | `src/plugin-repo.mjs` | zip, git-route, installatie-opdracht, ingevulde berichten (§11) |
 | `src/status.mjs` | opmaak van de pagina's en de statuspagina (§12) |
 | `src/uitnodiging.mjs` | de pagina achter een link (§13) |
@@ -32,6 +33,9 @@ Dit is de afspraak over de hub, de plugin en de tests. Tekst tussen `aanhalingst
 | `plugin/hooks/lobby.js` | `/lobby`, de tool `lobby` en alle haken van de mod (§11) |
 | `plugin/hooks/chat.js` | bij welke lobby de chat hoort, de tools en het nieuws (§11) |
 | `plugin/hooks/hub.js` | praten met de hub, en de sleutels bewaren (§11) |
+| `plugin/hooks/bijwerken.js` | het venster en het bijwerken zelf (§11) |
+| `plugin/hooks/vanzelf.js` | vanzelf bijwerken aan of uit, in de instellingen van de gebruiker (§11) |
+| `plugin/hooks/uitgave.js` | versie en adres; de hub vult ze in bij het uitdelen (§11) |
 | `plugin/hooks/wekker.js` | wakker maken, en de rem in een gewekte beurt (§11) |
 | `plugin/types/index.d.ts`, `plugin/tsconfig.json` | types voor de mod; de tsconfig gaat niet mee naar de gebruiker |
 | `tests/` | §14 |
@@ -63,7 +67,7 @@ tools.mjs         TOOL_LIJST, INSTRUCTIES, bestaatTool(naam), roepTool(naam, inv
                     ctx = { db, nu, email, computerId, host, adres }
 nieuws.mjs        nieuws, nieuwsTussendoor, bevestig, berichtenVanaf, afbakenen en schoonmaken van tekst
 wekken.mjs        hoortBij, gaatWeg, andereChat, mensTypte, pakOp, wek
-plugin-repo.mjs   maakPluginRepo({ adres, map }) -> { marketplace, commit, catalogus, zip, zonderGit, opdracht, prompt, link,
+plugin-repo.mjs   maakPluginRepo({ adres, map }) -> { versie, marketplace, commit, catalogus, zip, zonderGit, opdracht, prompt, link,
                     uitnodiging(code) -> { prompt, link }, behandel(verzoek) }
                     map = pad van plugin/; verzoek = { methode, pad, zoek: URLSearchParams, koppen, body: Buffer }
                     behandel -> { status, koppen, body: Buffer } of null als het pad niet van de git-route is
@@ -285,6 +289,7 @@ Volgorde voor elk verzoek: Host, dan IP (regel 1 tot en met 3 van §5), dan de r
 | `gebeurtenissen` | `id` PK oplopend, `lobby_id`, `soort`, `nummer`, `tekst` (hooguit 500 tekens), `ingekort` 0/1, `van`, `door`, `computer_id`, `voor_email`, `op` |
 | `gelezen` | (`email`, `computer_id`, `sessie`, `lobby_id`) PK, `laatste_id`, `gezien_op`, `herinnerd_op` |
 | `wekkers` | (`email`, `lobby_id`) PK, `computer_id`, `sessie`, `vanaf_id`, `mens_id`, `verwerkt_id`: welke sessie wakker wordt (§10). `verwerkt_id` kwam later bij versie 4; een oudere hub van versie 4 werkt er gewoon mee. `sessie` is een spatie als de plek vrij is |
+| `plugins` | `computer_id` PK, `versie`, `op`, `gemeld`, `verteld`, `sessie`: welke plugin een computer gebruikt en of de gebruiker het al hoorde (§11); na 30 dagen stilte weg |
 | `eigen_werk` | (`lobby_id`, `nummer`) PK, `email`: taken die de gebruiker zelf oppakte (§10) |
 | `wekplekken` | (`email`, `lobby_id`, `computer_id`) PK, verder als `wekkers`, met `mens_op` (wanneer de gebruiker daar typte). Vervangt `wekkers`: bij het openen gaan de rijen mee, en de oude tabel blijft staan voor een oudere hub |
 | `computers` | `id` PK (van de sleutel), `naam`, `op` |
@@ -546,7 +551,7 @@ De hub maakt de plugin zelf, uit alle bestanden in `plugin/`. Alleen in `plugin.
 | http, of lokaal | git over "smart HTTP" (`/plugin.git`), want daar weigert Claude Code een zip | ook `git` |
 
 - De zip is niet ingepakt en heeft een vaste datum: dezelfde inhoud geeft dezelfde bytes.
-- `marketplace` = `lobby-` plus `new URL(adres).host` (dus zonder standaardpoort), elke reeks tekens buiten `a-z0-9` als één `-`, zonder `-` aan het eind. Elke hub heeft zo een eigen naam. `version` ontbreekt bewust, zodat elke wijziging doorkomt.
+- `marketplace` = `lobby-` plus `new URL(adres).host` (dus zonder standaardpoort), elke reeks tekens buiten `a-z0-9` als één `-`, zonder `-` aan het eind. Elke hub heeft zo een eigen naam. `version` ontbreekt bewust in `plugin.json`, zodat elke wijziging doorkomt. De eigen versie staat in `hooks/uitgave.js` (zie Bijwerken).
 - **Git.** Protocol v2, door de hub zelf gemaakt (geen git op de hub): bij het starten één commit in het geheugen, zonder voorganger en met datum 0, met `.claude-plugin/marketplace.json` (bron `./plugins/lobby`) en `plugins/lobby/`. `git pull` in een oude kloon faalt daarom; `claude plugin marketplace update` kloont opnieuw en werkt wel.
 - Alleen `service=git-upload-pack` en `Git-Protocol` met `version=2`, anders 400 `Werk git bij: protocol versie 2 is nodig.` POST-body: `gzip` toegestaan, uitgepakt hooguit 64 KiB. Alleen `ls-refs` en `fetch` van deze ene commit; andere `want`: 400.
 - Deze routes vragen geen sleutel, want de inhoud is niet geheim. De IP-lijst geldt wel. De strenge keuring van het adres (§3) houdt shelltekens uit de opdracht.
@@ -570,9 +575,41 @@ Zet de lobby in mijn Claude.
 3. Zeg daarna alleen: "Gelukt. Typ /lobby om te beginnen. Kent Claude dat nog niet? Begin dan eerst een nieuwe chat."
 ```
 
+### Bijwerken
+**De versie.** `uitgave.mjs` heeft een lijst `WIJZIGINGEN`: per uitgave een nummer en wat een gebruiker ervan merkt. Verandert er in `plugin/` iets wat hij merkt, dan komt er een regel met een hoger nummer bij. De versie is `{nummer}-{vingerafdruk}`. De vingerafdruk gaat over alles wat de hub uitdeelt, met het adres erin en zonder `hooks/uitgave.js`. Daarna schrijft de hub versie en adres in dat bestand. Zo verandert de versie niet door zichzelf.
+
+**Wie heeft wat.** De plugin stuurt de kop `X-Lobby-Versie` mee.
+
+| Kop | Betekenis |
+|---|---|
+| ontbreekt | een plugin van voor deze versies: ouder |
+| `los`, of iets onleesbaars | uit een map, of van een andere hub: hier gaat deze hub niet over, geen melding |
+| gelijk aan de hub | niets te melden |
+| hoger nummer dan de hub | de hub is terug naar een eerdere versie, en dat staat er ook zo |
+| lager nummer | nieuwer, met wat er sindsdien anders is |
+| zelfde nummer, andere vingerafdruk | nieuwer, zonder te weten wat er anders is |
+
+**De melding** gaat mee met het nieuws bij een bericht van de gebruiker (`tussendoor` met `bericht: true`, zonder `alleen` en zonder `mens: false`). `mens: false` stuurt de mod als het bericht zelf niet van de gebruiker komt, zoals een klaarmelding. Dus nooit in een gewekte beurt, en `wek` weet er niets van: niemand wordt er wakker voor. Eén keer per versie per computer. Pas na `gezien` van dezelfde sessie telt hij als verteld. Het zijn feiten, buiten de afbakening, want ze komen van de hub zelf. Claude vertelt het in eigen woorden. Het antwoord heeft dan ook `uitgave`.
+- Een plugin zonder versie heeft geen venster. Dan staat erbij hoe Claude het na een ja van de gebruiker zelf doet. De naam van de bron zoekt hij op de computer op: die staat niet in de melding.
+- Een plugin met versie zegt er zelf bij wat er nu volgt. Alleen die weet wat er al op schijf staat: hij leest `hooks/uitgave.js` in de map die `claude plugin list` noemt. Staat de versie van de hub er nog niet, dan komt er na de beurt een venster om bij te werken. Staat hij er al, bijvoorbeeld door een andere chat of vanzelf, dan gaat het alleen om herladen. In een terminal komt daar een venster voor. In een app vertelt Claude dat de gebruiker `/reload-plugins` typt.
+
+**Het ja** komt alleen uit een venster van de mod. Dat kan Claude niet invullen, en een ander in de lobby ook niet. Er zijn drie wegen naar dat venster: na de melding, via `/lobby` en `Bijwerken` (of `/lobby bijwerken`), en via de tool `lobby` met `doe: "bijwerken"`. Die tool zet alleen het venster klaar. In een gewekte beurt weigert de rem hem, en ook elke opdracht die plugins bijwerkt of `autoUpdate` in een instellingenbestand zet, zelfs als er eigen werk loopt. Erover schrijven, ernaar zoeken of het vastleggen in git mag gewoon (`buiten.js`).
+
+**Het bijwerken.** De mod vraagt aan Claude Code zelf welke plugins er staan (`claude plugin list --json`) en neemt die met de naam `lobby@…` uit dezelfde map als waar hij zelf draait. Dan `marketplace update` en `plugin update`. Naam en adres komen dus nooit uit een tekst van de hub. Het programma `claude` is dat van deze chat (via `CLAUDE_PID`), want de app heeft een eigen.
+- Niet tijdens een beurt, niet met een ander venster open, en niet als er op deze computer onbemand werk loopt. Een chat met zo'n beurt zet elke 30 seconden `onbemand {sessie}` in `$.store`; na 90 seconden stilte telt het niet meer. Dat geldt ook voor deze chat zelf. Het ja blijft staan tot het rustig is, zolang de chat open is. Kiest de gebruiker daarna `Nu niet`, dan vervalt het.
+- Een open venster houdt het wakker worden niet tegen: anders ligt een chat stil als de gebruiker wegliep. Tijdens het bijwerken zelf wordt de chat niet wakker, en dat hoort de hub (`kan: false`).
+- **Herladen.** In een terminal doet de mod zelf `/reload-plugins`. In een app mag dat alleen van de gebruiker. Dan zegt de mod dat die ene stap overblijft.
+- Sleutel, naam en koppeling staan in `$.store` en `$.state` en blijven. De bewaarde lijst met tools haalt de nieuwe versie opnieuw op; is de hub dan weg, dan werkt de oude lijst nog.
+
+**Voortaan vanzelf.** In hetzelfde venster kan de gebruiker kiezen dat Claude Code het voortaan zelf doet. Dan komt `"autoUpdate": true` bij alleen de eigen bron in `extraKnownMarketplaces`, in `settings.json` van de gebruiker. Er staat bij wat dat betekent: wie de hub beheert, kan dan nieuwe code op die computer zetten zonder dat hij het eerst ziet.
+- De rest van het bestand blijft letter voor letter gelijk. Is het kapot, staat de bron er niet in, is het een koppeling naar een ander bestand of regelt een beheerder deze bron, dan schrijft de mod niets. Veranderde het bestand intussen, dan begint hij opnieuw.
+- Uitzetten gaat via `/lobby` en `Bijwerken`. Er komt dan `false` te staan: Claude Code onthoudt de keuze ook in `known_marketplaces.json`, dus weghalen is niet genoeg.
+- Het aanbod komt alleen waar het werkt. Claude Code slaat het over bij `DISABLE_AUTOUPDATER`, `DISABLE_UPDATES` of `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, tenzij `FORCE_AUTOUPDATE_PLUGINS` aan staat. De desktop-app heeft de eerste aan staan. De mod zet die variabelen nooit zelf. Ook bij een hub op gewoon `http` in een netwerk komt het aanbod niet: daar kan iedereen op dat netwerk zich voordoen als de hub. Uitzetten kan altijd, ook als de nieuwe versie al klaarstaat.
+- De melding blijft bestaan, want een open chat draait door op de vorige versie. Claude zegt dan dat herladen genoeg is.
+
 ### In elke chat
 - **`/lobby`** komt van `$.command.register` (§13). Is die naam al bezet, dan staat dat alleen in het debuglog.
-- **De tool `mcp__lobby__lobby`** staat overal klaar, zodat het ook in gewone taal kan: `doe` = `starten` | `meedoen` | `verder` | `stoppen` | `kijken` (lobby's en uitnodigingen) | `naam` (anders heten, met `als`; kan in elke chat), met `naam`, `doel`, `van`, `mensen`, `link`, `lobby`, `als` (de naam waaronder). Alleen het hoofdgesprek. Een fout komt terug als `Niet gelukt: …`.
+- **De tool `mcp__lobby__lobby`** staat overal klaar, zodat het ook in gewone taal kan: `doe` = `starten` | `meedoen` | `verder` | `stoppen` | `kijken` (lobby's en uitnodigingen) | `naam` (anders heten, met `als`; kan in elke chat) | `bijwerken`, met `naam`, `doel`, `van`, `mensen`, `link`, `lobby`, `als` (de naam waaronder). Alleen het hoofdgesprek. Een fout komt terug als `Niet gelukt: …`.
 - Zonder `/lobby`, deze tool of de knop gaat er niets naar de hub.
 - **Een los geplakte link** (`…/u/{CODE}`) in een bericht geeft Claude een tip: open hem niet, maar roep de tool aan om mee te doen. Zonder verkeer naar de hub. Bij een onbekende hub alleen als de code eruitziet als `XXXX-XXXX` in hoofdletters.
 - **Geïnstalleerd via de knop:** dezelfde chat doet vanzelf mee. Dat gebeurt kort na het starten van de sessie, als de chat bij geen lobby hoort en het laatste bericht van de gebruiker dat van de knop is, met een link van de eigen hub. Zo nodig komt de naamvraag. Eén keer per chat; het dossier gaat mee met het volgende bericht.
@@ -631,10 +668,10 @@ Is de hub onbereikbaar of gaat de controle zelf mis, dan is het antwoord nee. Ra
 - Een ander programma van dezelfde gebruiker kan iets typen dat op een mens lijkt.
 
 ## 12. Statuspagina
-`/status.json`: `{ verbonden, lobbysOpen, vragenOpen, geweigerdVandaag, starten, netwerk, verbinding }`. De eerste vier zijn getallen.
+`/status.json`: `{ verbonden, lobbysOpen, vragenOpen, anderePlugin, geweigerdVandaag, starten, netwerk, verbinding }`. De eerste vijf zijn getallen.
 
 - `verbonden`: verschillende sleutels met een toegelaten `tools/call` in de laatste 15 minuten. De pagina zegt `AI's verbonden` met `actief in het laatste kwartier`. Twee sessies op één computer tellen als één.
-- `lobbysOpen`: lobby's met status open. `vragenOpen`: open vragen in open lobby's, aannames tellen mee. `geweigerdVandaag`: §5.
+- `lobbysOpen`: lobby's met status open. `vragenOpen`: open vragen in open lobby's, aannames tellen mee. `anderePlugin`: computers met een andere pluginversie dan de hub uitdeelt. `geweigerdVandaag`: §5.
 - `starten`: `Iedereen die hier kan komen` / `Alleen met een e-mailadres van een vast domein`. Op de pagina staat dat bij `Een lobby starten`, met daaronder `Meedoen`: `Alleen met een uitnodiging`.
 - `netwerk`: `Vaste lijst van IP-adressen` / `Alleen eigen netwerk` / `Geen beperking op IP-adres`. `verbinding`: `Versleuteld (https)` / `Niet versleuteld (http)`.
 
@@ -692,7 +729,8 @@ Alleen de pagina heeft de status uit de tabel; `/meedoen` antwoordt met 200. `/h
 ### Het menu achter `/lobby`
 Een keuzevenster, hooguit 4 keuzes, kop `Lobby`. Het telt de lobby's van elke hub waarvan de computer een sleutel heeft.
 - **Chat zonder lobby**, vraag `Wat wil je doen?`: eerst de uitnodigingen `Meedoen: {naam}`, dan de eigen lobby's `Verder in: {naam}`, dan `Lobby starten` en `Meedoen met een link`. Achter de naam staat `(van {eigenaar})` of `(van jou)`, en `al open in een andere chat` als een andere chat van jou er bij hoort en zich nog meldt. Die staan achteraan. Bij drie lobby's staan ze er alle drie, met `Lobby starten of een link plakken` als vierde keuze. Bij meer de eerste drie, met `Meer lobby's, starten of een link plakken`. Zo'n vierde keuze opent hetzelfde venster met de rest.
-- **Chat met een lobby**, vraag `Deze chat hoort bij "{naam}". Wat wil je doen?`: `Hoe staat het ervoor?` (Claude vertelt het), `Iemand uitnodigen` (alleen de eigenaar), `Stoppen in deze chat`, `Andere lobby`: het venster hierboven, zonder de lobby van deze chat.
+- **Chat met een lobby**, vraag `Deze chat hoort bij "{naam}". Wat wil je doen?`: `Hoe staat het ervoor?` (Claude vertelt het), `Iemand uitnodigen` (alleen de eigenaar), `Stoppen in deze chat`, `Andere lobby of bijwerken`: een tweede venster met `Andere lobby` (het venster hierboven, zonder de lobby van deze chat) en `Bijwerken` (§11).
+- `Bijwerken` staat ook in het venster zonder lobby. Bij twee lobby's zit het achter `Link plakken of bijwerken`, bij meer een venster verder. Weet de hub niet welke versie hij uitdeelt, dan staat het er alleen als vanzelf bijwerken aan staat.
 - `Iemand uitnodigen`: `Stuur deze link naar wie mee mag doen:`, de link, en `Of geef de code {CODE}. Allebei werken ze hooguit 24 uur. Een nieuwe maken kan altijd: vraag het je Claude.` En: `Wie je al kent, hoeft geen link. Noem je Claude dan de naam of het e-mailadres.`
 - `Mijn andere computer` (na `Iemand uitnodigen`, of voor wie geen eigenaar is in plaats daarvan): de code en de link voor een eigen computer (§5).
 - `Meedoen met een link`: `Plak de link of code die je kreeg.`
@@ -748,6 +786,7 @@ Alleen als de computer nog geen geldige sleutel voor die hub heeft: `Onder welke
 Login; bewijs dat een adres echt is; bewijs dat iets van een persoon komt; klussen; meepraten in een sessie; Codex-plugin; eigenaarschap overdragen; einddatum voor een sleutel; beheer in de browser; bescherming tegen overbelasting (doet de proxy; de hub telt alleen nieuwe mensen en lobby's); nieuw certificaat laden zonder herstart; lobby koppelen aan een projectmap; versleutelde database; op woorden zoeken of iets een aanname is.
 
 Bekende beperkingen van de plugin:
+- Bijwerken is getest met een losse Claude-map via de verbinding die een app gebruikt, en het venster en het herladen ook in een terminal. Niet in de desktop-app zelf en niet op Windows. De beheerde instellingen voor een team komen uit de documentatie en zijn niet geprobeerd.
 - Wakker worden is alleen in de terminal getest. In de desktop-app is wekken alleen gezien na een klik, in een andere proef.
 - Tijdens één lange stap, zoals een test van 10 minuten, of zolang Claude op een subagent wacht, komt er niets binnen.
 

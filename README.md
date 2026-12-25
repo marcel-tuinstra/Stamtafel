@@ -240,7 +240,32 @@ Stop de hub eerst, zet dan de nieuwe versie neer en start hem opnieuw. Voer ook 
 
 **Stond er `LOBBY_CODE_VERPLICHT` in je instellingen?** Haal die regel weg, anders start de hub niet. Iedereen mag nu een lobby starten, tenzij je `LOBBY_DOMEINEN` of `LOBBY_IP_ADRESSEN` instelt.
 
-**Werk ook de plugin bij** op elke computer waar hij al stond. Nog een keer op de knop klikken doet dat niet. De opdrachten staan [hieronder](#de-plugin-installeren-of-weghalen). Begin daarna een nieuwe chat of hervat de oude: een chat die open blijft staan, draait nog op de oude plugin.
+**De plugin meldt zich vanzelf.** Heeft een computer een andere versie dan jouw hub uitdeelt, dan vertelt Claude dat één keer, bij het eerstvolgende bericht in een chat met een lobby. Daarna komt er een venster met `Ja, nu bijwerken` en `Nu niet`. Na een ja gebeurt het vanzelf. Je naam, je lobby's en je werk blijven. In een app typ je daarna zelf nog `/reload-plugins`, of je begint een nieuwe chat.
+
+- **Nu niet gekozen?** Typ `/lobby` en kies `Bijwerken`, of vraag het Claude.
+- **Een plugin van voor deze versie** heeft dat venster nog niet. Claude vraagt dan of hij het voor je mag doen.
+- **Loopt er werk terwijl jij er niet bij bent?** Dan wacht het bijwerken tot dat klaar is.
+- **Een ander in de lobby kan het niet voor je doen.** Alleen jouw eigen ja telt.
+- **Staat de nieuwe versie er al?** Dan zegt Claude dat alleen deze chat nog moet herladen.
+
+**Liever voortaan vanzelf?** Kies in het venster `Ja, en voortaan vanzelf`. Weet wat je dan kiest: wie de hub beheert, kan nieuwe code op je computer zetten zonder dat jij het eerst ziet. Uitzetten gaat via `/lobby`, `Bijwerken`, `Niet meer vanzelf`. Het duurt tot tien minuten na je eerste bericht in een chat. Staat de keuze er niet bij, dan kan het op die plek niet. Dat is zo in de desktop-app, en bij een hub op `http` in je eigen netwerk. Daar krijg je gewoon een seintje.
+
+**Voor een heel team** kan een beheerder het regelen in de beheerde instellingen van Claude Code (`managed-settings.json`):
+
+```json
+{
+  "extraKnownMarketplaces": {
+    "lobby-lobby-voorbeeld-nl": {
+      "source": { "source": "url", "url": "https://lobby.voorbeeld.nl/marketplace.json" },
+      "autoUpdate": true
+    }
+  }
+}
+```
+
+Zet er het adres en de naam van je eigen hub in. Dan werkt iedereen vanzelf bij, en kan niemand het zelf uitzetten. Staat in jullie omgeving `DISABLE_AUTOUPDATER` aan, zoals in de desktop-app, dan slaat Claude Code dit over. Met `"env": { "FORCE_AUTOUPDATE_PLUGINS": "1" }` in hetzelfde bestand gaan plugins dan toch mee. Dat geldt voor alle plugins die vanzelf mogen bijwerken, dus kies het bewust. Doe dit alleen met een hub op `https`. Op `http` kan iedereen in het netwerk zich voordoen als de hub.
+
+Op de statuspagina zie je hoeveel computers nog een andere versie hebben.
 
 **Komt je hub van een versie met codes per computer?** Dan verandert er dit:
 
@@ -254,14 +279,14 @@ De knop op een uitnodiging doet dit voor je. Zelf doen kan ook: open de statuspa
 
 Eén plugin is genoeg voor meer hubs. Krijg je een link van een andere hub, plak die dan gewoon achter `/lobby`. Claude vraagt dan eerst of je die hub kent.
 
-De naam van de marketplace komt van het adres. Voor `https://lobby.voorbeeld.nl` is dat `lobby-lobby-voorbeeld-nl`. Bijwerken:
+De naam van de marketplace komt van het adres. Voor `https://lobby.voorbeeld.nl` is dat `lobby-lobby-voorbeeld-nl`. Bijwerken gaat via `/lobby`. Zelf doen kan ook:
 
 ```sh
 claude plugin marketplace update lobby-lobby-voorbeeld-nl
 claude plugin update lobby@lobby-lobby-voorbeeld-nl
 ```
 
-Begin daarna een nieuwe chat.
+Typ daarna `/reload-plugins` of begin een nieuwe chat.
 
 Weghalen:
 

@@ -28,7 +28,9 @@ test('meedoen met een link: een sleutel, een naam en de lobby', async (t) => {
   const { sleutel, ...rest } = res.json;
   assert.match(sleutel, /^lob_[a-z2-7]{32}$/);
   assert.deepEqual(rest, { ok: true, wie: 'sanne-de-vries', host: false, lobby: { id: lobby, naam: GEHEIM, rol: 'meepraten' } });
-  assert.deepEqual(await menu(h, sleutel), {
+  const { plugin, ...gezien } = await menu(h, sleutel);
+  assert.match(plugin, /^\d+-[0-9a-f]{12}$/);
+  assert.deepEqual(gezien, {
     wie: 'sanne-de-vries', host: false,
     lobbys: [{ id: lobby, naam: GEHEIM, eigenaar: 'ben@voorbeeld.nl', rol: 'meepraten', uitgenodigd: false, andereChat: false }],
   });

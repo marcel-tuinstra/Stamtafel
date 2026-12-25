@@ -165,3 +165,27 @@ function gaat(tekst, diep) {
 }
 
 export const gaatNaarBuiten = (opdracht) => gaat(String(opdracht ?? ''), 0);
+
+const PLUGINWERK = new Set(['update', 'install', 'i', 'uninstall', 'remove', 'rm', 'enable', 'disable', 'marketplace']);
+const INSTELLING = /(?:^|[\\/=])(?:settings[\w.-]*|known_marketplaces)\.json$/i;
+const VANZELF = /autoupdate/i;
+
+function plugins(tekst, vanzelf, diep) {
+  if (diep > DIEP) return true;
+  const { opdrachten, binnen } = lees(tekst);
+  return binnen.some((x) => plugins(x, vanzelf, diep + 1)) || opdrachten.some((woorden) => {
+    const los = woorden.filter((x) => !optie(x));
+    if (los.some((x, i) => /^plugins?$/i.test(x) && PLUGINWERK.has(los[i + 1]))) return true;
+    const programma = naam(los.find((x) => !/^(?:\w+=|\d)/.test(x) && !DRAAIT.has(naam(x))));
+    if (programma === 'git') return false;
+    // Wat een eigen stukje code doet, lezen we niet. Dan telt dat het bestand erin staat.
+    if (TOLK.has(programma)) return woorden.some((x) => /\s/.test(x) && plugins(x, vanzelf, diep + 1)) || (vanzelf && /(?:settings[\w.-]*|known_marketplaces)\.json/i.test(tekst));
+    return vanzelf && woorden.some((x) => INSTELLING.test(x));
+  });
+}
+
+// Werkt dit een plugin bij, of zet het vanzelf bijwerken aan of uit? Erover schrijven of ernaar zoeken mag gewoon.
+export function raaktPlugins({ input, isReadOnly }) {
+  if (typeof input?.command === 'string') return !isReadOnly && plugins(input.command, VANZELF.test(input.command), 0);
+  return Object.entries(input ?? {}).some(([veld, x]) => /path/i.test(veld) && typeof x === 'string' && INSTELLING.test(x)) && VANZELF.test(JSON.stringify(input));
+}

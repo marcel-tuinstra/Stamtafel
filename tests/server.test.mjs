@@ -136,7 +136,7 @@ test('statuspagina: alleen cijfers, geen namen, adressen, codes of sleutels', as
 
   const cijfers = await h.status();
   assert.deepEqual(cijfers, {
-    verbonden: 2, lobbysOpen: 1, vragenOpen: 2, geweigerdVandaag: 1,
+    verbonden: 2, lobbysOpen: 1, vragenOpen: 2, anderePlugin: 0, geweigerdVandaag: 1,
     starten: 'Alleen met een e-mailadres van een vast domein', netwerk: 'Alleen eigen netwerk', verbinding: 'Niet versleuteld (http)',
   });
 

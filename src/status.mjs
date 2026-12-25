@@ -67,6 +67,7 @@ export function statusPagina(gegevens, repo) {
     ['Meedoen', 'Alleen met een uitnodiging'],
     ['Netwerk', gegevens.netwerk],
     ['Verbinding', gegevens.verbinding],
+    ['Plugin', gegevens.anderePlugin === 0 ? 'Overal gelijk aan deze hub' : `${gegevens.anderePlugin} ${gegevens.anderePlugin === 1 ? 'computer' : 'computers'} met een andere versie`],
   ].map(([naam, waarde]) => `<div><dt>${naam}</dt><dd>${veilig(waarde)}</dd></div>`);
 
   return maakPagina('Lobby-hub', `<header><h1>Lobby-hub</h1><span class="ok">Werkt</span></header>

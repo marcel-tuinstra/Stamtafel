@@ -4,6 +4,7 @@ import { heeftMeer, INHOUD, noemComputer } from './computers.mjs';
 import { hernoemOok, PLEKKEN } from './hernoemen.mjs';
 import { naamVan } from './namen.mjs';
 import { fout, gebeurtenis, nieuweLink, openLobbys, trekLinksIn } from './opslag.mjs';
+import { isAnders } from './uitgave.mjs';
 
 const MINUTEN = 15;
 const MAX = 10;
@@ -146,6 +147,6 @@ export function computers(ctx, { doe, naam, nieuw, deze, lobby }) {
   const lijst = geldige(ctx.db, ctx.email);
   return { tekst: [
     heeftMeer(ctx) ? 'De computers van je gebruiker:' : 'Je gebruiker doet mee met één computer:',
-    ...lijst.map((c) => `- ${c.naam}${c.id === ctx.computerId ? ' (deze)' : ''}, ${laatst(ctx.nu, c.laatst_gebruikt_op)}`),
+    ...lijst.map((c) => `- ${c.naam}${c.id === ctx.computerId ? ' (deze)' : ''}, ${laatst(ctx.nu, c.laatst_gebruikt_op)}${isAnders(ctx, c.id) ? ', andere versie van de lobby dan de hub uitdeelt' : ''}`),
   ].join('\n') };
 }
