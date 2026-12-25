@@ -5,7 +5,7 @@ import { createServer as maakHttps } from 'node:https';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { GRENS_TEKST, maakGrenzen } from './grenzen.mjs';
-import { domeinToegestaan, naamVan, normaalEmail } from './namen.mjs';
+import { domeinToegestaan, isZin, naamUitZin, naamVan, normaalEmail, TE_LANG } from './namen.mjs';
 import { normaalIp } from './netwerk.mjs';
 import { noteerVerbinding, openOpslag, STARTEN_MAG_NIET, tellingen, transactie } from './opslag.mjs';
 import { maakPluginRepo } from './plugin-repo.mjs';
@@ -161,6 +161,13 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
 
   const geweigerd = (reden, tekst) => ({ ok: false, reden, tekst });
 
+  // Typte iemand een hele zin, dan zeggen we dat, met een voorstel als zijn naam erin staat.
+  function vraagNaam(naam) {
+    if (typeof naam !== 'string' || !naamVan(naam)) return geweigerd('naam', linkFout('naam').tekst);
+    const voorstel = naamUitZin(naam);
+    return { ...geweigerd('naam', `${TE_LANG}${voorstel ? ` Bijvoorbeeld ${voorstel}.` : ''}`), ...(voorstel && { voorstel }) };
+  }
+
   // Een link of code inwisselen voor een sleutel, en zo meedoen.
   function meedoen({ code, naam, email }, bron, koppen) {
     const gelezen = leesCode(code);
@@ -177,7 +184,7 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
     if (uit.sleutel) grenzen.tel('sleutels', bron);
     if (uit.ok) return uit;
     // Nog geen naam is geen weigering: de plugin vraagt hem en komt terug.
-    if (uit.reden === 'naam') return geweigerd(uit.reden, linkFout(uit.reden).tekst);
+    if (uit.reden === 'naam') return vraagNaam(naam);
     if (uit.reden === 'email') return { ...geweigerd(uit.reden, linkFout(uit.reden).tekst), van: uit.van };
     if (uit.reden === 'onbekend') toegang.telFout(bron, gelezen);
     return nee(uit.reden, uit.max);
@@ -200,7 +207,7 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
     if (!houder) {
       const grens = transactie(db, () => grenzen.sleutel(bron));
       if (grens) return nee(grens, GRENS_TEKST[grens]);
-      if (typeof naam !== 'string' || !naamVan(naam)) return geweigerd('naam', 'Onder welke naam doe je mee?');
+      if (typeof naam !== 'string' || !naamVan(naam) || isZin(naam)) return vraagNaam(naam);
     }
     const uit = sleutels.registreer({ naam, sleutel, host: domeinen.length > 0 });
     if (uit.sleutel) grenzen.tel('sleutels', bron);

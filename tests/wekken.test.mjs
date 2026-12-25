@@ -58,16 +58,57 @@ test('nieuws dat niets vraagt en je werk niet raakt, wekt niet', async (t) => {
   assert.deepEqual(await wakker(), { ben: false, sanne: true });
 });
 
-test('nieuw werk wekt wie het doet, en de eigenaar hoort het als alles klaar is', async (t) => {
+test('nieuw werk wekt wie het doet, en de eigenaar hoort elke taak die klaar is, ook als er nog werk loopt', async (t) => {
   const { doe, wakker, lees } = await opzet(t);
   const n = nummer(await doe(ben, 'noteer', { soort: 'verdeling', tekst: 'het scherm', van: 'persoon', wie: sanne.email }));
   const m = nummer(await doe(milan, 'noteer', { soort: 'verdeling', tekst: 'de knop', van: 'ai' }));
   assert.deepEqual(await wakker(), { ben: false, sanne: true });
   await lees();
   await doe(sanne, 'noteer', { soort: 'verdeling', nummer: n, stand: 'klaar', van: 'ai' });
-  assert.deepEqual(await wakker(), NIEMAND);
+  assert.deepEqual(await wakker(), { ben: true, sanne: false });
+  await lees();
   await doe(milan, 'noteer', { soort: 'verdeling', nummer: m, stand: 'klaar', van: 'ai' });
   assert.deepEqual(await wakker(), { ben: true, sanne: false });
+});
+
+test('alleen het klaar worden zelf wekt de eigenaar, niet elke wijziging', async (t) => {
+  const { doe, wakker, lees } = await opzet(t);
+  // Ben heeft zelf ook werk lopen, en dat blijft zo.
+  await doe(ben, 'noteer', { soort: 'verdeling', tekst: 'de api', van: 'persoon', stand: 'bezig' });
+  const n = nummer(await doe(sanne, 'noteer', { soort: 'verdeling', tekst: 'het scherm', van: 'ai' }));
+  const taak = (velden) => doe(sanne, 'noteer', { soort: 'verdeling', nummer: n, van: 'ai', ...velden });
+  const stil = async (velden) => { await taak(velden); assert.deepEqual(await wakker(), NIEMAND, JSON.stringify(velden)); };
+  await stil({ stand: 'bezig', voortgang: 'De kop staat er, nu de knoppen.' });
+  await stil({ voortgang: '[klaar] zegt iemand in de tekst' });
+  await stil({ tekst: '[klaar] het scherm' });
+  await taak({ stand: 'klaar', voortgang: 'Af en getest.' });
+  assert.deepEqual(await wakker(), { ben: true, sanne: false });
+  await lees();
+  await stil({ voortgang: 'Nog een tikfout weggehaald.' });
+  await stil({ tekst: 'het scherm met knoppen' });
+  // Gaat hij weer open voordat Ben keek, dan is er niets klaar.
+  await stil({ stand: 'bezig' });
+  await taak({ stand: 'klaar', tekst: 'het scherm, nu echt' });
+  assert.deepEqual(await wakker(), { ben: true, sanne: false });
+  await taak({ stand: 'bezig' });
+  assert.deepEqual(await wakker(), NIEMAND);
+});
+
+test('voortgang staat in het dossier en het nieuws, met wie en hoe lang geleden', async (t) => {
+  const { h, doe, lees, nieuws, wakker } = await opzet(t);
+  const n = nummer(await doe(ben, 'noteer', { soort: 'verdeling', tekst: 'het scherm', van: 'persoon', wie: sanne.email }));
+  await lees();
+  await doe(sanne, 'noteer', { soort: 'verdeling', nummer: n, stand: 'bezig', van: 'ai', voortgang: 'De kop staat er, nu de knoppen.' });
+  assert.deepEqual(await wakker(), NIEMAND);
+  assert.match(await nieuws(ben, 'ben-1'), /verdeling #\d+ van sanne@voorbeeld\.nl \(ai\), voor sanne@voorbeeld\.nl: \[bezig\] het scherm \| voortgang: De kop staat er/);
+  h.klok.verder(12 * 60_000);
+  for (const extra of [{}, { wat: 'alles' }, { nummer: n }]) {
+    assert.match(await doe(ben, 'lees', extra), /het scherm\n\| {3}voortgang \(ai, sanne@voorbeeld\.nl\), 12 minuten geleden: De kop staat er, nu de knoppen\./);
+  }
+  assert.match(await doe(sanne, 'noteer', { soort: 'verdeling', nummer: n, van: 'ai', voortgang: 'De kop staat er, nu de knoppen.' }), /Niets veranderd/);
+  await doe(sanne, 'noteer', { soort: 'verdeling', nummer: n, van: 'ai', voortgang: 'Klaar op de knoppen na.' });
+  assert.doesNotMatch(await doe(ben, 'lees', {}), /De kop staat er/);
+  assert.match(await h.mis(sanne, 'noteer', { soort: 'aanname', tekst: 'x', van: 'ai', voortgang: 'y' }), /voortgang/);
 });
 
 test('precies één sessie per persoon en lobby', async (t) => {

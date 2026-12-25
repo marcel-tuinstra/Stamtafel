@@ -3,7 +3,7 @@ import { expect, mock, test } from 'claude-code/testing'
 const HUB = 'http://127.0.0.1:4817'
 const LINK = `${HUB}/u/K7QM-2XRD`
 const WAAROVER = 'Waar gaat het over? Typ het in één zin. Wil je mensen erbij, noem dan hun e-mailadres.'
-const TOOLS = ['start', 'join', 'lees', 'nodig_uit', 'noteer', 'vraag', 'antwoord', 'besluit', 'sluit', 'nieuws'].map((name) => ({
+const TOOLS = ['start', 'join', 'lees', 'nodig_uit', 'noteer', 'vraag', 'antwoord', 'besluit', 'sluit', 'naam', 'nieuws'].map((name) => ({
   name, description: name, inputSchema: { type: 'object', properties: { lobby: { type: 'string' }, soort: {}, nummer: {}, stand: {}, van: {}, wie: {}, tekst: {} }, required: ['lobby'] },
 }))
 
@@ -116,7 +116,7 @@ test('meedoen met een link: naam kiezen, sleutel in het kastje, en die komt nerg
   s.keuzes = ['Sanne']
   const uit = await typ(LINK)
   expect(s.gevraagd).toEqual([['Onder welke naam doe je mee? De anderen zien deze naam.', 'Sanne', 'Sanne de Vries']])
-  expect(uit.text).toBe('Je doet mee in "Folder" als sanne. Vraag je Claude gerust hoe het ervoor staat.')
+  expect(uit.text).toBe('Je doet mee in "Folder" als sanne. Wil je anders heten, zeg dat dan gewoon. Vraag je Claude gerust hoe het ervoor staat.')
   expect(uit.context[0]).toContain('DE REGELS')
   expect(uit.context[0]).toContain('HET DOSSIER')
   expect(s.kast.get(`sleutel ${HUB}`)).toEqual({ sleutel: 'lob_nieuw' })
@@ -128,6 +128,36 @@ test('meedoen met een link: naam kiezen, sleutel in het kastje, en die komt nerg
   await mens()
   expect(s.context.at(-1)).toEqual(['NIEUWS'])
   expect(s.vragen.at(-1)).toEqual({ tool: 'nieuws', sessie: 's1', lobby: 'abcd2345', vorm: 'tussendoor', bericht: true, gezien: 9 })
+})
+
+test('typt iemand een zin als naam, dan komt de vraag terug met het voorstel van de hub', async ($, on) => {
+  const { s, typ } = await opzet($, on, { lobby: false, sleutel: false })
+  const klaar = { ok: true, sleutel: 'x', wie: 'kim', host: false, lobby: { id: 'abcd2345', naam: 'Folder', rol: 'meepraten' } }
+  s.meedoen = (b: any) => (b.naam === 'Kim' ? klaar : { ok: false, reden: 'naam', tekst: 'EEN ZIN.', ...(b.naam && { voorstel: 'Kim' }) })
+  s.keuzes = ['Ik ben Kim, vanaf mijn laptop', 'Kim']
+  expect((await typ(LINK)).text).toContain('als kim.')
+  expect(s.gevraagd[1]).toEqual(['EEN ZIN. De anderen zien deze naam.', 'Kim', 'Sanne'])
+  // Blijft het een zin, dan houdt het op en is er niets gebeurd.
+  s.gevraagd = []
+  s.keuzes = ['nog een zin', 'nog een zin', 'nog een zin', 'nog een zin']
+  expect((await typ(LINK)).text).toBe('EEN ZIN.')
+  expect(s.gevraagd).toHaveLength(3)
+})
+
+test('anders heten kan in elke chat, zonder toestemmingsvraag als de gebruiker de naam zelf noemde', async ($, on) => {
+  const { s, mens, tool, mag } = await opzet($, on, { lobby: false })
+  s.check = 'ask'
+  expect(await mag('mcp__lobby__lobby', { doe: 'naam', als: 'Kim' })).toBe('ask')
+  await mens('noem me voortaan Kim')
+  expect(await mag('mcp__lobby__lobby', { doe: 'naam', als: 'Kim' })).toBe('allow')
+  expect(await mag('mcp__lobby__lobby', { doe: 'naam', als: 'Milan' })).toBe('ask')
+  expect(await mag('mcp__lobby__lobby', { doe: 'naam' })).toBe('ask')
+  await tool('lobby', { doe: 'naam', als: 'Kim' })
+  expect(s.vragen.at(-1)).toEqual({ tool: 'naam', naam: 'Kim' })
+  s.check = 'allow'
+  expect(await tool('lobby', { doe: 'naam' })).toContain('Niet gelukt')
+  s.kast.clear()
+  expect(await tool('lobby', { doe: 'naam', als: 'Kim' })).toContain('nog geen naam')
 })
 
 test('wacht de host op een e-mailadres, dan vraagt hij dat één keer; nee en wegklikken mag', async ($, on) => {
@@ -164,7 +194,7 @@ test('geïnstalleerd via de knop: dezelfde chat vraagt de naam en doet mee, éé
   s.keuzes = ['Sanne']
   await verder(5)
   expect(s.gevraagd).toHaveLength(1)
-  expect(s.logs).toEqual(['Je doet mee in "Folder" als sanne. Vraag je Claude gerust hoe het ervoor staat.'])
+  expect(s.logs).toEqual(['Je doet mee in "Folder" als sanne. Wil je anders heten, zeg dat dan gewoon. Vraag je Claude gerust hoe het ervoor staat.'])
   await mens()
   expect(s.context.at(-1)[0]).toContain('HET DOSSIER')
   await mens()

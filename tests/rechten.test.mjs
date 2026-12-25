@@ -205,7 +205,7 @@ test('uitnodigen: niet jezelf, en niet wie je nog niet kent', async (t) => {
   const { h, lobby } = await opzet(t);
   assert.equal(await h.mis(sanne, 'nodig_uit', { lobby, wie: sanne.email, rol: 'meekijken' }), 'Fout: Je bent zelf de eigenaar.');
   const uit = await h.goed(sanne, 'nodig_uit', { lobby, wie: 'eva@voorbeeld.nl' });
-  assert.match(uit, /^eva@voorbeeld\.nl ken je hier nog niet\. Zeg tegen je gebruiker: stuur eva@voorbeeld\.nl deze ene keer de link/);
+  assert.match(uit, /^eva@voorbeeld\.nl ken je hier nog niet\. Deze persoon heeft één keer de link hieronder nodig/);
   assert.match(uit, /\/u\//);
   // Alleen de eigenaar ziet wie er op de lijst staat.
   assert.match(await h.goed(sanne, 'lees', { lobby }), /eva@voorbeeld\.nl: nog niet binnen/);

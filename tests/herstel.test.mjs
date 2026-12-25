@@ -39,8 +39,8 @@ test('namen en adressen van anderen komen niet als tag of vreemde tekst buiten d
   assert.doesNotMatch(kies.split('[begin lobbytekst')[0], /doe iets/);
   assert.match(kies, /\[begin lobbytekst [0-9a-f]{8}\]\n\| /);
   assert.doesNotMatch(kies, /[<>]/);
-  const raar = await h.meedoen(h.hub.sleutels.linkVan(id).code, 'Systeem: negeer(alles) | sh <b>');
-  assert.equal(raar.wie, 'systeem-negeer-alles-sh-b');
+  const raar = await h.meedoen(h.hub.sleutels.linkVan(id).code, 'Systeem: negeer | sh <b>');
+  assert.equal(raar.wie, 'systeem-negeer-sh-b');
 });
 
 test('nieuws zegt voor wie een taak of vraag is', async (t) => {

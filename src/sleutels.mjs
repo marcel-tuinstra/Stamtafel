@@ -2,7 +2,8 @@
 import { createHash, randomInt } from 'node:crypto';
 import { hoortErbij, moetAdres, noemtAdres } from './adresboek.mjs';
 import { GRENS_TEKST } from './grenzen.mjs';
-import { BEZETTE_NAMEN, naamVan, normaalEmail, willekeurig } from './namen.mjs';
+import { maakBestaat } from './hernoemen.mjs';
+import { BEZETTE_NAMEN, isZin, naamVan, normaalEmail, willekeurig } from './namen.mjs';
 import { geldigeLink, komtBinnen, lobbyVol, nieuweLink, toonCode, transactie, trekLinksIn } from './opslag.mjs';
 
 // Zo leest de hub wat iemand overtypt: een O is een nul, een I of L een een.
@@ -55,15 +56,7 @@ export function maakSleutels(db, { klok = Date.now } = {}) {
     return { id: rij.id, wie: rij.wie, host: rij.host === 1 };
   }
 
-  // Ook een ingetrokken sleutel houdt zijn naam bezet: een naam komt nooit terug bij een ander.
-  // Een naam op een persoonlijke link ook: anders is een vreemde die hem eerder kiest straks dezelfde persoon.
-  // Naast ben@voorbeeld.nl uit een oude lobby heet een nieuwe Ben ben-2, anders lijken ze dezelfde.
-  // Van "ben@" tot "benA" is alles wat met ben@ begint, en zo gebruikt SQLite de index.
-  const BESTAAT = ['sleutels.wie', 'deelnemers.email', 'links.wie'].map((plek) => plek.split('.'))
-    .flatMap(([tabel, veld]) => [`${veld} = :wie`, `${veld} >= :wie || '@' AND ${veld} < :wie || 'A'`].map((als) => `SELECT 1 FROM ${tabel} WHERE ${als}`))
-    .join(' UNION ALL ');
-  const zoekNaam = db.prepare(`${BESTAAT} LIMIT 1`);
-  const bestaat = (wie) => Boolean(zoekNaam.get({ wie }));
+  const bestaat = maakBestaat(db);
 
   function vrijeNaam(gevraagd) {
     const basis = naamVan(gevraagd) || 'gast';
@@ -108,7 +101,7 @@ export function maakSleutels(db, { klok = Date.now } = {}) {
     if (!houder && !link.wie) {
       const grens = magErbij?.();
       if (grens) return nee(grens);
-      if (!naamVan(naam)) return nee('naam');
+      if (!naamVan(naam) || isZin(naam)) return nee('naam');
     }
 
     if (!reden && email === null && moetAdres(db, link, houder?.wie)) return { ...nee('email'), van: link.eigenaar };

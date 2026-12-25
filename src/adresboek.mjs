@@ -1,7 +1,7 @@
 // Mensen op e-mailadres op de lijst van een lobby. Er is geen login, dus een adres is te verzinnen.
 // Daarom geldt wat iemand opgeeft alleen voor de eigenaar van wie hij de link kreeg, en nooit voor de hele hub.
 // Anders zet een vreemde ben@ op zijn eigen lijst, wisselt zijn eigen link in als ben@, en krijgt daarna Bens uitnodigingen.
-import { fout, kent, lijktOp, lobbyVol, nodigUit as nodigNaamUit, nodigLinkUit, trekLinksIn, voorSchrijven } from './opslag.mjs';
+import { fout, kent, lijktOp, lobbyVol, nodigUit as nodigNaamUit, nodigLinkUit, nuHeet, trekLinksIn, voorSchrijven } from './opslag.mjs';
 
 const MAX = 50;
 export const NIEMAND = 'niemand';
@@ -16,8 +16,8 @@ const doetMee = (db, lobbyId, wie) => Boolean(db.prepare('SELECT 1 FROM deelneme
 
 const opLijst = (db, lobbyId, adres) => db.prepare('SELECT * FROM lijst WHERE lobby_id = ? AND adres = ?').get(lobbyId, adres);
 
-// Een adres dat je gebruiker noemt, als naam in de lobby. Alleen uit zijn eigen adresboek.
-export const heet = ({ db, email }, wie) => (wie?.includes('@') ? wieHeeft(db, email, wie) ?? wie : wie);
+// Een adres of een naam van vroeger, als naam in de lobby. Alleen van wie je kent.
+export const heet = (ctx, wie) => wie && nuHeet(ctx, wieHeeft(ctx.db, ctx.email, wie) ?? wie);
 
 // Deze persoon mag erin, omdat zijn adres op de lijst staat. vanzelf: zonder die lijst had hij geen toegang.
 function laatErin(db, lobbyId, adres, wie) {
@@ -159,7 +159,9 @@ function zetRecht(ctx, lobby, adres, is) {
   return uit;
 }
 
-export function nodigUit(ctx, { is, ...a }) {
+export function nodigUit(ctx, { is: isVan, ...a }) {
+  if (a.wie && !a.wie.includes('@')) a.wie = nuHeet(ctx, a.wie);
+  const is = isVan && nuHeet(ctx, isVan);
   const { wie, rol, nieuw } = a;
   if (is !== undefined && (!wie?.includes('@') || rol)) fout('Veld "is" klopt niet.');
   if (!wie || nieuw || (rol === 'geen' && !wie.includes('@'))) return nodigNaamUit(ctx, a);

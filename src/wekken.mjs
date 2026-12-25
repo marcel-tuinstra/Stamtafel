@@ -107,6 +107,12 @@ export function pakOp(ctx, sessie, lobby, nummer) {
 const KAN_MEEPRATEN = (adres) => `EXISTS (SELECT 1 FROM deelnemers d2
   WHERE d2.lobby_id = l.id AND d2.email = ${adres} AND d2.status = 'actief' AND d2.rol <> 'meekijken')`;
 
+// Dit bericht maakte de taak klaar. Een latere wijziging van een taak die al klaar was, telt niet.
+// De stand staat vóór de vrije tekst, dus die is niet na te maken (zie noteer in opslag.mjs).
+const KLAAR = (b) => `(${b}.tekst LIKE '[klaar] %' OR ${b}.tekst LIKE 'gewijzigd: [klaar] %')`;
+const WERD_KLAAR = `${KLAAR('g')} AND NOT coalesce((SELECT ${KLAAR('v')} FROM gebeurtenissen v
+  WHERE v.lobby_id = g.lobby_id AND v.nummer = g.nummer AND v.soort = 'verdeling' AND v.id < g.id ORDER BY v.id DESC LIMIT 1), 0)`;
+
 // Eerst kijken of het nog speelt: een beantwoorde vraag is geen reden meer. Iets dat verviel, juist wel.
 // Een vraag voor iemand die er niet is, wacht op de eigenaar: dezelfde regel als bij antwoord.
 const REDENEN = `CASE
@@ -116,6 +122,7 @@ const REDENEN = `CASE
     AND NOT EXISTS (SELECT 1 FROM antwoorden a WHERE a.lobby_id = g.lobby_id AND a.vraag_nummer = g.nummer AND a.door = :email)
   WHEN g.soort = 'antwoord' THEN g.voor_email = :email AND r.vervallen = 0
   WHEN g.soort = 'verdeling' THEN (r.wie = :email AND (r.stand <> 'klaar' OR r.vervallen = 1))
+    OR (l.eigenaar = :email AND r.stand = 'klaar' AND r.vervallen = 0 AND ${WERD_KLAAR})
     OR (l.eigenaar = :email AND (r.stand = 'klaar' OR r.vervallen = 1) AND NOT EXISTS (
       SELECT 1 FROM regels x WHERE x.lobby_id = g.lobby_id AND x.soort = 'verdeling' AND x.vervallen = 0 AND x.stand <> 'klaar'))
   WHEN g.soort IN ('besluit', 'afspraak', 'doel') THEN EXISTS (

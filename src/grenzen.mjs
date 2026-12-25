@@ -26,7 +26,7 @@ export const GRENS_TEKST = {
 // komt uit een oudere database en moet nog terugkomen.
 const LEEG = `SELECT l.id FROM lobbys l WHERE l.gemaakt_op < :voor
   AND (SELECT count(*) FROM regels r WHERE r.lobby_id = l.id) <= 1
-  AND (SELECT count(*) FROM gebeurtenissen g WHERE g.lobby_id = l.id AND g.soort <> 'gesloten') <= 1
+  AND (SELECT count(*) FROM gebeurtenissen g WHERE g.lobby_id = l.id AND g.soort NOT IN ('gesloten', 'naam')) <= 1
   AND (SELECT count(*) FROM deelnemers d WHERE d.lobby_id = l.id) <= 1
   AND NOT EXISTS (SELECT 1 FROM lijst p WHERE p.lobby_id = l.id)
   AND NOT EXISTS (SELECT 1 FROM antwoorden a WHERE a.lobby_id = l.id)
@@ -36,7 +36,7 @@ const LEEG = `SELECT l.id FROM lobbys l WHERE l.gemaakt_op < :voor
   AND NOT EXISTS (SELECT 1 FROM links k WHERE k.wie = l.eigenaar AND k.verloopt_op >= :voor)
   AND NOT EXISTS (SELECT 1 FROM links k WHERE k.lobby_id = l.id AND k.verloopt_op >= :voor)
   LIMIT 1000`;
-const VAN_LOBBY = ['gelezen', 'wekkers', 'eigen_werk', 'links', 'antwoorden', 'gebeurtenissen', 'regels', 'deelnemers', 'lijst'];
+const VAN_LOBBY = ['gelezen', 'wekkers', 'eigen_werk', 'links', 'antwoorden', 'gebeurtenissen', 'regels', 'deelnemers', 'lijst', 'voortgang'];
 
 // Een sleutel van iemand die nooit in een lobby zat, en die al 30 dagen niets deed. Intrekken, niet wissen: zijn naam mag nooit bij een ander terechtkomen.
 const ONGEBRUIKT = `UPDATE sleutels AS s SET ingetrokken_op = :nu WHERE s.ingetrokken_op IS NULL AND s.host = 0

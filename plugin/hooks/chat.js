@@ -33,7 +33,7 @@ const WEK_TOOL = {
 };
 
 // Deze doet de mod zelf.
-const NIET_DOORGEVEN = ['start', 'join', 'nieuws'];
+const NIET_DOORGEVEN = ['start', 'join', 'naam', 'nieuws'];
 
 // Een chat hoort bij één lobby: welke, vult de mod in.
 function zonderLobby({ name, description, inputSchema }) {

@@ -32,7 +32,7 @@ async function opzet(t, env) {
 test('de eerste keer een link, daarna staat elke nieuwe lobby vanzelf in het menu', async (t) => {
   const { h, start, komt, menu, lees, milan } = await opzet(t);
   const een = await start(milan, BEN);
-  assert.match(een.uit, /^ben@voorbeeld\.nl ken je hier nog niet\. Zeg tegen je gebruiker: stuur ben@voorbeeld\.nl deze ene keer de link hieronder\. Daarna hoeft dat niet meer\.$/m);
+  assert.match(een.uit, /^ben@voorbeeld\.nl ken je hier nog niet\. Deze persoon heeft één keer de link hieronder nodig, daarna niet meer\. Vraag je gebruiker om die te sturen\.$/m);
   // Nog voor Ben er is, start Milan er nog een voor hem.
   const twee = await start(milan, `Ben <${BEN.toUpperCase()}>`, 'twee');
   assert.match(await lees(milan, een.id), /ben@voorbeeld\.nl: nog niet binnen/);
@@ -45,7 +45,7 @@ test('de eerste keer een link, daarna staat elke nieuwe lobby vanzelf in het men
   assert.match(await h.goed(milan, 'lees', { lobby: een.id, vanaf: 1 }), /meedoen door ben \(op je lijst als ben@voorbeeld\.nl\)/);
 
   const drie = await start(milan, `${BEN}, ${KIM}`, 'drie');
-  assert.match(drie.uit, /^ben@voorbeeld\.nl ken je al, als ben, en is uitgenodigd \(meepraten\)\. Zeg tegen je gebruiker: ben ziet deze lobby vanzelf in het menu achter \/lobby\. Een link sturen hoeft niet\.$/m);
+  assert.match(drie.uit, /^ben@voorbeeld\.nl ken je al, als ben, en is uitgenodigd \(meepraten\)\. ben ziet deze lobby vanzelf in het menu achter \/lobby en heeft geen link nodig\. Vertel dat je gebruiker\.$/m);
   assert.match(drie.uit, /^kim@voorbeeld\.nl ken je hier nog niet/m);
   assert.match(drie.uit, /Link om te delen/, 'er is altijd een link');
   assert.ok((await menu(ben.mens)).includes(drie.id));

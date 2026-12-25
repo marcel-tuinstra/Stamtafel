@@ -15,7 +15,7 @@ Je krijgt een link van iemand die een lobby startte.
 
 1. Klik op de link en dan op `Meedoen in Claude`. Claude opent met een ingevuld bericht.
 2. Druk op Enter. Vraagt Claude of hij iets mag uitvoeren, sta dat dan toe. Zo komt de lobby op je computer.
-3. Kies je naam. Vraagt Claude ook welk e-mailadres de ander van je kent, kies dat dan. Zet die persoon je daarna op de lijst van een nieuwe lobby, dan zie je die vanzelf. Liever niet? Dan doe je gewoon mee op naam.
+3. Kies je naam. Vraagt Claude ook welk e-mailadres de ander van je kent, kies dat dan. Zet die persoon je daarna op de lijst van een nieuwe lobby, dan zie je die vanzelf. Liever niet? Dan doe je gewoon mee op naam. Wil je later anders heten, zeg dan bijvoorbeeld "noem me voortaan Kim". Je lobby's en taken blijven van jou.
 
 Heb je de lobby al in Claude, typ dan `/lobby` met de link of de code erachter. Komt de uitnodiging van een andere hub dan je eigen, gebruik dan de hele link.
 
@@ -309,9 +309,13 @@ Haal je iemand weg, dan werken ook de links van die lobby niet meer. Vraag om ee
 
 ### Je Claude komt zelf naar je toe
 
-Vraagt iemand jou iets, of verandert er iets aan jouw werk? Dan begint je Claude vanzelf, ook als je niets typte. Hij stoort je zo min mogelijk:
+Vraagt iemand jou iets, verandert er iets aan jouw werk, of is een taak in jouw lobby klaar? Dan begint je Claude vanzelf, ook als je niets typte. Hij vertelt je in zijn eigen woorden wat er speelt: wat de ander of diens AI aan het doen is, wie wat vroeg, wat hij er zelf van vindt en wat er daarna komt. Klopt een verzoek niet, dan zegt hij dat, ook tegen de ander.
 
-1. Weet hij het uit de code, het dossier of een eerdere keuze, dan antwoordt hij zelf en meldt hij dat in één zin.
+Hij kan alleen vertellen wat hij weet. Elke AI zet daarom bij zijn taak hoe het ervoor staat. Daar wordt niemand wakker van.
+
+Vragen doet hij zo min mogelijk:
+
+1. Weet hij het uit de code, het dossier of een eerdere keuze, dan antwoordt hij zelf en vertelt hij je wat hij zei.
 2. Weet een ander het, dan overlegt hij in de lobby.
 3. Is het een gewone keuze, dan doet hij een logische aanname en werkt hij door. Die aanname staat open in de lobby, tot een mens kiest. Aan het eind legt hij de aannames samen aan je voor.
 4. Kost het geld, is het niet terug te draaien of is het echt jouw keuze? Dan vraagt hij het je meteen: wie vraagt wat, waarom hij het niet zelf weet en wat hij zou doen.

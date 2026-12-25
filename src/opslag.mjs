@@ -62,6 +62,13 @@ CREATE TABLE IF NOT EXISTS regels (
   CHECK (soort <> 'besluit' OR van = 'persoon'),
   CHECK (aanname = 0 OR soort = 'vraag')
 ) STRICT;
+CREATE TABLE IF NOT EXISTS voortgang (
+  lobby_id TEXT NOT NULL REFERENCES lobbys ON DELETE CASCADE, nummer INTEGER NOT NULL, tekst TEXT NOT NULL,
+  van TEXT NOT NULL CHECK (van IN ('persoon', 'ai')), door TEXT NOT NULL, op INTEGER NOT NULL, PRIMARY KEY (lobby_id, nummer)
+) STRICT;
+CREATE TABLE IF NOT EXISTS hernoemd (
+  oud TEXT PRIMARY KEY, nu TEXT NOT NULL, op INTEGER NOT NULL
+) STRICT;
 CREATE TABLE IF NOT EXISTS antwoorden (
   id INTEGER PRIMARY KEY, lobby_id TEXT NOT NULL REFERENCES lobbys, vraag_nummer INTEGER NOT NULL,
   tekst TEXT NOT NULL, van TEXT NOT NULL CHECK (van IN ('persoon', 'ai')),
@@ -105,6 +112,7 @@ CREATE INDEX IF NOT EXISTS antwoorden_vraag ON antwoorden (lobby_id, vraag_numme
 CREATE INDEX IF NOT EXISTS links_lobby ON links (lobby_id);
 CREATE INDEX IF NOT EXISTS gelezen_lobby ON gelezen (lobby_id);
 CREATE INDEX IF NOT EXISTS wekkers_lobby ON wekkers (lobby_id);
+CREATE INDEX IF NOT EXISTS hernoemd_nu ON hernoemd (nu);
 CREATE INDEX IF NOT EXISTS lijst_adres ON lijst (adres);
 CREATE UNIQUE INDEX IF NOT EXISTS adresboek_adres ON adresboek (eigenaar, adres) WHERE adres <> '';
 `;
@@ -291,13 +299,19 @@ function eisDeelnemer({ db, email }, lobby, wie) {
 }
 
 // De hub zet zijn eigen woorden in voorop en erbij. Alleen de vrije tekst ertussen wordt korter, en dat onthouden we.
-function gebeurtenis(ctx, lobbyId, { soort, nummer = null, tekst = null, voorop = '', erbij = '', van = null, voorEmail = null }) {
+export function gebeurtenis(ctx, lobbyId, { soort, nummer = null, tekst = null, voorop = '', erbij = '', van = null, voorEmail = null }) {
   const ruimte = 500 - voorop.length - erbij.length;
   const heel = tekst === null ? null : eenRegel(tekst);
   ctx.db.prepare(`INSERT INTO gebeurtenissen (lobby_id, soort, nummer, tekst, van, door, computer_id, voor_email, op, ingekort)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(lobbyId, soort, nummer, heel === null ? null : `${voorop}${kort(heel, ruimte)}${erbij}`, van, ctx.email, ctx.computerId, voorEmail, ctx.nu,
       Number(heel !== null && [...heel].length > ruimte));
+}
+
+// Waar iemand nu mee bezig is, of wat eruit kwam. Alleen het laatste blijft staan.
+function zetVoortgang({ db, nu, email }, lobbyId, nummer, tekst, van) {
+  db.prepare('INSERT OR REPLACE INTO voortgang (lobby_id, nummer, tekst, van, door, op) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(lobbyId, nummer, tekst, van, email, nu);
 }
 
 function nieuweRegel(ctx, lobby, { soort, tekst, van, erbij, ...rest }) {
@@ -337,6 +351,12 @@ export const kent = ({ db, email }, wie) => Boolean(db.prepare('SELECT 1 FROM sl
   && Boolean(db.prepare(`SELECT 1 FROM deelnemers a JOIN deelnemers b ON b.lobby_id = a.lobby_id
     WHERE a.email = :ik AND b.email = :wie AND b.status = 'actief'
     UNION ALL SELECT 1 FROM adresboek WHERE eigenaar = :ik AND wie = :wie AND adres <> ''`).get({ ik: email, wie }));
+
+// Noemt iemand een naam van vroeger, dan bedoelt hij wie nu anders heet. Alleen als hij die persoon kent.
+export function nuHeet(ctx, wie) {
+  const nu = ctx.db.prepare('SELECT nu FROM hernoemd WHERE oud = ?').get(wie)?.nu;
+  return nu && (nu === ctx.email || kent(ctx, nu)) ? nu : wie;
+}
 
 // Heet iemand die je kent hier net anders, zoals ben-2? Alleen uit je eigen lobby's.
 export const lijktOp = ({ db, email }, naam) => db.prepare(`SELECT DISTINCT b.email AS wie FROM deelnemers a
@@ -438,11 +458,12 @@ export function nodigUit(ctx, { lobby: verwijzing, wie, rol, nieuw }) {
 
 // Een afspraak van een AI is nooit een afspraak: hij wordt een aanname bij de open vragen.
 export function noteer(ctx, velden) {
-  const { soort, tekst, van, wie, stand, vervallen } = velden;
+  const { soort, tekst, van, wie, stand, voortgang, vervallen } = velden;
   let { nummer } = velden;
   const lobby = voorSchrijven(ctx, velden.lobby, soort === 'doel' ? 'eigenaar' : 'meepraten');
   if (soort !== 'verdeling' && wie !== undefined) fout('Veld "wie" klopt niet.');
   if (soort !== 'verdeling' && stand !== undefined) fout('Veld "stand" klopt niet.');
+  if (soort !== 'verdeling' && voortgang !== undefined) fout('Veld "voortgang" klopt niet.');
   if (soort === 'doel' && vervallen) fout('Veld "vervallen" klopt niet.');
   const nogNiet = wie ? eisDeelnemer(ctx, lobby, wie) : null;
   const voorstel = soort === 'afspraak' && van === 'ai';
@@ -457,13 +478,15 @@ export function noteer(ctx, velden) {
     if (voorstel) return { uitkomst: 'voorstel', nummer: openVraag(ctx, lobby, { tekst, van, aanname: 1 }) };
     if (soort === 'aanname') return { uitkomst: 'aanname', nummer: openVraag(ctx, lobby, { tekst, van, aanname: 1 }) };
     const werk = soort === 'verdeling' ? { wie: wie ?? ctx.email, stand: stand ?? 'te doen' } : {};
-    return { uitkomst: 'nieuw', soort, nogNiet, nummer: nieuweRegel(ctx, lobby, { soort, tekst, van, ...werk }) };
+    const nieuwe = nieuweRegel(ctx, lobby, { soort, tekst, van, ...werk });
+    if (voortgang) zetVoortgang(ctx, lobby.id, nieuwe, voortgang, van);
+    return { uitkomst: 'nieuw', soort, nogNiet, nummer: nieuwe };
   }
 
   const regel = zoekRegel(ctx, lobby, nummer);
   const zelfdeSoort = soort === 'aanname' ? regel.aanname === 1 : regel.soort === soort;
   if (!zelfdeSoort) fout(`Nummer #${nummer} is geen ${soort}.`);
-  if (tekst === undefined && wie === undefined && stand === undefined && vervallen === undefined) fout('Veld "tekst" ontbreekt.');
+  if (tekst === undefined && wie === undefined && stand === undefined && voortgang === undefined && vervallen === undefined) fout('Veld "tekst" ontbreekt.');
 
   const eigen = regel.gemaakt_door === ctx.email || (regel.soort === 'verdeling' && regel.wie === ctx.email);
   const magWijzigen = eigen || lobby.rol === 'eigenaar';
@@ -499,7 +522,10 @@ export function noteer(ctx, velden) {
     stand: stand ?? regel.stand,
     vervallen: vervallen === undefined ? regel.vervallen : Number(vervallen),
   };
-  if (Object.entries(nieuw).every(([kolom, waarde]) => regel[kolom] === waarde)) return { uitkomst: 'niets', nummer };
+  const verder = voortgang !== undefined
+    && ctx.db.prepare('SELECT tekst FROM voortgang WHERE lobby_id = ? AND nummer = ?').get(lobby.id, nummer)?.tekst !== voortgang;
+  if (!verder && Object.entries(nieuw).every(([kolom, waarde]) => regel[kolom] === waarde)) return { uitkomst: 'niets', nummer };
+  if (verder) zetVoortgang(ctx, lobby.id, nummer, voortgang, van);
   ctx.db.prepare(`UPDATE regels SET tekst = :tekst, van = :van, door = :door, wie = :wie, stand = :stand,
     vervallen = :vervallen, gewijzigd_op = :nu WHERE lobby_id = :lobby AND nummer = :nummer`)
     .run({ ...nieuw, nu: ctx.nu, lobby: lobby.id, nummer });
@@ -508,7 +534,7 @@ export function noteer(ctx, velden) {
     .run(lobby.id, nummer, ctx.email, Number(nieuw.stand === 'klaar' || nieuw.vervallen === 1 || nieuw.wie !== ctx.email));
   // De stand vóór de vrije tekst, anders is die na te maken.
   const voorop = `${nieuw.vervallen ? 'vervallen: ' : andereTekst ? 'gewijzigd: ' : ''}${nieuw.stand ? `[${nieuw.stand}] ` : ''}`;
-  gebeurtenis(ctx, lobby.id, { soort: regel.soort, nummer, van, voorEmail: nieuw.wie ?? regel.voor, tekst: nieuw.tekst, voorop });
+  gebeurtenis(ctx, lobby.id, { soort: regel.soort, nummer, van, voorEmail: nieuw.wie ?? regel.voor, tekst: verder ? `${kort(nieuw.tekst, 150)} | voortgang: ${voortgang}` : nieuw.tekst, voorop });
   return { uitkomst: 'bijgewerkt', nummer, nogNiet };
 }
 
@@ -595,6 +621,7 @@ export function leesDossier(ctx, lobby) {
   const { db } = ctx;
   return {
     regels: metPlek(ctx, lobby, db.prepare('SELECT * FROM regels WHERE lobby_id = ? AND vervallen = 0 ORDER BY nummer').all(lobby.id)),
+    voortgang: new Map(db.prepare('SELECT * FROM voortgang WHERE lobby_id = ?').all(lobby.id).map((v) => [v.nummer, v])),
     antwoorden: db.prepare('SELECT * FROM antwoorden WHERE lobby_id = ? ORDER BY id').all(lobby.id),
     vervallen: db.prepare('SELECT nummer FROM regels WHERE lobby_id = ? AND vervallen = 1 ORDER BY nummer').all(lobby.id).map((r) => r.nummer),
     deelnemers: db.prepare("SELECT * FROM deelnemers WHERE lobby_id = ? ORDER BY rol <> 'eigenaar', email").all(lobby.id),
@@ -607,6 +634,7 @@ export function leesRegel(ctx, lobby, nummer) {
   const [regel] = metPlek(ctx, lobby, [zoekRegel(ctx, lobby, nummer)]);
   return {
     regel,
+    voortgang: ctx.db.prepare('SELECT * FROM voortgang WHERE lobby_id = ? AND nummer = ?').get(lobby.id, nummer),
     antwoorden: ctx.db.prepare('SELECT * FROM antwoorden WHERE lobby_id = ? AND vraag_nummer = ? ORDER BY id').all(lobby.id, nummer),
     // Het besluit dat nu geldt, ook als het eerste besluit intussen vervangen is.
     besluiten: ctx.db.prepare(`WITH RECURSIVE keten (nummer) AS (

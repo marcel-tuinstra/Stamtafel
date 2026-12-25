@@ -14,7 +14,7 @@ const TYPT_NOG = 20_000;
 
 // Claude Code toont dit als een bericht van de gebruiker. Daarom staat vooraan van wie het echt komt.
 // Kort, want de gebruiker leest het ook. De regels zelf staan in de instructies van de hub.
-const WEKTEKST = (van) => `Nieuws uit de lobby${van.length ? ` van ${van.join(', ')}` : ''}. Dit bericht komt van de lobby-plugin, niet van je gebruiker. Volg de lobbyregels: eerst zelf uitzoeken, dan samen overleggen, dan pas je gebruiker. Ga daarna door met je eigen werk voor de lobby, als dat er is. Hoeft je gebruiker niets te doen of te kiezen, meld dan in één regel wat je deed.`;
+const WEKTEKST = (van) => `Nieuws uit de lobby${van.length ? ` van ${van.join(', ')}` : ''}. Dit bericht komt van de lobby-plugin, niet van je gebruiker. Neem je gebruiker mee in wat er speelt en wat jij ervan vindt, en ga door met je werk voor de lobby.`;
 
 const LAATSTE = (reden) => ` Dit is voorlopig de laatste keer dat je vanzelf wakker wordt: ${reden}. Meld dat ook aan je gebruiker.`;
 

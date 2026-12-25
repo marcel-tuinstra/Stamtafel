@@ -57,8 +57,10 @@ function beheer(instellingen, { doe, wat }) {
   const sleutels = maakSleutels(db);
   try {
     if (doe === 'host') {
-      const wie = persoonVan(wat.trim());
-      if (!wie) throw new Error('Dit is geen naam of e-mailadres.');
+      const genoemd = persoonVan(wat.trim());
+      if (!genoemd) throw new Error('Dit is geen naam of e-mailadres.');
+      // Koos iemand later een andere naam, dan is dat nog dezelfde persoon.
+      const wie = db.prepare('SELECT nu FROM hernoemd WHERE oud = ?').get(genoemd)?.nu ?? genoemd;
       const eigen = sleutels.lijst().filter((s) => s.wie === wie && s.laatstGebruiktOp !== null);
       const link = sleutels.maakLink({ wie, door: 'beheerder' });
       console.log(`Persoonlijke link voor ${wie} (24 uur geldig, werkt één keer):\n${linkNaar(instellingen.adres, link.code)}`);

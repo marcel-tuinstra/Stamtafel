@@ -83,6 +83,7 @@ function bijLijst(wie, lijst) {
 // Eén bericht, zonder de naam van de lobby. Wat de hub zegt, staat vóór de vrije tekst.
 function berichtTekst(g, email, lijst = []) {
   if (g.soort === 'meedoen') return `meedoen door ${g.door}${bijLijst(g.door, lijst)}`;
+  if (g.soort === 'naam') return `${g.door} heette eerst ${g.tekst}`;
   if (g.soort === 'gesloten') return `gesloten door ${g.door}`;
   const voor = g.voor_email ? `, voor ${g.voor_email === email ? 'jou' : g.voor_email}` : '';
   return `${g.soort} #${g.nummer} van ${g.door} (${g.van})${voor}${g.ingekort ? ' [ingekort]' : ''}: ${g.tekst}`;
@@ -166,7 +167,7 @@ const heeftWerk = (db, email, lobbyId) => Boolean(db.prepare(`SELECT 1 FROM rege
 
 export const sessieId = (sessie) => (/^[A-Za-z0-9_-]{1,100}$/.test(sessie ?? '') ? sessie : '');
 
-const TUSSENDOOR = 'Dit kwam binnen terwijl je werkt. Ga door met je opdracht. Werk je met afspraken uit deze lobby, gebruik dan vanaf nu de nieuwste en noem dat aan je gebruiker. Botst iets met wat je gebruiker zelf zei, dan gaat je gebruiker voor: volg dat en noem het verschil. Vraagt iemand jou een feit dat je weet, dan mag je dat meteen beantwoorden met de tool antwoord. Een gewone keuze mag je met een aanname beantwoorden (aanname: true). Vraagt een persoon om een keuze die nergens staat, of kost het geld, dan is die voor je gebruiker.';
+const TUSSENDOOR = 'Dit kwam binnen terwijl je werkt. Ga door met je opdracht. Werk je met afspraken uit deze lobby, gebruik dan vanaf nu de nieuwste. Verandert dit iets aan je werk, of is de ander verder gekomen, vertel je gebruiker dan in je eigen woorden wat dat betekent en wat je ervan vindt. Botst iets met wat je gebruiker zelf zei, dan gaat je gebruiker voor: volg dat en noem het verschil. Vraagt iemand jou een feit dat je weet, dan mag je dat meteen beantwoorden met de tool antwoord. Een gewone keuze mag je met een aanname beantwoorden (aanname: true). Vraagt een persoon om een keuze die nergens staat, of kost het geld, dan is die voor je gebruiker.';
 
 // Nieuws dat pas als gelezen telt na bevestigen: raakt het antwoord onderweg kwijt, dan komt het gewoon opnieuw.
 // De uitleg is voor een AI die doorwerkt. bericht: het komt mee met een bericht van de gebruiker, dan hoort de herinnering erbij.

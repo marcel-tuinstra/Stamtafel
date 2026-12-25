@@ -134,7 +134,7 @@ test('namen: kleine letters en streepjes, nooit twee keer dezelfde en niet te ve
   // Een Cyrillische letter die op een e lijkt, valt weg in plaats van een naam na te doen.
   assert.equal(await wie('Bеn'), 'b-n');
   assert.equal(naamVan('Мария'), 'мария');
-  assert.equal([...(await wie('x'.repeat(100)))].length, 40);
+  assert.equal([...naamVan('x'.repeat(100))].length, 40);
   // Ingetrokken blijft bezet.
   const [eerste] = h.hub.sleutels.lijst().filter((s) => s.wie === 'zoe-unal');
   h.hub.sleutels.trekIn(eerste.id);
@@ -179,7 +179,7 @@ test('de tool geeft een link en code om te delen, en kent alleen wie er al is', 
   assert.match(await h.goed(ben, 'nodig_uit', { lobby }), /Werkt nog 22 uur/);
   assert.doesNotMatch(await h.goed(ben, 'nodig_uit', { lobby, nieuw: true }), new RegExp(code));
   assert.equal(h.hub.sleutels.bekijk(code).reden, 'ingetrokken');
-  assert.match(await h.goed(ben, 'nodig_uit', { lobby, wie: 'eva' }), /^eva ken je hier nog niet\. Zeg tegen je gebruiker: stuur eva deze ene keer de link[^]*\/u\//);
+  assert.match(await h.goed(ben, 'nodig_uit', { lobby, wie: 'eva' }), /^eva ken je hier nog niet\. Deze persoon heeft één keer de link hieronder nodig[^]*\/u\//);
 
   // Werk voor wie er nog niet is: alleen de eigenaar, en het is voor wie onder die naam binnenkomt.
   const uit = await h.goed(ben, 'noteer', { lobby, soort: 'verdeling', tekst: 'de folder', wie: 'Eva', van: 'persoon' });
