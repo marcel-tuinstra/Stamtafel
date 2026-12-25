@@ -217,6 +217,15 @@ export function toonde(ctx, sessie, lobby, tot) {
   return hier.length;
 }
 
+// Legde deze computer iets terug, dan is dat voor een andere. Mag of kan geen andere het nu, dan doet hij het toch zelf.
+function losVoor(ctx, lobby, aan) {
+  const { los, voorAnder } = magDoen(ctx, lobby.id);
+  if (!voorAnder.length) return los;
+  const elders = new Set(aan.filter((id) => id !== ctx.computerId).flatMap((id) => magDoen({ ...ctx, computerId: id }, lobby.id).los));
+  return los.filter((n) => !voorAnder.includes(n) || !elders.has(n));
+}
+export const losHier = (ctx, lobby) => losVoor(ctx, lobby, actieve(ctx, lobby, { email: ctx.email, computer: ctx.computerId }));
+
 // Wie van de computers zonder werk krijgt welke vrije taak? Zo beginnen twee computers niet aan hetzelfde.
 // Beginnen ze toch tegelijk, dan wint de eerste (zie pakTaak in computers.mjs).
 function volgendeTaak(ctx, lobby, wie) {
@@ -226,8 +235,9 @@ function volgendeTaak(ctx, lobby, wie) {
   const vrij = actieve(ctx, lobby, wie, (c) => c.kan && c.lijst).sort().filter((id) => !magDoen({ ...ctx, computerId: id }, lobby.id).verder.length);
   // Om de beurt de eerste die voor die computer mag. Niet elke taak mag overal.
   const verdeeld = new Set();
+  const aan = actieve(ctx, lobby, wie);
   for (const id of vrij) {
-    const eerste = magDoen({ ...ctx, computerId: id }, lobby.id).los.find((n) => !verdeeld.has(n));
+    const eerste = losVoor({ ...ctx, computerId: id }, lobby, aan).find((n) => !verdeeld.has(n));
     if (id === wie.computer) return eerste ?? null;
     verdeeld.add(eerste);
   }
@@ -302,7 +312,7 @@ export function wek(ctx, sessie, lobby, sinds, kan, lijst) {
       mag: stil ? [] : [...mag.bezig, ...mag.los],
       klaar: aantalKlaar(ctx, lobby.id),
       mens: wekker.mens_op,
-      vrijgeven: nogVrijTeGeven(ctx, lobby.id).map((r) => ({ nummer: r.nummer, tekst: r.tekst })),
+      vrijgeven: nogVrijTeGeven(ctx, lobby.id).map((r) => ({ nummer: r.nummer, tekst: r.overdracht ? `${r.tekst} (overdracht: ${r.overdracht})` : r.tekst })),
     }),
     ...sindsdien(ctx, lobby, sinds),
   };

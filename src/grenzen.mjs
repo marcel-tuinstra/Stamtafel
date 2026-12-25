@@ -36,7 +36,7 @@ const LEEG = `SELECT l.id FROM lobbys l WHERE l.gemaakt_op < :voor
   AND NOT EXISTS (SELECT 1 FROM links k WHERE k.wie = l.eigenaar AND k.verloopt_op >= :voor)
   AND NOT EXISTS (SELECT 1 FROM links k WHERE k.lobby_id = l.id AND k.verloopt_op >= :voor)
   LIMIT 1000`;
-const VAN_LOBBY = ['gelezen', 'wekkers', 'eigen_werk', 'links', 'antwoorden', 'gebeurtenissen', 'regels', 'deelnemers', 'lijst', 'voortgang', 'wekplekken', 'werk', 'via', 'getoond'];
+const VAN_LOBBY = ['gelezen', 'wekkers', 'eigen_werk', 'links', 'antwoorden', 'gebeurtenissen', 'regels', 'deelnemers', 'lijst', 'voortgang', 'wekplekken', 'werk', 'via', 'getoond', 'overdrachten'];
 
 // Een sleutel van iemand die nooit in een lobby zat, en die al 30 dagen niets deed. Intrekken, niet wissen: zijn naam mag nooit bij een ander terechtkomen.
 const ONGEBRUIKT = `UPDATE sleutels AS s SET ingetrokken_op = :nu WHERE s.ingetrokken_op IS NULL AND s.host = 0

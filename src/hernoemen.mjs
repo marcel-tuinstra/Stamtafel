@@ -8,7 +8,7 @@ const PER_DAG = 5;
 
 export const PLEKKEN = [
   ['sleutels', 'wie'], ['verbindingen', 'email'], ['lobbys', 'eigenaar'], ['deelnemers', 'email'], ['links', 'wie'], ['links', 'door'],
-  ['regels', 'door'], ['regels', 'gemaakt_door'], ['regels', 'wie'], ['regels', 'voor'], ['voortgang', 'door'], ['antwoorden', 'door'],
+  ['regels', 'door'], ['regels', 'gemaakt_door'], ['regels', 'wie'], ['regels', 'voor'], ['voortgang', 'door'], ['overdrachten', 'door'], ['antwoorden', 'door'],
   ['gebeurtenissen', 'door'], ['gebeurtenissen', 'voor_email'], ['gelezen', 'email'], ['wekkers', 'email'], ['wekplekken', 'email'], ['via', 'wie'], ['getoond', 'email'], ['eigen_werk', 'email'],
   ['lijst', 'wie'], ['adresboek', 'eigenaar'], ['adresboek', 'wie'], ['hernoemd', 'nu'],
 ];

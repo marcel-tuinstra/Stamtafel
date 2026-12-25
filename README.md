@@ -365,6 +365,12 @@ Deed die andere computer al mee onder een andere naam, dan voegt de hub de twee 
 
 **Een computer kwijt?** Zeg op een andere computer: "haal mijn Windows-laptop weg uit de lobby". Die komt er dan niet meer in, en de links van je lobby's vervallen. Taken die daarvandaan kwamen, wachten weer op jouw ja. Heb je geen andere computer, vraag het dan aan de beheerder.
 
+### Werk doorgeven
+
+Zeg gewoon: "laat Sanne dit afmaken". Je Claude zet dan bij de taak wat de ander moet weten: wat er af is, wat nog niet, waar de bestanden staan en waar die van af moet blijven. De Claude van Sanne leest dat, kijkt eerst of alles er is, en zegt het meteen als er iets mist. Bij een kleine taak is dat niet nodig, en dan gebeurt het ook niet.
+
+Er staat alleen wáár een bestand is, niet het bestand zelf. Kan de ander niet bij die map, deel het bestand dan eerst op een andere manier.
+
 ### Als een besluit niet meer klopt
 
 Stel er een vraag over in de lobby. De eigenaar legt dan een nieuw besluit vast dat het oude vervangt, en noemt daarbij ook jouw vraag. Die is dan meteen gesloten. Iedereen krijgt dat als nieuws, en in het dossier staat alleen nog het nieuwe besluit.

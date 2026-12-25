@@ -2,7 +2,7 @@
 import { chmodSync, closeSync, mkdirSync, openSync } from 'node:fs';
 import { join as pad } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { invloedVan, pakTaak, volgTaak, waarBezig } from './computers.mjs';
+import { invloedVan, pakTaak, schreefEenAnder, volgTaak, waarBezig } from './computers.mjs';
 import { BEZETTE_NAMEN, willekeurig } from './namen.mjs';
 import { afbakenen, eenRegel, kort } from './nieuws.mjs';
 
@@ -104,6 +104,10 @@ CREATE TABLE IF NOT EXISTS werk (
   lobby_id TEXT NOT NULL REFERENCES lobbys ON DELETE CASCADE, nummer INTEGER NOT NULL, bij TEXT, bezig TEXT,
   vrij INTEGER NOT NULL DEFAULT 0 CHECK (vrij IN (0, 1, 2)), tot INTEGER NOT NULL DEFAULT 0, klaar_op INTEGER, PRIMARY KEY (lobby_id, nummer)
 ) STRICT;
+CREATE TABLE IF NOT EXISTS overdrachten (
+  lobby_id TEXT NOT NULL REFERENCES lobbys ON DELETE CASCADE, nummer INTEGER NOT NULL, tekst TEXT NOT NULL,
+  van TEXT NOT NULL, door TEXT NOT NULL, computer_id TEXT NOT NULL, op INTEGER NOT NULL, PRIMARY KEY (lobby_id, nummer)
+) STRICT;
 CREATE TABLE IF NOT EXISTS via (
   gebeurtenis_id INTEGER NOT NULL, lobby_id TEXT NOT NULL REFERENCES lobbys ON DELETE CASCADE, wie TEXT NOT NULL,
   PRIMARY KEY (gebeurtenis_id, wie)
@@ -191,6 +195,7 @@ export function openOpslag(map) {
     }
     db.exec(SCHEMA);
     // Later bij versie 4 gekomen. Een oudere hub van versie 4 merkt er niets van, dus het nummer blijft gelijk.
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('werk') WHERE name = 'terug'").get()) db.exec('ALTER TABLE werk ADD COLUMN terug TEXT');
     if (!db.prepare("SELECT 1 FROM pragma_table_info('wekkers') WHERE name = 'verwerkt_id'").get()) {
       db.exec('ALTER TABLE wekkers ADD COLUMN verwerkt_id INTEGER NOT NULL DEFAULT 0');
     }
@@ -351,6 +356,24 @@ function zetVoortgang({ db, nu, email }, lobbyId, nummer, tekst, van) {
     .run(lobbyId, nummer, tekst, van, email, nu);
 }
 
+// Wat een ander nodig heeft om een taak over te nemen. Er is er één per taak: wie verdergaat, werkt dezelfde bij.
+export const overdrachtVan = (db, lobbyId, nummer) => db.prepare(`SELECT o.*, c.naam AS computer FROM overdrachten o
+  LEFT JOIN computers c ON c.id = o.computer_id WHERE o.lobby_id = ? AND o.nummer = ?`).get(lobbyId, nummer);
+
+// Bekende vormen van sleutels en wachtwoorden. De lijst is nooit compleet: de rest is aan wie het schrijft.
+const GEHEIM = [
+  /-----BEGIN [A-Z ]*PRIVATE KEY/, /\blob_[a-z2-7]{32}\b/, /\bgh[pousr]_\w{30,}/, /\bgithub_pat_\w{20,}/, /\bglpat-[\w-]{20,}/, /\bAKIA[0-9A-Z]{16}\b/,
+  /(?<![\w/-])sk-(?=[\w-]*\d)[\w-]{20,}/, /\bxox[abprs]-[\w-]{10,}/, /\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{5,}/, /:\/\/[^\s:/@]+:[^\s:/@]+@/,
+  // Een verwijzing mag wel: een pad, een webadres of de naam van een instelling.
+  /(?:wachtwoord|password|passwd|secret|token|api[_-]?key)["']?\s*[:=]\s*["']?(?![~.$<{%]|process\.|env[.:]|[^\s"']*[/\\])(?=[^\s"']*\d)[^\s"']{8,}/i,
+];
+
+function zetOverdracht({ db, nu, email, computerId }, lobbyId, nummer, tekst, van) {
+  if (GEHEIM.some((vorm) => vorm.test(tekst))) fout('In de overdracht staat iets dat op een sleutel of wachtwoord lijkt. Schrijf alleen waar het te vinden is.');
+  db.prepare('INSERT OR REPLACE INTO overdrachten (lobby_id, nummer, tekst, van, door, computer_id, op) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(lobbyId, nummer, tekst, van, email, computerId, nu);
+}
+
 function nieuweRegel(ctx, lobby, { soort, tekst, van, erbij, ...rest }) {
   const { db, nu, email } = ctx;
   // De laatste 100 regels zijn voor de eigenaar: een ander mag de lobby niet voor hem op slot zetten.
@@ -493,14 +516,17 @@ export function nodigUit(ctx, { lobby: verwijzing, wie, rol, nieuw }) {
   return { ...uit, werk: blijftLiggen("stand <> 'klaar' AND wie = ?"), vragen: blijftLiggen("status = 'open' AND voor = ?") };
 }
 
+const MET_OVERDRACHT = ' | met overdracht';
+
 // Een afspraak van een AI is nooit een afspraak: hij wordt een aanname bij de open vragen.
 export function noteer(ctx, velden) {
-  const { soort, tekst, van, wie, stand, voortgang, vervallen } = velden;
+  const { soort, tekst, van, wie, stand, voortgang, overdracht, vervallen } = velden;
   let { nummer } = velden;
   const lobby = voorSchrijven(ctx, velden.lobby, soort === 'doel' ? 'eigenaar' : 'meepraten');
   if (soort !== 'verdeling' && wie !== undefined) fout('Veld "wie" klopt niet.');
   if (soort !== 'verdeling' && stand !== undefined) fout('Veld "stand" klopt niet.');
   if (soort !== 'verdeling' && voortgang !== undefined) fout('Veld "voortgang" klopt niet.');
+  if (soort !== 'verdeling' && overdracht !== undefined) fout('Veld "overdracht" klopt niet.');
   if (soort === 'doel' && vervallen) fout('Veld "vervallen" klopt niet.');
   const nogNiet = wie ? eisDeelnemer(ctx, lobby, wie) : null;
   const voorstel = soort === 'afspraak' && van === 'ai';
@@ -515,19 +541,20 @@ export function noteer(ctx, velden) {
     if (voorstel) return { uitkomst: 'voorstel', nummer: openVraag(ctx, lobby, { tekst, van, aanname: 1 }) };
     if (soort === 'aanname') return { uitkomst: 'aanname', nummer: openVraag(ctx, lobby, { tekst, van, aanname: 1 }) };
     const werk = soort === 'verdeling' ? { wie: wie ?? ctx.email, stand: stand ?? 'te doen' } : {};
-    const nieuwe = nieuweRegel(ctx, lobby, { soort, tekst, van, ...werk });
+    const nieuwe = nieuweRegel(ctx, lobby, { soort, tekst, van, ...werk, ...(overdracht && { erbij: MET_OVERDRACHT }) });
     if (soort === 'verdeling') {
       volgTaak(ctx, lobby.id, nieuwe, { ...werk, inhoud: true });
       if (werk.wie === ctx.email && werk.stand === 'bezig') pakTaak(ctx, lobby.id, nieuwe, fout);
     }
     if (voortgang) zetVoortgang(ctx, lobby.id, nieuwe, voortgang, van);
+    if (overdracht) zetOverdracht(ctx, lobby.id, nieuwe, overdracht, van);
     return { uitkomst: 'nieuw', soort, nogNiet, nummer: nieuwe };
   }
 
   const regel = zoekRegel(ctx, lobby, nummer);
   const zelfdeSoort = soort === 'aanname' ? regel.aanname === 1 : regel.soort === soort;
   if (!zelfdeSoort) fout(`Nummer #${nummer} is geen ${soort}.`);
-  if (tekst === undefined && wie === undefined && stand === undefined && voortgang === undefined && vervallen === undefined) fout('Veld "tekst" ontbreekt.');
+  if (tekst === undefined && wie === undefined && stand === undefined && voortgang === undefined && overdracht === undefined && vervallen === undefined) fout('Veld "tekst" ontbreekt.');
 
   const eigen = regel.gemaakt_door === ctx.email || (regel.soort === 'verdeling' && regel.wie === ctx.email);
   const magWijzigen = eigen || lobby.rol === 'eigenaar';
@@ -567,21 +594,26 @@ export function noteer(ctx, velden) {
   const begint = regel.soort === 'verdeling' && stand === 'bezig' && nieuw.wie === ctx.email && !nieuw.vervallen && pakTaak(ctx, lobby.id, nummer, fout);
   const verder = voortgang !== undefined
     && ctx.db.prepare('SELECT tekst FROM voortgang WHERE lobby_id = ? AND nummer = ?').get(lobby.id, nummer)?.tekst !== voortgang;
-  if (!verder && !begint && Object.entries(nieuw).every(([kolom, waarde]) => regel[kolom] === waarde)) return { uitkomst: 'niets', nummer };
+  const vorige = overdrachtVan(ctx.db, lobby.id, nummer);
+  const over = overdracht !== undefined && vorige?.tekst !== overdracht;
+  // Kan er iets van een ander in staan, dan telt het als een andere tekst: een eerder ja geldt dan niet meer (zie computers.mjs).
+  const andereInhoud = andereTekst || (over && schreefEenAnder(ctx, lobby.id));
+  if (!verder && !over && !begint && Object.entries(nieuw).every(([kolom, waarde]) => regel[kolom] === waarde)) return { uitkomst: 'niets', nummer, vorige };
   if (verder) zetVoortgang(ctx, lobby.id, nummer, voortgang, van);
+  if (over) zetOverdracht(ctx, lobby.id, nummer, overdracht, van);
   ctx.db.prepare(`UPDATE regels SET tekst = :tekst, van = :van, door = :door, wie = :wie, stand = :stand,
     vervallen = :vervallen, gewijzigd_op = :nu WHERE lobby_id = :lobby AND nummer = :nummer`)
     .run({ ...nieuw, nu: ctx.nu, lobby: lobby.id, nummer });
   if (regel.soort === 'verdeling') {
-    volgTaak(ctx, lobby.id, nummer, { wie: nieuw.wie, stand: nieuw.stand, inhoud: andereTekst || nieuw.wie !== regel.wie });
+    volgTaak(ctx, lobby.id, nummer, { wie: nieuw.wie, stand: nieuw.stand, inhoud: andereInhoud || nieuw.wie !== regel.wie });
   }
   // Is het af, of veranderde een ander het, dan is het niet meer het werk dat de gebruiker oppakte (zie wekken.mjs).
   ctx.db.prepare('DELETE FROM eigen_werk WHERE lobby_id = ? AND nummer = ? AND (email <> ? OR ? = 1)')
     .run(lobby.id, nummer, ctx.email, Number(nieuw.stand === 'klaar' || nieuw.vervallen === 1 || nieuw.wie !== ctx.email));
   // De stand vóór de vrije tekst, anders is die na te maken.
-  const voorop = `${andereTekst ? 'gewijzigd: ' : ''}${nieuw.vervallen ? 'vervallen: ' : ''}${nieuw.stand ? `[${nieuw.stand}] ` : ''}`;
-  gebeurtenis(ctx, lobby.id, { soort: regel.soort, nummer, van, voorEmail: nieuw.wie ?? regel.voor, tekst: verder ? `${kort(nieuw.tekst, 150)} | voortgang: ${voortgang}` : nieuw.tekst, voorop });
-  return { uitkomst: 'bijgewerkt', nummer, nogNiet };
+  const voorop = `${andereInhoud ? 'gewijzigd: ' : ''}${nieuw.vervallen ? 'vervallen: ' : ''}${nieuw.stand ? `[${nieuw.stand}] ` : ''}`;
+  gebeurtenis(ctx, lobby.id, { soort: regel.soort, nummer, van, voorEmail: nieuw.wie ?? regel.voor, tekst: verder ? `${kort(nieuw.tekst, 150)} | voortgang: ${voortgang}` : nieuw.tekst, voorop, ...(over && { erbij: MET_OVERDRACHT }) });
+  return { uitkomst: 'bijgewerkt', nummer, nogNiet, vorige };
 }
 
 // bij: de taak waar de vraag over gaat. Zo komt hij bij de computer die daaraan werkt.
@@ -672,6 +704,7 @@ export function leesDossier(ctx, lobby) {
   return {
     regels: metPlek(ctx, lobby, db.prepare('SELECT * FROM regels WHERE lobby_id = ? AND vervallen = 0 ORDER BY nummer').all(lobby.id)),
     voortgang: new Map(db.prepare('SELECT * FROM voortgang WHERE lobby_id = ?').all(lobby.id).map((v) => [v.nummer, v])),
+    overdrachten: new Map(db.prepare('SELECT nummer FROM overdrachten WHERE lobby_id = ?').all(lobby.id).map((o) => [o.nummer, overdrachtVan(db, lobby.id, o.nummer)])),
     antwoorden: db.prepare('SELECT * FROM antwoorden WHERE lobby_id = ? ORDER BY id').all(lobby.id),
     vervallen: db.prepare('SELECT nummer FROM regels WHERE lobby_id = ? AND vervallen = 1 ORDER BY nummer').all(lobby.id).map((r) => r.nummer),
     deelnemers: db.prepare("SELECT * FROM deelnemers WHERE lobby_id = ? ORDER BY rol <> 'eigenaar', email").all(lobby.id),
@@ -685,6 +718,7 @@ export function leesRegel(ctx, lobby, nummer) {
   return {
     regel,
     voortgang: ctx.db.prepare('SELECT * FROM voortgang WHERE lobby_id = ? AND nummer = ?').get(lobby.id, nummer),
+    overdracht: overdrachtVan(ctx.db, lobby.id, nummer),
     antwoorden: ctx.db.prepare('SELECT * FROM antwoorden WHERE lobby_id = ? AND vraag_nummer = ? ORDER BY id').all(lobby.id, nummer),
     // Het besluit dat nu geldt, ook als het eerste besluit intussen vervangen is.
     besluiten: ctx.db.prepare(`WITH RECURSIVE keten (nummer) AS (

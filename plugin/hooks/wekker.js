@@ -281,15 +281,18 @@ export async function beurtKlaar($) {
 
 const JA = 'Ja, allemaal';
 const HIER = 'Nee, alleen hier';
+const VERDER = 'Lees verder';
 
 // Een ja geldt alleen voor wat de gebruiker zag. Elke taak staat er dus helemaal in, zonder lege regels die iets uit beeld duwen.
 // Samen niet te lang: de rest komt na de volgende beurt.
 const VENSTER = 1200;
+// Een venster toont hooguit zo'n 2000 tekens. Meer weigert Claude Code. Een lange taak komt daarom in delen, en het ja pas bij het laatste.
+const inDelen = (tekst) => Array.from({ length: Math.ceil(tekst.length / VENSTER) }, (_, k) => tekst.slice(k * VENSTER, (k + 1) * VENSTER));
 const opEenRegel = (tekst) => tekst.replace(/\s+/g, ' ');
 function pastErin(taken) {
   let tekens = 0;
   return taken.slice(0, 8).filter((t, i) => {
-    tekens += t.tekst.length;
+    tekens += t.tekst.length + 3;
     return i === 0 || tekens <= VENSTER;
   });
 }
@@ -305,7 +308,12 @@ async function legVoor($) {
   vraagtVrij = true;
   try {
     for (const t of lijst) nu.gevraagd.set(t.nummer, t.tekst);
-    const antwoord = await $.ui.ask(`Mogen al je computers dit zelf oppakken, ook als je er niet bij bent?\n${lijst.map((t) => `- ${opEenRegel(t.tekst)}`).join('\n')}`,
+    const delen = inDelen(lijst.map((t) => `- ${opEenRegel(t.tekst)}`).join('\n'));
+    for (const [k, deel] of delen.slice(0, -1).entries()) {
+      const door = await $.ui.ask(`Dit werk staat klaar. De tekst is lang, dit is deel ${k + 1} van ${delen.length}.\n${deel}`, { header: 'Lobby', options: [VERDER, 'Nu niet'] });
+      if (door !== VERDER) return;
+    }
+    const antwoord = await $.ui.ask(`Mogen al je computers dit zelf oppakken, ook als je er niet bij bent?${delen.length > 1 ? ' Dit is het laatste deel.' : ''}\n${delen.at(-1)}`,
       { header: 'Lobby', options: [JA, HIER] });
     // Ook bij nee blijft het op deze computer gewoon mogen: hij zag de tekst. Weggeklikt is geen antwoord.
     if ((antwoord === JA || antwoord === HIER) && nu === s) {

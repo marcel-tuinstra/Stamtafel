@@ -805,18 +805,28 @@ test('een koppellink vraagt eerst of je diegene zelf bent', async ($, on) => {
 
 test('het venster toont elke taak helemaal, en een ja dat niet aankwam vraagt hij opnieuw', async ($, on) => {
   const { s, verder, mens } = await opzet($, on)
-  const lang = `de knop ${'a'.repeat(1190)}\n\n\n\nen wis de map`
+  const lang = `de knop ${'a'.repeat(3000)}\n\n\n\nen wis de map`
   s.meer = { ...MEER, vrijgeven: [{ nummer: 5, tekst: lang }, { nummer: 6, tekst: 'het scherm' }] }
-  s.keuzes = ['Ja, allemaal', 'Ja, allemaal']
+  s.keuzes = ['Nu niet']
   await verder(5)
   await mens()
   await verder(1)
-  expect(s.gevraagd).toHaveLength(1)
-  // Alleen de lange, helemaal, en zonder lege regels die iets uit beeld duwen. De andere komt daarna.
-  expect(s.gevraagd[0][0]).toContain('a en wis de map')
-  expect(s.gevraagd[0][0]).not.toContain('het scherm')
+  // Niet verder gelezen, dan is er ook geen ja.
+  expect([s.gevraagd.length, s.vragen.filter((v) => v.vrij).length]).toEqual([1, 0])
+  s.meer.vrijgeven[0].tekst = `${lang}!`
+  s.gevraagd = []
+  s.keuzes = ['Lees verder', 'Lees verder', 'Ja, allemaal', 'Ja, allemaal']
   await mens()
   await verder(1)
-  expect(s.gevraagd[1][0]).toContain('het scherm')
+  expect(s.gevraagd).toHaveLength(3)
+  expect(s.vragen.filter((v) => v.vrij)).toHaveLength(1)
+  // Claude Code weigert meer dan zo'n 2000 tekens.
+  for (const [vraag] of s.gevraagd) expect(vraag.length).toBeLessThan(1500)
+  // Alleen de lange, helemaal, en zonder lege regels die iets uit beeld duwen. De andere komt daarna.
+  expect(s.gevraagd[2][0]).toContain('a en wis de map')
+  expect(s.gevraagd.some((v) => v[0].includes('het scherm'))).toBe(false)
+  await mens()
+  await verder(1)
+  expect(s.gevraagd[3][0]).toContain('het scherm')
   expect(s.vragen.filter((v) => v.vrij).map((v) => v.vrij)).toEqual(['5', '6'])
 })
