@@ -720,6 +720,73 @@ test('nieuws van een ander houdt ook met meer computers de gewone grens van 8', 
   expect(s.beurten).toHaveLength(8)
 })
 
+test('is voor dezelfde taak later een nieuw ja nodig, dan komt het venster terug', async ($, on) => {
+  const { s, verder, mens } = await opzet($, on)
+  const vraagt = { ...MEER, vrijgeven: [{ nummer: 5, tekst: 'de knop' }] }
+  s.meer = vraagt
+  s.keuzes = ['Nee, alleen hier']
+  await verder(5)
+  await mens()
+  await verder(5)
+  expect(s.gevraagd).toHaveLength(1)
+  s.meer = { ...MEER }
+  await mens()
+  await verder(5)
+  s.meer = vraagt
+  s.keuzes = ['Ja, allemaal']
+  await mens()
+  await verder(5)
+  expect(s.gevraagd).toHaveLength(2)
+})
+
+test('een eigen computer heeft iets af: dat vertellen legt het eigen werk hier niet stil', async ($, on) => {
+  const { s, verder, klaar } = await opzet($, on)
+  s.kast.set('wekken', { aan: true, perUur: 1000 })
+  for (let i = 1; i <= 10; i += 1) {
+    s.tot = i
+    s.meer = { ...MEER, af: true }
+    await verder(40)
+    await klaar()
+  }
+  expect(s.beurten).toHaveLength(10)
+  expect(s.beurten.some((b) => b.includes('laatste keer'))).toBe(false)
+  s.meer = { ...MEER, taak: 5, mag: [5] }
+  await verder(130)
+  expect(s.beurten).toHaveLength(11)
+  expect(s.beurten[10]).toContain('#5')
+  // Komt er hier zelf niets af, dan stopt het eigen werk nog steeds na drie keer. Een seintje komt dan nog wel.
+  for (let i = 0; i < 6; i += 1) { await klaar(); await verder(30) }
+  expect(s.beurten).toHaveLength(13)
+  s.tot = 11
+  s.meer = { ...MEER, af: true, taak: null }
+  await klaar()
+  await verder(40)
+  expect(s.beurten).toHaveLength(14)
+})
+
+test('ook zo\'n seintje telt mee voor de grens per uur', async ($, on) => {
+  const { s, verder, klaar } = await opzet($, on)
+  s.kast.set('wekken', { aan: true, perUur: 2 })
+  for (let i = 1; i <= 4; i += 1) {
+    s.tot = i
+    s.meer = { ...MEER, af: true }
+    await verder(40)
+    await klaar()
+  }
+  expect(s.beurten).toHaveLength(2)
+  expect(s.beurten[1]).toContain('2 keer per uur')
+})
+
+test('gewekt kan Claude een taak niet naar een andere computer verplaatsen', async ($, on) => {
+  const { s, verder, mens, mag } = await opzet($, on)
+  const wijs = () => mag('mcp__lobby__noteer', { soort: 'verdeling', nummer: 5, computer: 'windows', van: 'ai' })
+  await mens()
+  expect(await wijs()).toBe('allow')
+  s.meer = { ...MEER, taak: 5, mag: [5] }
+  await verder(130)
+  expect(await wijs()).toBe('deny')
+})
+
 test('lege lijst: hij begint nergens aan', async ($, on) => {
   const { s, verder } = await opzet($, on)
   s.meer = { ...MEER }

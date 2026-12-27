@@ -150,8 +150,10 @@ const REDENEN = `CASE
   ELSE 0 END`;
 
 // Nieuws van een andere computer van dezelfde persoon. Nieuw werk staat hier niet bij: dat vindt een computer zelf (zie wek).
+// Is eigen werk af, dan hoort de gebruiker dat, eigenaar of niet.
 const REDENEN_EIGEN = `CASE
   WHEN g.soort = 'antwoord' THEN r.gemaakt_door = :email AND r.vervallen = 0
+  WHEN g.soort = 'verdeling' THEN r.wie = :email AND r.stand = 'klaar' AND r.vervallen = 0 AND ${WERD_KLAAR}
   WHEN g.soort IN ('besluit', 'afspraak', 'doel') THEN g.van = 'persoon'
   ELSE 0 END`;
 
@@ -176,6 +178,16 @@ function actieve(ctx, lobby, wie, doet = (c) => c.kan) {
   }).map((p) => p.id);
 }
 
+// Een eigen computer maakte iets af. Een andere wijziging van een eigen computer is geen reden (zie REDENEN_EIGEN).
+const eigenKlaar = (ctx, g) => g.soort === 'verdeling' && g.door === ctx.email;
+
+// Waar typte de gebruiker het laatst, ook als die computer nu uit staat? Niet waar de chat met de lobby stopte: daar komt niets meer. Is het gelijk, dan niet bij wie het zelf deed.
+const laatstGetypt = (ctx, lobby, niet) => {
+  const eigen = new Set(computersVan(ctx).map((c) => c.id));
+  return ctx.db.prepare(`SELECT computer_id AS id FROM wekplekken WHERE email = ? AND lobby_id = ? AND sessie <> '${VRIJ}' ORDER BY mens_op DESC, computer_id = ?, computer_id`)
+    .all(ctx.email, lobby.id, niet).find((p) => eigen.has(p.id))?.id;
+};
+
 const bezigMet = (db, lobby, nummer) => db.prepare('SELECT bezig FROM werk WHERE lobby_id = ? AND nummer = ?').get(lobby.id, nummer)?.bezig;
 
 // Voor welke computer is dit bericht? Wie aan de taak werkt, of wie het vroeg. Anders waar de gebruiker het laatst typte.
@@ -184,6 +196,12 @@ function computerVoor(ctx, lobby, wie, g, actief) {
   const { db, email } = ctx;
   const niet = g.door === email ? g.computer_id : null;
   let beste = null;
+  // Eén plek, en niet waar het werk gedaan is: daar staat het al. Staat die computer uit, dan wacht het tot hij weer aan gaat.
+  // Typt de gebruiker intussen ergens anders, dan leest hij het daar bij zijn bericht.
+  if (eigenKlaar(ctx, g)) {
+    const plek = laatstGetypt(ctx, lobby, niet);
+    return plek === niet ? null : plek;
+  }
   if (g.soort === 'vraag') beste = g.taak && bezigMet(db, lobby, g.taak);
   else if (g.soort === 'verdeling') beste = bezigMet(db, lobby, g.nummer);
   else if (g.soort === 'antwoord') {
@@ -329,6 +347,7 @@ export function wek(ctx, sessie, lobby, sinds, kan, lijst) {
       AND ${KAN_MEEPRATEN('w.email')} AND CASE WHEN g.door <> w.email THEN ${REDENEN}
         ELSE :meer = 1 AND g.computer_id <> w.computer_id AND ${REDENEN_EIGEN} END ORDER BY g.id DESC LIMIT 200`).all({ ...wie, meer: Number(meer) });
   let open = [];
+  const taak = !meer || stil || lobby.rol === 'meekijken' ? null : volgendeTaak(ctx, lobby, wie);
   if (meer) {
     const actief = actieve(ctx, lobby, wie);
     redenen = redenen.filter((g) => !(g.soort === 'vraag' && g.voor === ctx.email) && computerVoor(ctx, lobby, wie, g, actief) === wie.computer);
@@ -336,6 +355,8 @@ export function wek(ctx, sessie, lobby, sinds, kan, lijst) {
     redenen = redenen.filter((g) => !(g.soort === 'verdeling' && los.has(g.nummer)));
     const vragen = [...(vragenHier(ctx, sessie, lobby) ?? []), ...(lobby.rol === 'meekijken' ? [] : takenHier(ctx, lobby, taken, actief))];
     open = vragen.map((g) => g.nummer);
+    // Gaat deze computer zo zelf verder met eigen werk, dan leest hij daarbij wat er af is. Een aparte beurt zou dat werk ophouden.
+    if (taak) redenen = redenen.filter((g) => !eigenKlaar(ctx, g));
     redenen = [...redenen, ...vragen.map((g) => ({ ...g, via: db.prepare('SELECT 1 FROM via WHERE gebeurtenis_id = ?').get(g.id) }))].sort((a, b) => b.id - a.id);
   }
   return {
@@ -345,13 +366,16 @@ export function wek(ctx, sessie, lobby, sinds, kan, lijst) {
       // Een vraag kan hierheen verhuizen als de andere computer uitgaat. Aan tot is dat niet te zien.
       vragen: open,
       // Komt het van een ander, of kan het via een andere eigen computer van een ander komen? Dan gelden de gewone grenzen.
-      vreemd: redenen.some((g) => g.door !== ctx.email || g.via),
-      taak: stil || lobby.rol === 'meekijken' ? null : volgendeTaak(ctx, lobby, wie),
+      // Werk dat af is, telt daar niet bij: daar zit altijd echt werk tussen, dus het gaat nooit eindeloos heen en weer.
+      vreemd: redenen.some((g) => !eigenKlaar(ctx, g) && (g.door !== ctx.email || g.via)),
+      // Alleen eigen werk dat af is. Dat telt ook niet als een beurt waarin niets af kwam.
+      af: redenen.length > 0 && redenen.every((g) => eigenKlaar(ctx, g)),
+      taak,
       mag: stil ? [] : [...mag.bezig, ...mag.los],
       afronden: stil ? [] : magAfronden(ctx, lobby.id),
       klaar: aantalKlaar(ctx, lobby.id),
       mens: wekker.mens_op,
-      vrijgeven: nogVrijTeGeven(ctx, lobby.id).map((r) => ({ nummer: r.nummer, tekst: r.overdracht ? `${r.tekst} (overdracht: ${r.overdracht})` : r.tekst })),
+      vrijgeven: nogVrijTeGeven(ctx, lobby.id).map((r) => ({ nummer: r.nummer, tekst: `${r.tekst}${r.voor ? ` (alleen voor computer ${r.voor})` : ''}${r.overdracht ? ` (overdracht: ${r.overdracht})` : ''}` })),
     }),
     ...sindsdien(ctx, lobby, sinds),
   };

@@ -55,7 +55,7 @@ const BUITEN = `${ZONDER_JA} Dit gaat naar buiten of raakt een server, een accou
 function lobbyWeigert(tool, invoer) {
   if (!LOBBY_MAG.includes(tool)) return VOORLEGGEN;
   if (invoer?.van === 'persoon') return `${ZONDER_JA} Zet van op "ai", of wacht op je gebruiker.`;
-  if (tool === 'noteer' && ((invoer?.wie ?? null) !== null || (invoer?.soort === 'verdeling' && !Number.isInteger(invoer?.nummer)))) return VOORLEGGEN;
+  if (tool === 'noteer' && ((invoer?.wie ?? null) !== null || (invoer?.computer ?? null) !== null || (invoer?.soort === 'verdeling' && !Number.isInteger(invoer?.nummer)))) return VOORLEGGEN;
   return null;
 }
 
@@ -177,7 +177,9 @@ async function kijk($) {
   // Nieuws van een eigen computer telt bij het eigen werk. Wat van een ander kan komen, houdt de gewone grens.
   const eigen = nieuws ? stand.vreemd === false : Boolean(kan.lijst && nu - w.elders >= NA_ELDERS && stand.taak);
   if (!nieuws && !eigen) return;
-  if (eigen && (w.eigen >= EIGEN_OP_RIJ || w.zonderIets >= ZONDER_VOORTGANG)) return;
+  // Een eigen computer heeft iets af. Dat alleen vertellen is geen mislukte beurt, en mag het eigen werk hier dus niet stilleggen.
+  const af = nieuws && stand.af === true;
+  if (eigen && !af && (w.eigen >= EIGEN_OP_RIJ || w.zonderIets >= ZONDER_VOORTGANG)) return;
   const tot = Math.max(stand.tot, s.gewektVoor);
   // Komt er nog meer achteraan, neem dat dan mee.
   if (nieuws && tot !== s.gezien.tot) {
@@ -195,12 +197,13 @@ async function kijk($) {
   // Meteen: anders begint het bijwerken er net tussendoor.
   w.bezig = true;
   s.zonderMens = true;
-  const reden = eigen && w.eigen + 1 >= EIGEN_OP_RIJ ? `je begon ${EIGEN_OP_RIJ} keer zelf aan werk zonder dat je gebruiker iets typte`
-    : eigen && w.zonderIets + 1 >= ZONDER_VOORTGANG ? `er kwam ${ZONDER_VOORTGANG} keer niets af. Komt er nu wel iets af, dan gaat het gewoon door. Zo niet, zeg dan wat je tegenhoudt`
+  const reden = eigen && !af && w.eigen + 1 >= EIGEN_OP_RIJ ? `je begon ${EIGEN_OP_RIJ} keer zelf aan werk zonder dat je gebruiker iets typte`
+    : eigen && !af && w.zonderIets + 1 >= ZONDER_VOORTGANG ? `er kwam ${ZONDER_VOORTGANG} keer niets af. Komt er nu wel iets af, dan gaat het gewoon door. Zo niet, zeg dan wat je tegenhoudt`
       : !eigen && w.opRij + 1 >= OP_RIJ ? `je werd ${OP_RIJ} keer achter elkaar gewekt zonder dat je gebruiker iets typte. Typt die iets, dan kan het weer`
         : gewekt.length + 1 >= perUur ? `de grens van ${perUur} keer per uur is bereikt` : null;
   await bewaar($, 'gewekt', [...gewekt, nu]);
   const tel = (n) => {
+    if (af) return;
     if (!eigen) w.opRij += n;
     else {
       w.eigen += n;
@@ -362,12 +365,19 @@ export function naVenster($) {
   if (!s.zonderMens && w.meer) $.clock.after(300, () => legVoor($).catch(() => {}));
 }
 
+// Vraagt de hub er niet meer om, dan is dat klaar. Vraagt hij het later opnieuw, ook met dezelfde tekst, dan is er een nieuw ja nodig.
+function vergeet(nu, stand) {
+  if (!stand?.vrijgeven) return;
+  for (const n of [...nu.gevraagd.keys()]) if (!stand.vrijgeven.some((t) => t.nummer === n)) nu.gevraagd.delete(n);
+}
+
 // Zei de gebruiker iets, en ligt er nog meer?
 async function vraagVrij($) {
   const kan = () => !vraagtVrij && !bijwerking.bezig && !bijwerking.venster && !s.zonderMens;
   if (!kan()) return false;
   const nu = s;
   const stand = await wekNieuws($, {});
+  vergeet(nu, stand);
   const open = (stand?.vrijgeven ?? []).filter((t) => nu.gevraagd.get(t.nummer) !== t.tekst);
   const lijst = pastErin(open);
   if (!lijst.length || nu !== s || !kan() || w.bezig) return false;
@@ -385,7 +395,7 @@ async function vraagVrij($) {
     // Ook bij nee blijft het op deze computer gewoon mogen: hij zag de tekst. Weggeklikt is geen antwoord.
     if ((antwoord !== JA && antwoord !== HIER) || nu !== s) return false;
     try {
-      await wekNieuws($, { vrij: lijst.map((t) => t.nummer).join(','), ...(antwoord === HIER && { hier: true }), sinds: stand.laatste });
+      vergeet(nu, await wekNieuws($, { vrij: lijst.map((t) => t.nummer).join(','), ...(antwoord === HIER && { hier: true }), sinds: stand.laatste }));
       return open.length > lijst.length;
     } catch {
       // Het antwoord kwam niet aan. Dan vraagt hij het na de volgende beurt nog eens.

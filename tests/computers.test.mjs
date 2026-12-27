@@ -341,7 +341,7 @@ test('een taak van een computer die uit staat: niet zomaar afpakken, wel over te
   klok.verder(5 * 60 * MINUUT);
   assert.deepEqual((await wek(win)).mag, []);
   assert.match(await h.mis(win, 'noteer', { lobby, soort: 'verdeling', nummer: n, stand: 'bezig', van: 'ai' }), /mac.*eerst op te doen/);
-  assert.match(await doe(win, 'lees', {}), new RegExp(`#${n} staat op bezig bij mac, maar die computer is al 5 uur niet gezien`));
+  assert.match(await doe(win, 'lees', {}), new RegExp(`#${n} staat op bezig op mac\\. Die computer meldde zich voor het laatst: 5 uur geleden\\..*op te doen\\.`));
   await doe(win, 'noteer', { nummer: n, stand: 'te doen', van: 'persoon' });
   await doe(win, 'noteer', { nummer: n, stand: 'bezig', van: 'persoon' });
   assert.equal((await wek(win)).werk, true);

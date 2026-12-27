@@ -384,7 +384,11 @@ Deed die andere computer al mee onder een andere naam, dan voegt de hub de twee 
 
 **Wat op jou wacht.** Als je er niet bij bent, houdt de plugin bekende opdrachten tegen die iets naar buiten sturen of een server raken, zoals `git push`, `ssh` en `terraform`, en alle andere koppelingen, zoals mail. Zo'n lijst is nooit compleet. Voor de rest (geld, accounts, DNS, iets dat niet terug te draaien is) heeft Claude alleen de opdracht om op jou te wachten. De gewone toestemmingsvragen van Claude Code blijven. Staat zo'n vraag open terwijl jij weg bent, dan staat die computer stil.
 
-**Staat een computer uit terwijl hij met een taak bezig was,** dan neemt je andere computer die niet vanzelf over: de taak kan half af zijn. Hij vertelt het je wel. Zeg dan dat hij hem mag overnemen.
+**Is er iets af op je andere computer?** Dan vertelt Claude dat waar jij het laatst typte. Is hij daar zelf nog aan het werk, dan hoor je het bij zijn volgende taak. Vraag je `is mijn Windows-laptop nog bezig?`, dan zegt hij wanneer die zich het laatst meldde en wanneer er voor het laatst voortgang was.
+
+**Kan iets maar op één computer?** Zeg dat erbij: "dit moet op mijn Windows-laptop". Een andere computer begint er dan niet aan. Zeg `dat mag toch overal` als je je bedenkt.
+
+**Staat een computer uit terwijl hij met een taak bezig was,** dan neemt je andere computer die niet vanzelf over: de taak kan half af zijn. Vraag je ernaar, dan zie je hoe lang hij stil is. Zeg dan dat een andere hem mag overnemen.
 
 **Bestanden gaan niet mee.** De lobby deelt berichten en taken. Wat een computer maakt, staat op die computer. Gebruik daarvoor bijvoorbeeld git of een gedeelde map.
 

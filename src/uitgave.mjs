@@ -8,6 +8,11 @@ export const WIJZIGINGEN = [
     'De lobby meldt zelf dat er een nieuwe versie is. Bijwerken gebeurt na één ja in een venster.',
     'Het kan ook op een ander moment: met /lobby, en dan Bijwerken.',
   ] },
+  { nr: 2, wat: [
+    'Is een taak klaar op een andere computer van de gebruiker, dan hoort die dat op de computer waar hij het laatst typte.',
+    'Bij een taak die op een andere computer loopt, is te zien wanneer die computer zich het laatst meldde en wanneer er voor het laatst voortgang was.',
+    'Een taak kan voor één bepaalde computer zijn. Dan begint een andere er niet aan.',
+  ] },
 ];
 export const NR = WIJZIGINGEN.at(-1).nr;
 

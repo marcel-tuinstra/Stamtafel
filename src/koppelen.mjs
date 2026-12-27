@@ -107,6 +107,8 @@ export function neemAf(db, nu, id, alleLinks = false) {
       AND ${INHOUD('g')} ORDER BY g.id DESC LIMIT 1) = :id
     OR EXISTS (SELECT 1 FROM overdrachten v WHERE v.lobby_id = eigen_werk.lobby_id AND v.nummer = eigen_werk.nummer AND v.computer_id = :id)) RETURNING lobby_id, nummer`).all({ wie, id });
   for (const r of open) db.prepare('UPDATE werk SET bij = NULL, vrij = 0 WHERE lobby_id = ? AND nummer = ?').run(r.lobby_id, r.nummer);
+  // Wat alleen voor deze computer was, gaat niet vanzelf naar een andere: dat vraagt een nieuw ja.
+  db.prepare('UPDATE werk SET voor = NULL, bij = NULL, vrij = 0 WHERE voor = ?').run(id);
   // Waar hij mee bezig was, doet nu niemand meer. Dat moet iedereen kunnen zien, en een andere computer kan het dan oppakken.
   for (const r of db.prepare(`SELECT r.lobby_id, r.nummer, r.tekst, r.van FROM werk w JOIN regels r ON r.lobby_id = w.lobby_id AND r.nummer = w.nummer
     WHERE w.bezig = ? AND r.wie = ? AND r.stand = 'bezig' AND r.vervallen = 0`).all(id, wie)) {
