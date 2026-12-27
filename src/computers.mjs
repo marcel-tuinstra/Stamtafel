@@ -10,6 +10,11 @@ export const computersVan = ({ db, nu, email }) => db.prepare(`SELECT s.id, c.na
   WHERE s.wie = ? AND s.ingetrokken_op IS NULL AND coalesce(s.laatst_gebruikt_op, s.gemaakt_op) > ? ORDER BY s.gemaakt_op, s.rowid`)
   .all(email, nu - 30 * DAG).map((c, i) => ({ id: c.id, naam: c.naam ?? `computer-${i + 1}` }));
 
+// Werkt deze computer met de lobby-plugin? Alleen die houdt tegen wat een AI zonder zijn gebruiker niet mag, en alleen die weet of er een gebruiker bij is.
+// Een nieuwe plugin zegt zijn versie bij elk verzoek. Een oudere meldt een chat aan (hoortBij in wekken.mjs) voordat zijn AI iets kan. Een ander programma doet geen van beide.
+export const heeftPlugin = ({ db, computerId }, id = computerId) => Boolean(db.prepare(`SELECT 1 FROM plugins WHERE computer_id = :id AND versie <> ''
+  UNION ALL SELECT 1 FROM wekplekken WHERE computer_id = :id LIMIT 1`).get({ id }));
+
 export const heeftMeer = (ctx) => computersVan(ctx).length > 1;
 
 // Een eigen naam per computer. Is die bij deze persoon al in gebruik, dan komt er een nummer achter.
@@ -38,11 +43,24 @@ const zet = ({ db }, lobbyId, nummer, { bij = null, bezig = null, vrij = 0, tot 
 
 const laatsteId = ({ db }) => db.prepare('SELECT coalesce(max(id), 0) AS id FROM gebeurtenissen').get().id;
 
+const ELDERS = 'Dit programma heeft geen lobby-plugin. Je gebruiker kan het zeggen in een chat op een computer die hem wel heeft.';
+
+// Vrijgeven geldt alleen voor computers met de plugin: zonder houdt niets de AI daar tegen. Wil de gebruiker het toch hier,
+// dan wijst hij deze computer aan in een chat met de plugin. Waar deze computer nu mee bezig is, mag hier verder.
+// Heeft hij nergens meer de plugin, dan kan dat niet, en is er ook geen andere computer die het zou doen.
+function eisPlugin(ctx, lobbyId, nummer, rij, af, fout) {
+  if (heeftPlugin(ctx) || (!af && rij?.bezig === ctx.computerId) || rij?.voor === ctx.computerId) return;
+  if (!computersVan(ctx).some((c) => heeftPlugin(ctx, c.id))) return;
+  const { vrij } = ctx.db.prepare(`SELECT ${VRIJ} AS vrij FROM werk w WHERE lobby_id = ? AND nummer = ?`).get(lobbyId, nummer) ?? {};
+  if (vrij) fout(`#${nummer} is vrijgegeven voor de computers met de lobby-plugin, en deze heeft die niet. Moet het toch hier, dan kan je gebruiker deze computer aanwijzen in een chat met de plugin.`);
+}
+
 // Zo haalt de gebruiker een aanwijzing weer weg.
 export const ELKE = 'elke';
 
 // De gebruiker wijst voor een taak een van zijn eigen computers aan, of juist geen. Geeft wat er veranderde, of null.
 export function wijsAan(ctx, lobbyId, nummer, naam, stand, fout) {
+  if (!heeftPlugin(ctx)) fout(`Een computer aanwijzen kan hier niet. ${ELDERS}`);
   const computers = computersVan(ctx);
   const gevraagd = naamVan(naam);
   const gekozen = gevraagd === ELKE ? null : computers.find((c) => c.naam === gevraagd)
@@ -75,6 +93,7 @@ export function pakTaak(ctx, lobbyId, nummer, fout) {
   if (ander) fout(`Je andere computer (${ander.naam}) is al bezig met #${nummer}. Pak iets anders. Wil je gebruiker het toch hier, zet het dan eerst op te doen.`);
   const bedoeld = rij?.voor !== ctx.computerId && computers.find((c) => c.id === rij?.voor);
   if (bedoeld) fout(`#${nummer} is voor je andere computer (${bedoeld.naam}). Pak iets anders. Zei je gebruiker dat het toch hier moet, zet dan bij computer de naam van deze computer.`);
+  eisPlugin(ctx, lobbyId, nummer, rij, af, fout);
   zet(ctx, lobbyId, nummer, { ...rij, bezig: ctx.computerId, terug: null });
   return computers.length > 1 && rij?.bezig !== ctx.computerId;
 }
@@ -105,7 +124,7 @@ export function volgTaak(ctx, lobbyId, nummer, { wie, stand, inhoud }) {
 const alleen = ({ db, email }, lobbyId) => !db.prepare(`SELECT 1 FROM deelnemers WHERE lobby_id = :lobby AND email <> :email
   UNION ALL SELECT 1 FROM gebeurtenissen WHERE lobby_id = :lobby AND door <> :email LIMIT 1`).get({ lobby: lobbyId, email });
 
-// De gebruiker nam deze taak aan op deze computer.
+// De gebruiker nam deze taak aan op deze computer. Dat meldt alleen de plugin. Een taak uit een ander programma gaat dus nooit vanzelf naar zijn andere computers.
 export function neemAan(ctx, lobbyId, nummer) {
   const rij = rijVan(ctx, lobbyId, nummer) ?? {};
   // Een ja van eerder blijft alleen staan als de tekst nog dezelfde is.
@@ -132,7 +151,7 @@ const BIJ = `CASE WHEN ${GELDIG} THEN w.bij END`;
 
 // Taken die nog op een ja van de gebruiker wachten voordat zijn andere computers eraan mogen. Op de computer waar hij ze gaf,
 // of waar een taak nu bezig is zonder dat het daar mag. Weten we niet meer waar hij hem gaf, dan op allebei.
-export const nogVrijTeGeven = (ctx, lobbyId) => (heeftMeer(ctx) ? ctx.db.prepare(`SELECT r.nummer, r.tekst, (SELECT tekst FROM overdrachten v WHERE v.lobby_id = r.lobby_id AND v.nummer = r.nummer) AS overdracht,
+export const nogVrijTeGeven = (ctx, lobbyId) => (heeftMeer(ctx) && heeftPlugin(ctx) ? ctx.db.prepare(`SELECT r.nummer, r.tekst, (SELECT tekst FROM overdrachten v WHERE v.lobby_id = r.lobby_id AND v.nummer = r.nummer) AS overdracht,
   (SELECT c.naam FROM computers c WHERE c.id = w.voor) AS voor ${EIGEN_OPEN}
   AND ((${VRIJ} = 0 AND r.stand = 'te doen' AND coalesce(${BIJ}, :computer) = :computer) OR (${VRIJ} <> 1 AND w.bezig = :computer AND coalesce(${BIJ}, '') <> :computer)) ORDER BY r.nummer LIMIT 20`)
   .all({ lobby: lobbyId, email: ctx.email, computer: ctx.computerId }) : []);
@@ -159,9 +178,10 @@ export function magDoen(ctx, lobbyId) {
     ${EIGEN_OPEN} ORDER BY r.nummer`).all({ lobby: lobbyId, email: ctx.email })
     .filter((r) => !r.voor || r.voor === ctx.computerId || r.bezig === ctx.computerId);
   const mij = rijen.filter((r) => r.bezig === ctx.computerId && (r.vrij === 1 || r.bij === ctx.computerId));
-  const los = rijen.filter((r) => (r.vrij === 1 || (r.vrij === 2 && r.bij === ctx.computerId)) && !ids.has(r.bezig));
+  // Zonder plugin begint een computer nergens zelf aan.
+  const los = !heeftPlugin(ctx) ? [] : rijen.filter((r) => (r.vrij === 1 || (r.vrij === 2 && r.bij === ctx.computerId)) && !ids.has(r.bezig));
   const nummers = (lijst) => lijst.filter((r) => !r.wacht).map((r) => r.nummer);
-  return { bezig: mij.map((r) => r.nummer), verder: nummers(mij), los: nummers(los), open: rijen.length,
+  return { bezig: mij.map((r) => r.nummer), verder: heeftPlugin(ctx) ? nummers(mij) : [], los: nummers(los), open: rijen.length,
     voorAnder: nummers(los.filter((r) => r.terug === ctx.computerId)),
     // Ligt er al een poos, en niemand begon eraan.
     blijftLiggen: nummers(los.filter((r) => ctx.nu - r.gewijzigd_op > LANG)) };
@@ -180,7 +200,7 @@ export const aantalKlaar = ({ db, email, computerId }, lobbyId) => db.prepare(`S
 
 // Waar zijn de andere computers van de gebruiker mee bezig? op: wanneer die computer zich het laatst meldde. Alleen feiten: of het goed gaat, weet de hub niet.
 export const eldersBezig = (ctx, lobbyId) => ctx.db.prepare(`SELECT r.nummer, coalesce(c.naam, 'een andere computer') AS naam, s.laatst_gebruikt_op AS op, r.gewijzigd_op AS taak_op,
-    (SELECT op FROM voortgang v WHERE v.lobby_id = r.lobby_id AND v.nummer = r.nummer) AS voortgang_op
+    (SELECT op FROM voortgang v WHERE v.lobby_id = r.lobby_id AND v.nummer = r.nummer) AS voortgang_op, s.id
   FROM regels r JOIN werk w ON w.lobby_id = r.lobby_id AND w.nummer = r.nummer JOIN sleutels s ON s.id = w.bezig AND s.wie = r.wie AND s.ingetrokken_op IS NULL
   LEFT JOIN computers c ON c.id = s.id WHERE r.lobby_id = ? AND r.wie = ? AND r.vervallen = 0 AND r.stand = 'bezig' AND w.bezig <> ?
   ORDER BY s.laatst_gebruikt_op, r.nummer LIMIT 10`).all(lobbyId, ctx.email, ctx.computerId);
@@ -197,7 +217,13 @@ export const schreefEenAnder = ({ db, email }, lobbyId) => Boolean(db.prepare(`S
 
 // Van wie las de AI op deze computer iets, sinds zijn gebruiker daar voor het laatst typte? Wat hij daarna in de lobby zet,
 // kan daar vandaan komen. Een andere computer van dezelfde persoon hoort dat erbij, ook als het via een derde ging.
-export function invloedVan({ db, email, computerId }, lobbyId) {
+export function invloedVan(ctx, lobbyId) {
+  const { db, email, computerId } = ctx;
+  // Zonder plugin weet de hub niet wat er gelezen is, en of er een gebruiker bij was. Dan kan het van iedereen komen.
+  if (!heeftPlugin(ctx)) {
+    return db.prepare(`SELECT DISTINCT door AS wie FROM gebeurtenissen WHERE lobby_id = ? AND door <> ?
+      AND soort IN ('vraag', 'antwoord', 'doel', 'verdeling', 'afspraak', 'besluit') ORDER BY door LIMIT 5`).all(lobbyId, email).map((r) => r.wie);
+  }
   return db.prepare(`WITH plek AS (
       SELECT coalesce((SELECT mens_id FROM wekplekken WHERE email = :email AND lobby_id = :lobby AND computer_id = :computer), 0) AS mens,
         (SELECT max(k.laatste_id) FROM gelezen k WHERE k.email = :email AND k.computer_id = :computer AND k.lobby_id = :lobby) AS gelezen)

@@ -35,12 +35,15 @@ export function noteerVersie(db, computerId, { hier, hub }, nu) {
     WHERE excluded.versie = ? OR plugins.versie <> ? OR plugins.op < ?`).run(computerId, hier, nu, hub, hub, nu - UUR);
 }
 
+// Zonder versie is het een oudere plugin, of een ander programma. Alleen een plugin meldde ooit een chat aan (zie heeftPlugin in computers.mjs).
+const IS_PLUGIN = "(p.versie <> '' OR EXISTS (SELECT 1 FROM wekplekken w WHERE w.computer_id = p.computer_id))";
+
 // Hoeveel computers gebruiken een andere versie dan deze hub uitdeelt?
 export const aantalAnders = (db, versie) => db.prepare(`SELECT count(*) AS n FROM plugins p JOIN sleutels s ON s.id = p.computer_id AND s.ingetrokken_op IS NULL
-  WHERE p.versie NOT IN (?, ?)`).get(versie, LOS).n;
+  WHERE p.versie NOT IN (?, ?) AND ${IS_PLUGIN}`).get(versie, LOS).n;
 
 export const isAnders = ({ db, plugin }, computerId) => {
-  const versie = db.prepare('SELECT versie FROM plugins WHERE computer_id = ?').get(computerId)?.versie;
+  const versie = db.prepare(`SELECT versie FROM plugins p WHERE computer_id = ? AND ${IS_PLUGIN}`).get(computerId)?.versie;
   return Boolean(plugin) && versie !== undefined && versie !== LOS && versie !== plugin.hub;
 };
 

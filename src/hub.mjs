@@ -12,7 +12,7 @@ import { maakPluginRepo } from './plugin-repo.mjs';
 import { leesCode, linkFout, maakSleutels } from './sleutels.mjs';
 import { statusPagina } from './status.mjs';
 import { maakToegang, netwerkTekst, startTekst } from './toegang.mjs';
-import { bestaatTool, INSTRUCTIES, roepTool, TOOL_LIJST } from './tools.mjs';
+import { bestaatTool, instructies, roepTool, TOOL_LIJST } from './tools.mjs';
 import { aantalAnders, leesVersie, noteerVersie } from './uitgave.mjs';
 import { uitnodigingsPagina } from './uitnodiging.mjs';
 
@@ -112,12 +112,13 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
   function voerUit(res, { id, method, params }, bron, koppen) {
     const goed = (result) => json(res, 200, { jsonrpc: '2.0', id, result });
     if (method === 'initialize') {
+      // De plugin stuurt zijn versie mee. Een oudere niet, maar die stuurt ook geen clientInfo, en dat moet elk ander programma volgens MCP wel.
       const gevraagd = params?.protocolVersion;
       return goed({
         protocolVersion: VERSIES.includes(gevraagd) ? gevraagd : VERSIES.at(-1),
         capabilities: { tools: {} },
         serverInfo: { name: 'lobby', version },
-        instructions: INSTRUCTIES,
+        instructions: instructies(koppen['x-lobby-versie'] !== undefined || !params?.clientInfo),
       });
     }
     if (method === 'ping') return goed({});

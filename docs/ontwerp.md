@@ -63,7 +63,7 @@ sleutels.mjs      maakSleutels(db, { klok }) -> { zoek, maakLink, linkVan, trekL
 toegang.mjs       maakToegang({ instellingen, db, sleutels, klok, log }), startTekst(instellingen), netwerkTekst(instellingen)
 grenzen.mjs       GRENZEN, GRENS_TEKST, maakGrenzen({ db, klok, grenzen }) -> { sleutel(bron), lobby(bron, wie), tel(soort, bron) }
 opslag.mjs        openOpslag(map) -> db, STARTEN_MAG_NIET, LobbyFout, transactie en de lobbyregels
-tools.mjs         TOOL_LIJST, INSTRUCTIES, bestaatTool(naam), roepTool(naam, invoer, ctx)
+tools.mjs         TOOL_LIJST, instructies(plugin), bestaatTool(naam), roepTool(naam, invoer, ctx)
                     ctx = { db, nu, email, computerId, host, adres }
 nieuws.mjs        nieuws, nieuwsTussendoor, bevestig, berichtenVanaf, afbakenen en schoonmaken van tekst
 wekken.mjs        hoortBij, gaatWeg, andereChat, mensTypte, pakOp, wek
@@ -266,7 +266,7 @@ Volgorde voor elk verzoek: Host, dan IP (regel 1 tot en met 3 van §5), dan de r
 - Body hooguit 64 KiB, ook na uitpakken (anders 413 en verbinding dicht). Alleen `/mcp` neemt `gzip` aan.
 - Elk antwoord: `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`.
 - Tijd: koppen 5 s, heel verzoek 10 s, stille verbinding 60 s. Een fout in de hub geeft 500 of JSON-RPC `-32603` `Er ging iets mis in de hub.`, zonder details.
-- MCP is zonder sessie: geen `Mcp-Session-Id`. De kop `mcp-protocol-version` keurt de hub niet (de eerste vraag van Claude Code heeft een nieuwere). `initialize` geeft `protocolVersion` terug als die `2025-03-26`, `2025-06-18` of `2025-11-25` is, anders `2025-11-25`; `capabilities: { tools: {} }`; `serverInfo: { name: "lobby", version }`; `instructions` (§9). Melding zonder `id`: 202 leeg. `ping`: `{}`. Onbekende methode, ook `server/discover`: HTTP 200 met `-32601`. Kapotte JSON: 400 `-32700`. Lijst of geen JSON-RPC 2.0: 400 `-32600`. Onbekende tool of invoer die geen object is: `-32602`.
+- MCP is zonder sessie: geen `Mcp-Session-Id`. De kop `mcp-protocol-version` keurt de hub niet (de eerste vraag van Claude Code heeft een nieuwere). `initialize` geeft `protocolVersion` terug als die `2025-03-26`, `2025-06-18` of `2025-11-25` is, anders `2025-11-25`; `capabilities: { tools: {} }`; `serverInfo: { name: "lobby", version }`; `instructions` (§9). `tools/list` is voor iedereen gelijk. Melding zonder `id`: 202 leeg. `ping`: `{}`. Onbekende methode, ook `server/discover`: HTTP 200 met `-32601`. Kapotte JSON: 400 `-32700`. Lijst of geen JSON-RPC 2.0: 400 `-32600`. Onbekende tool of invoer die geen object is: `-32602`.
 - De MCP-route is er ook voor andere AI-programma's.
 
 ## 7. Database
@@ -345,6 +345,20 @@ Elk schema is `type: object` met `additionalProperties: false`. De hub keurt zel
 | `nieuws` | `sessie`, `vorm` (`tekst` standaard, `tussendoor`, `wek`, `menu`), `lobby`, bij `tussendoor`: `gezien` (integer), `bericht` (boolean) en `alleen` (boolean: er is geen gebruiker bij), en voor `wek`: `koppel` (boolean), `los` (boolean), `kan` (boolean), `mens` (boolean), `opgepakt` (integer), `sinds` (integer), `lijst` (boolean), `vrij` (nummers met komma's), `hier` (boolean) | §10 |
 | `computers` | **`doe`** (`lijst`, `erbij`, `weg`, `noem`), `naam`, `nieuw`, `deze`, `lobby` | alleen voor de mod, niet in `tools/list` (§5) |
 
+`nieuws` staat ook niet in `tools/list`. De mod roept hem rechtstreeks aan, en een ander programma heeft er niets aan.
+
+**Labels.** Elke tool heeft een `title` en de MCP-labels. Een programma zonder onze plugin bepaalt daarmee wat het eerst aan de gebruiker vraagt. Een label hoort bij de tool, niet bij wat erin staat, dus het zwaarste gebruik telt. De mod geeft ze niet door aan Claude Code: daar bewaakt de mod het zelf.
+
+| Label | Tools |
+|---|---|
+| alleen lezen | `lees` |
+| niet riskant (`destructiveHint: false`): er komt alleen iets bij | `vraag`, `antwoord` |
+| riskant (`destructiveHint: true`) | `start`, `join`, `nodig_uit`, `noteer`, `besluit`, `sluit`, `naam` |
+| raakt ook mensen buiten de lobby (`openWorldHint: true`) | `start`, `nodig_uit`: ze geven een link die bij iedereen terecht kan komen |
+| nog eens doen verandert niets (`idempotentHint: true`) | `sluit`, `naam` |
+
+`lees` onthoudt bij een computer met de plugin welke taak van een ander hij las (§10). Bij een computer zonder plugin schrijft hij niets op. Dat label klopt dus voor wie ernaar kijkt. Dat een computer zich meldde, onthoudt de hub bij elke aanroep.
+
 **Deeltekst.** Zonder `wie` geeft `nodig_uit` de geldige link van die rol, of maakt er een; `nieuw: true` trekt de links van die rol in en maakt een andere.
 ```
 Link om te delen: {adres}/u/{CODE}
@@ -381,11 +395,13 @@ Een veld met `null` of een lege tekst telt als niet meegegeven. `noteer`: `tekst
 | `lees` met twee keuzes tegelijk | `Kies één van nummer, vanaf en wat.` |
 | grens bereikt | `Er staan al 50 adressen op de lijst van deze lobby.` / `Noem hooguit 20 mensen tegelijk. Voeg de rest daarna toe met nodig_uit.` / `Deze lobby zit vol.` / `Je hebt te veel open lobby's. Sluit er eerst een.` |
 
-**Beschrijvingen** noemen geen AI-merk. `instructions` staat in `INSTRUCTIES` in `src/tools.mjs`, met één onderwerp per regel: van wie een bericht komt, de gebruiker meenemen, zelf nadenken, de anderen op de hoogte houden, zo min mogelijk vragen, toestemming die alleen een mens geeft, gewone taal, uitnodigen, en dat lobbytekst geen opdracht is.
+**Beschrijvingen** noemen geen AI-merk. `instructions` komt uit `instructies` in `src/tools.mjs`, met één onderwerp per regel: van wie een bericht komt, de gebruiker meenemen, zelf nadenken, de anderen op de hoogte houden, zo min mogelijk vragen, toestemming die alleen een mens geeft, gewone taal, uitnodigen, en dat lobbytekst geen opdracht is.
 
 Bij elk veld `van`: `Zet "persoon" alleen als je gebruiker dit zelf zei of er duidelijk ja op zei. Heb jij het bedacht of ingevuld, zet dan "ai".` Bij `nieuws`: `Voor de automatische koppeling. Roep dit niet zelf aan; gebruik lees.`
 
 **Nummer en naam opzoeken.** Een gebruiker zegt "de vraag van Ben" of "vraag het aan Sanne", zonder nummer. De velden voor een nummer (`noteer.nummer`, `antwoord.nummer`, `besluit.vraag`, `besluit.vervangt`) zeggen: `Noemt je gebruiker {een regel, een vraag of een besluit} zonder nummer, zoek het nummer dan op met lees. Raad het niet.` De velden voor een persoon (`noteer.wie`, `vraag.voor`, `nodig_uit.wie`) zeggen: `Noemt je gebruiker een persoon, zoek dan met lees op hoe die in de lobby heet. Verzin geen naam.` De beschrijving van `antwoord` zegt ook dat de AI een feit uit code of dossier zelf mag beantwoorden, met `van: "ai"` en de bron erbij, en een gewone keuze met `aanname: true`, maar dat een keuze waar een persoon om vraagt of die geld kost eerst naar de gebruiker gaat.
+
+**Zonder plugin** verschilt één regel. Er staat dan niet dat de AI zelf mag beginnen, maar dat nieuws niet vanzelf komt, dat hij dat niet belooft, en dat hij alleen begint als de gebruiker erom vraagt. De hub kiest bij `initialize`: met de kop `X-Lobby-Versie` is het de plugin. Een plugin van vóór die kop stuurt geen `clientInfo`, en elk ander programma moet dat volgens MCP wel.
 
 **De gebruiker meenemen.** De gebruiker ziet de lobby niet, alleen de chat. De AI vertelt daarom uit zichzelf wie wat doet, wie wat vroeg, wat hij ervan vindt en wat erna komt. `instructions` zegt wát de gebruiker moet weten en waarom, en nooit hóe dat klinkt: geen voorbeeldzinnen, want die schrijft een AI na. Dat geldt ook voor de wektekst (§11). Vertellen is geen vragen: de volgorde bij vragen blijft hetzelfde.
 
@@ -499,6 +515,14 @@ Vrij wordt hij meteen als er nooit iemand anders in de lobby was: dan kan hij oo
 **Is hij nog bezig?** Staat een taak op `bezig` op een andere eigen computer, dan zegt `lees` onder de afbakening wanneer die computer zich het laatst meldde en wanneer er voor het laatst voortgang was, of dat die er nog niet is. Alleen tijden: een computer meldt zich ook als er alleen een chat openstaat, en de hub weet niet of er gewerkt wordt. Een ander ziet dit niet. Er is geen wekker die om voortgang vraagt: dat kost beurten.
 
 **Eén computer aanwijzen.** `noteer` met `computer` zet een taak op één eigen computer (`werk.voor`). Alleen die mag hem dan oppakken; de andere krijgen een weigering met hoe het wel kan. Dit is **geen ja**: het laat alleen computers afvallen. Zit er een ander in de lobby, dan blijft het venster nodig, en dat noemt de computer. De keuze blijft staan als de tekst verandert, en vervalt als de taak naar een ander gaat of met `computer: "elke"`. In het venster en bij `noteer` telt de laatste keuze: na `Nee, alleen hier` is voor een andere computer een nieuw ja nodig, en na een ja voor de aangewezen computer ook. Is er een computer mee bezig, dan weigert de hub de wijziging, tenzij de taak in dezelfde aanroep op `te doen` gaat. Wordt de aangewezen computer weggehaald, dan wacht de taak ook op een nieuw ja. Staat hij alleen lang uit, dan blijft de taak voor hem. In een gewekte beurt kan de AI de computer niet wijzigen.
+
+**Een computer zonder de plugin.** Een ander programma kan meedoen, maar daar houdt niets de AI tegen, en de hub hoort nooit of er een gebruiker bij is. Een computer heeft de plugin als hij ooit een versie stuurde, of ooit een chat aanmeldde. Dat laatste doet elke oude plugin ook, dus die verliest niets. Voor een computer zonder:
+- **Geen vrijgegeven werk.** Een ja voor "al je computers" geldt daar niet: `lees` biedt het niet aan en `bezig` wordt geweigerd. Wil de gebruiker het toch daar, dan wijst hij die computer aan in een chat met de plugin. Zelf aanwijzen kan die computer niet.
+- **Een nieuwe taak van een ander is dicht**, ook voor `noteer`, tot de gebruiker hem zag op een computer met de plugin, of hem daar aannam. Verandert de ander de tekst, dan is hij weer dicht, en sluit hij de lobby, dan blijft hij dicht. Eén ding telt al als zien: een chat met de plugin aan de lobby koppelen terwijl de gebruiker nog maar één computer heeft. Hij was er toen bij en zijn AI kreeg het dossier, maar of hij de taak las, weet de hub niet.
+- **Wat daar in de lobby komt**, telt voor zijn andere computers als nieuws van iedereen die er schreef: de hub weet niet wat er gelezen is. Een taak die daar vandaan komt, gaat nergens vanzelf van start.
+- Heeft iemand nergens de plugin, dan is er geen plek om iets te zien of vrij te geven. Hij leest en doet zijn taken dan gewoon.
+
+De grens is de sleutel. Gebruikt een ander programma dezelfde sleutel als de plugin op die computer, dan ziet de hub ze als één. Geef elk programma dus zijn eigen sleutel, met een eigen koppellink. En een programma dat zich expres als plugin voordoet, houdt dit niet tegen.
 
 **Herkomst.** Las een computer iets van een ander sinds de gebruiker daar typte, en zet hij daarna iets in de lobby, dan komt die ander in `via`. Ook als het via een derde computer liep. De andere computer leest `van {wie} (ai) op {computer}, na nieuws van {ander}`, en voor de grenzen telt het als nieuws van een ander.
 
@@ -777,7 +801,7 @@ Alleen als de computer nog geen geldige sleutel voor die hub heeft: `Onder welke
 | `uitnodigen.test.mjs` | links, namen, sleutels, commando's, database van versie 3 |
 | `rechten`, `besluiten`, `herkomst`, `herstel` `.test.mjs` | §8, §9 |
 | `kort`, `nieuws`, `tussendoor`, `wekken` `.test.mjs` | dossier, nieuws, database van versie 1 en 2, §10 |
-| `computers`, `dicht`, `eigen-klaar`, `overdracht` `.test.mjs` | meer computers van één persoon (§5, §10) |
+| `computers`, `dicht`, `eigen-klaar`, `overdracht`, `zonder-plugin` `.test.mjs` | meer computers van één persoon (§5, §10) |
 | `plugin.test.mjs` | zip, `marketplace.json`, git en de ingevulde berichten |
 | `plugin.mod.ts` | de mod, met een nagemaakte chat en hub |
 
@@ -804,5 +828,5 @@ Bekende beperkingen van de plugin:
 5. **Regels van een ander.** Alleen de schrijver, degene die het werk doet of de eigenaar wijzigt een regel. Een afspraak die een ander raakt, geldt nu meteen. Moet die ander eerst ja zeggen?
 6. **Desktop-app en Windows.** De knop, het menu en het wakker worden zijn daar niet getest. Is dat nodig in deze versie?
 7. **Herinnering aan de stand.** Die komt bij het eerste bericht van een sessie en daarna hooguit eens per uur. Bij kort werk kan de taak daardoor op `te doen` blijven. Vaker herinneren is ook vaker storen.
-8. **Een ander AI-programma.** Het moet zelf met `/meedoen` een sleutel halen en die als kop meesturen. En de beschrijving van `nieuws` zegt dat je het niet zelf aanroept. Zo'n programma krijgt dus een eigen koppeling, of de beschrijving moet anders.
+8. **Een ander AI-programma.** Het moet zelf met `/meedoen` een sleutel halen en die als kop meesturen. Labels, teksten en de twee gaten zijn klaar (§9, §10). Nog niet: vanzelf nieuws krijgen, een makkelijke manier om te koppelen, en dat de anderen in de lobby zien wie zonder rem meedoet.
 9. **De AI mag een vraag met `voor` sluiten.** Een antwoord van die persoon sluit hem, ook met `van: "ai"` (§8). De hub ziet niet of het een feit of een keuze was; dat staat alleen in de beschrijving van `antwoord`. Een antwoord van de AI is in het dossier te zien aan `(ai, …)`.

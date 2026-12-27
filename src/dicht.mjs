@@ -3,7 +3,9 @@
 // dus dit is de grens: wat de AI niet las, kan hij niet uitvoeren onder de naam van een taak die wel mocht.
 // Las hij de tekst wel, dan begint die computer niets meer uit zichzelf tot de gebruiker daar weer iets typt.
 // Alleen bij wie meer computers heeft: anders werkt er niemand zelf een lijst af (zie wekken.mjs).
-import { heeftMeer, INHOUD, magDoen } from './computers.mjs';
+// Een computer zonder de plugin zegt nooit of er een gebruiker bij is. Daar blijft zo'n taak altijd dicht, tot de gebruiker hem zag op een computer
+// met de plugin, of hem aannam. Heeft hij er zo geen, dan kan dat niet, en leest hij hem gewoon: anders komt hij nooit bij zijn eigen taken.
+import { computersVan, heeftMeer, heeftPlugin, INHOUD, magDoen } from './computers.mjs';
 
 // Tabel taakpost, per computer. stand 0: hij kreeg de tekst niet, alleen dat er iets is. 1: de tekst ging mee in een antwoord.
 // 2: die kwam ook aan. 3: daarna typte de gebruiker op die computer, dus die kon hem zien. Dan is de taak bekend, op al zijn computers.
@@ -26,22 +28,28 @@ const postVan = ({ db, email }, lobbyId) => db.prepare('SELECT nummer, computer_
 // Las hij het, en kon de gebruiker het nog nergens zien? Ook als de taak intussen van een ander is: de tekst staat nog in die chat.
 const ongezien = (rijen) => rijen.filter((p) => p.stand === 1 || p.stand === 2);
 
+const leeg = (dicht = []) => ({ nieuw: [], stil: new Set(), dicht: new Set(dicht), open: [], kreeg: () => false, uitleg: ZONDER_PLUGIN });
+
 // Hoe het er voor staat. stil: deze computers lazen iets wat de gebruiker nog niet zag. dicht: deze nummers mag deze computer nu niet lezen.
 // open: deze moet hij nog krijgen, ook als hij de melding al had. alleen: er is nu geen gebruiker bij.
-export function post(ctx, lobby, alleen) {
-  const leeg = { nieuw: [], stil: new Set(), dicht: new Set(), open: [], kreeg: () => false };
-  if (lobby.status !== 'open') return leeg;
+// plugin: ook waar als een oudere plugin zich nu voor het eerst aanmeldt.
+export function post(ctx, lobby, alleen, plugin = heeftPlugin(ctx)) {
+  // Zonder plugin houdt de hub niet bij wat er gelezen is: lezen verandert daar niets. Dicht blijft dicht, ook als een ander de lobby sluit.
+  if (!plugin) {
+    return leeg(computersVan(ctx).some((c) => heeftPlugin(ctx, c.id)) ? ctx.db.prepare(NIEUWE_TAKEN).all({ email: ctx.email, lobby: lobby.id }).map((n) => n.nummer) : []);
+  }
+  if (lobby.status !== 'open') return leeg();
   const meer = heeftMeer(ctx);
   const rijen = postVan(ctx, lobby.id);
   // Eén computer over, en kreeg die eerder alleen een melding? Dan moet de tekst nog komen.
-  if (!meer && !rijen.some((p) => p.computer_id === ctx.computerId)) return leeg;
+  if (!meer && !rijen.some((p) => p.computer_id === ctx.computerId)) return leeg();
   const nieuw = ctx.db.prepare(NIEUWE_TAKEN).all({ email: ctx.email, lobby: lobby.id });
   const stil = new Set(ongezien(rijen).map((p) => p.computer_id));
   const kreeg = (id, n) => rijen.some((p) => p.computer_id === id && p.nummer === n.nummer && p.tot >= n.id && p.stand >= 2);
   const { bezig, los } = magDoen(ctx, lobby.id);
   const werkt = meer && alleen && !stil.has(ctx.computerId) && bezig.length + los.length > 0;
   return {
-    nieuw, stil, kreeg,
+    nieuw, stil, kreeg, uitleg: DICHT,
     dicht: new Set(werkt ? nieuw.map((n) => n.nummer) : []),
     open: werkt ? [] : nieuw.filter((n) => !kreeg(ctx.computerId, n)),
   };
@@ -71,12 +79,14 @@ export const postGezien = ({ db, email, computerId }, lobbyId) => db.prepare(`UP
   WHERE lobby_id = :lobby AND email = :email AND stand IN (1, 2) AND EXISTS (SELECT 1 FROM taakpost q WHERE q.lobby_id = p.lobby_id AND q.email = p.email
     AND q.nummer = p.nummer AND q.computer_id = :computer AND q.stand = 2 AND q.tot >= p.tot)`).run({ lobby: lobbyId, email, computer: computerId });
 
-export const DICHT = '[nog dicht] Je gebruiker zag deze taak nog niet, en op deze computer staat werk klaar dat die wel vrijgaf. Ga daarmee door en laat deze taak liggen. De tekst lees je met het nummer zodra dat werk klaar is, of bij een volgend bericht van je gebruiker.';
+const DICHT = '[nog dicht] Je gebruiker zag deze taak nog niet, en op deze computer staat werk klaar dat die wel vrijgaf. Ga daarmee door en laat deze taak liggen. De tekst lees je met het nummer zodra dat werk klaar is, of bij een volgend bericht van je gebruiker.';
+
+const ZONDER_PLUGIN = '[nog dicht] Een ander zette deze taak op naam van je gebruiker, en die zag hem nog niet. Dit programma heeft geen lobby-plugin, dus de tekst staat hier pas als je gebruiker hem las of oppakte in een chat op een computer die de plugin wel heeft.';
 
 // Zonder de tekst van de ander, ook niet de voortgang of de overdracht: daar kan hij hetzelfde in zetten.
-export const dichtDossier = (dossier, dicht) => (dicht.size ? {
+export const dichtDossier = (dossier, dicht, uitleg = DICHT) => (dicht.size ? {
   ...dossier,
-  regels: dossier.regels.map((r) => (dicht.has(r.nummer) ? { ...r, tekst: DICHT } : r)),
+  regels: dossier.regels.map((r) => (dicht.has(r.nummer) ? { ...r, tekst: uitleg } : r)),
   voortgang: new Map([...dossier.voortgang].filter(([n]) => !dicht.has(n))),
   overdrachten: new Map([...dossier.overdrachten].filter(([n]) => !dicht.has(n))),
 } : dossier);

@@ -1,7 +1,7 @@
 // Tekst van anderen: schoonmaken, afbakenen en als nieuws doorgeven.
 import { randomBytes } from 'node:crypto';
 import { computersVan } from './computers.mjs';
-import { DICHT, leesTot, onthoudPost, post, stilUitleg } from './dicht.mjs';
+import { leesTot, onthoudPost, post, stilUitleg } from './dicht.mjs';
 
 const MINUUT = 60 * 1000;
 const DAG = 24 * 60 * MINUUT;
@@ -109,13 +109,13 @@ const HERKOMST = `(SELECT c.naam FROM computers c WHERE c.id = g.computer_id) AS
     THEN (SELECT group_concat(v.wie, ', ') FROM via v WHERE v.gebeurtenis_id = g.id) END AS via`;
 
 // Van een dichte taak alleen dat er iets is, en van wie (zie dicht.mjs). Ook als een eigen computer hem bijwerkte: dan staat dezelfde tekst erin.
-const sluitAf = (g, dicht) => (g.soort === 'verdeling' && dicht.has(g.nummer) ? { ...g, tekst: DICHT, ingekort: 0 } : g);
+const sluitAf = (g, { dicht, uitleg }) => (g.soort === 'verdeling' && dicht.has(g.nummer) ? { ...g, tekst: uitleg, ingekort: 0 } : g);
 
-function berichtenSinds({ db, email, computerId }, lobby, sinds, dicht) {
+function berichtenSinds({ db, email, computerId }, lobby, sinds, taken) {
   const lijst = lijstBij(db, lobby, email);
   return db.prepare(`SELECT id AS volg, soort, nummer, tekst, van, door, voor_email, ingekort, ${HERKOMST} FROM gebeurtenissen g
     WHERE lobby_id = :lobby AND id > :sinds AND NOT (door = :email AND computer_id = :computer) ORDER BY id`)
-    .all({ lobby: lobby.id, sinds, email, computer: computerId }).map((g) => alsItem(sluitAf(g, dicht), lobby, email, lijst));
+    .all({ lobby: lobby.id, sinds, email, computer: computerId }).map((g) => alsItem(sluitAf(g, taken), lobby, email, lijst));
 }
 
 function alsItem(g, lobby, email, lijst) {
@@ -142,8 +142,8 @@ function metVragen(ctx, lobby, items, vragen) {
 const INGEKORT = '[ingekort]: lees met nummer geeft de hele tekst zoals die nu is.';
 
 // Alle berichten van één lobby vanaf een volgnummer, ook je eigen. Zo is terug te lezen wat niet in het nieuws paste.
-export function berichtenVanaf({ db, email }, lobby, vanaf, dicht = new Set(), zag = () => {}) {
-  const rijen = db.prepare(`SELECT *, ${HERKOMST} FROM gebeurtenissen g WHERE lobby_id = ? ORDER BY id LIMIT -1 OFFSET ?`).all(lobby.id, vanaf - 1).map((g) => sluitAf(g, dicht));
+export function berichtenVanaf({ db, email }, lobby, vanaf, taken = { dicht: new Set() }, zag = () => {}) {
+  const rijen = db.prepare(`SELECT *, ${HERKOMST} FROM gebeurtenissen g WHERE lobby_id = ? ORDER BY id LIMIT -1 OFFSET ?`).all(lobby.id, vanaf - 1).map((g) => sluitAf(g, taken));
   const lijst = lijstBij(db, lobby, email);
   const getoond = [];
   let tekens = 0;
@@ -260,7 +260,7 @@ function haal(ctx, lobby, id, { herinneren, vragen, alleen = false }) {
   const stand = vorige || lobby.status !== 'open' ? [] : [{ rang: RANG.stand, volg: 0, tekst: standRegel(db, email, lobby) }];
   // Een taak van een ander: dicht, of nu te lezen, ook als hier eerst alleen de melding stond. Dan komt de hele taak zoals die nu is.
   const taken = post(ctx, lobby, alleen);
-  const nieuwe = tot === null ? [] : berichtenSinds(ctx, lobby, tot, taken.dicht);
+  const nieuwe = tot === null ? [] : berichtenSinds(ctx, lobby, tot, taken);
   const lijst = lijstBij(db, lobby, email);
   const alsnog = tot === null ? [] : taken.open.filter((n) => n.inhoud <= tot).map((n) => ({ ...alsItem(heleTaak(ctx, lobby, n), lobby, email, lijst), heel: true }));
   const items = [...stand, ...alsnog, ...(vragen ? metVragen(ctx, lobby, nieuwe, vragen) : nieuwe)];

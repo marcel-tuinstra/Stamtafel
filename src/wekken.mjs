@@ -85,7 +85,7 @@ export function hoortBij(ctx, sessie, lobby) {
     WHERE email = :email AND computer_id = :computer AND sessie = :sessie AND lobby_id = :lobby`).get(wieIs(ctx, sessie, lobby))) {
     bevestig(ctx, lobby, sessie, Number.MAX_SAFE_INTEGER);
   }
-  const { nieuw } = post(ctx, lobby, false);
+  const { nieuw } = post(ctx, lobby, false, true);
   ctx.db.prepare(`INSERT OR REPLACE INTO wekplekken (email, lobby_id, computer_id, sessie, vanaf_id, mens_id, mens_op)
     VALUES (:email, :lobby, :computer, :sessie, (SELECT coalesce(max(id), 0) FROM gebeurtenissen), ${gelezenTot}, :nu)`)
     .run({ ...wieIs(ctx, sessie, lobby), nu: ctx.nu });

@@ -77,7 +77,7 @@ test('geweigerde toegang geeft nooit 401 of 403 op /mcp', async (t) => {
     assert.equal(init.koppen['mcp-session-id'], undefined);
     const lijst = await h.mcp('tools/list', {});
     assert.equal(lijst.status, 200);
-    assert.equal(lijst.json.result.tools.length, 11);
+    assert.equal(lijst.json.result.tools.length, 10);
     const roep = await h.mcp('tools/call', { name: 'lees', arguments: {} });
     assert.equal(roep.status, 200);
     assert.equal(roep.json.result.isError, true);

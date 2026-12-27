@@ -1,6 +1,6 @@
 // Nog een computer van dezelfde persoon. De computer die er al is, zegt ja: die maakt een link voor één computer, een kwartier geldig.
 // De nieuwe computer zegt alleen dat hij het zelf is. Zonder zo'n link wordt niemand dezelfde persoon, wat hij ook opgeeft.
-import { heeftMeer, INHOUD, noemComputer } from './computers.mjs';
+import { heeftMeer, heeftPlugin, INHOUD, noemComputer } from './computers.mjs';
 import { hernoemOok, PLEKKEN } from './hernoemen.mjs';
 import { naamVan } from './namen.mjs';
 import { fout, gebeurtenis, nieuweLink, openLobbys, trekLinksIn } from './opslag.mjs';
@@ -149,6 +149,6 @@ export function computers(ctx, { doe, naam, nieuw, deze, lobby }) {
   const lijst = geldige(ctx.db, ctx.email);
   return { tekst: [
     heeftMeer(ctx) ? 'De computers van je gebruiker:' : 'Je gebruiker doet mee met één computer:',
-    ...lijst.map((c) => `- ${c.naam}${c.id === ctx.computerId ? ' (deze)' : ''}, ${laatst(ctx.nu, c.laatst_gebruikt_op)}${isAnders(ctx, c.id) ? ', andere versie van de lobby dan de hub uitdeelt' : ''}`),
+    ...lijst.map((c) => `- ${c.naam}${c.id === ctx.computerId ? ' (deze)' : ''}, ${laatst(ctx.nu, c.laatst_gebruikt_op)}${isAnders(ctx, c.id) ? ', andere versie van de lobby dan de hub uitdeelt' : !heeftPlugin(ctx, c.id) ? ', zonder lobby-plugin' : ''}`),
   ].join('\n') };
 }

@@ -2,7 +2,8 @@
 import { chmodSync, closeSync, mkdirSync, openSync } from 'node:fs';
 import { join as pad } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { invloedVan, pakTaak, schreefEenAnder, volgTaak, voorWelke, waarBezig, wijsAan } from './computers.mjs';
+import { heeftPlugin, invloedVan, pakTaak, schreefEenAnder, volgTaak, voorWelke, waarBezig, wijsAan } from './computers.mjs';
+import { post } from './dicht.mjs';
 import { BEZETTE_NAMEN, willekeurig } from './namen.mjs';
 import { afbakenen, eenRegel, kort } from './nieuws.mjs';
 
@@ -583,6 +584,10 @@ export function noteer(ctx, velden) {
     return { uitkomst: 'voorstel', bij: nummer, vanAnder, nummer: openVraag(ctx, lobby, { tekst: `Voorstel bij #${nummer}: ${wat}`, van, aanname: 1 }) };
   }
 
+  // Een taak die de gebruiker nog niet zag, is hier dicht. Dan kan zijn AI er hier ook niets mee.
+  if (soort === 'verdeling' && !heeftPlugin(ctx) && post(ctx, lobby, false).dicht.has(nummer)) {
+    fout(`Je gebruiker zag #${nummer} nog niet. Dat kan alleen in een chat op een computer met de lobby-plugin.`);
+  }
   if (!magWijzigen) {
     fout(`Deze regel is van ${regel.gemaakt_door}. Alleen die persoon of de eigenaar kan hem wijzigen.`);
   }

@@ -388,6 +388,8 @@ Deed die andere computer al mee onder een andere naam, dan voegt de hub de twee 
 
 **Kan iets maar op één computer?** Zeg dat erbij: "dit moet op mijn Windows-laptop". Een andere computer begint er dan niet aan. Zeg `dat mag toch overal` als je je bedenkt.
 
+**Doet er een programma mee zonder deze plugin?** Dat krijgt nooit vanzelf werk, ook niet als je zegt dat al je computers het mogen oppakken. Wil je het daar toch laten doen, zeg dan in Claude voor welke computer de taak is. Zet iemand anders een taak op jouw naam, dan leest dat programma hem pas als jij hem in Claude zag. En nieuws komt daar niet vanzelf binnen: vraag erom. Geef elk programma een eigen koppeling, want de lobby kijkt per koppeling of de plugin er is.
+
 **Staat een computer uit terwijl hij met een taak bezig was,** dan neemt je andere computer die niet vanzelf over: de taak kan half af zijn. Vraag je ernaar, dan zie je hoe lang hij stil is. Zeg dan dat een andere hem mag overnemen.
 
 **Bestanden gaan niet mee.** De lobby deelt berichten en taken. Wat een computer maakt, staat op die computer. Gebruik daarvoor bijvoorbeeld git of een gedeelde map.
