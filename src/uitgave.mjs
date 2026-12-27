@@ -18,6 +18,9 @@ export const WIJZIGINGEN = [
     'Codex kan met /lobby gekoppeld worden als tweede computer van de gebruiker. Besluiten gelden dan over en weer.',
     'Wat in Codex als keuze van de gebruiker telt, bevestigt de gebruiker daar in een venster.',
   ] },
+  { nr: 4, wat: [
+    'Codex koppelen en loskoppelen staat als eigen regel in het menu van /lobby.',
+  ] },
 ];
 export const NR = WIJZIGINGEN.at(-1).nr;
 

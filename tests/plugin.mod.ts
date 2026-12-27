@@ -1668,18 +1668,24 @@ test('Codex loskoppelen zonder wijzigingen geeft letterlijk het oude bestand, oo
   }
 })
 
-test('het menu biedt Codex alleen aan wie het heeft', async ($, on) => {
+test('Codex heeft een eigen regel in het menu, alleen bij wie het heeft', async ($, on) => {
   const { s, typ } = await opzet($, on, { codex: { er: false } })
-  s.menu = { wie: 'ben', host: true, lobbys: [{ id: 'abcd2345', naam: 'Folder', rol: 'eigenaar' }] }
-  const opties = async () => {
+  const lobby = { id: 'abcd2345', naam: 'Folder', rol: 'eigenaar' }
+  s.menu = { wie: 'ben', host: true, lobbys: [lobby] }
+  // De keuzes van elk venster dat voorbijkomt, zonder de vraag erboven.
+  const vensters = async (...keuzes: string[]) => {
     s.gevraagd = []
-    s.keuzes = ['Iemand uitnodigen']
+    s.keuzes = keuzes
     await typ()
-    return s.gevraagd.at(-1)!.slice(1)
+    return s.gevraagd.map((v) => v.slice(1))
   }
-  expect(await opties()).toEqual(['Iemand anders', 'Mijn andere computer'])
+  const kop = 'Hoe staat het ervoor?'
+  expect((await vensters('Iemand uitnodigen'))[0]).toEqual([kop, 'Iemand uitnodigen', 'Stoppen in deze chat', 'Andere lobby'])
   s.bestanden.set(APPCODEX, 'programma')
-  expect(await opties()).toEqual(['Iemand anders', 'Mijn andere computer', 'Codex op deze computer'])
+  expect(await vensters('Iemand uitnodigen')).toEqual([
+    [kop, 'Iemand uitnodigen', 'Codex koppelen', 'Andere lobby of stoppen'], ['Iemand anders', 'Mijn andere computer']])
   s.bestanden.set(CONFIG, '# >>> lobby: toegevoegd door de lobby-plugin van Claude. Weghalen: /lobby, Codex loskoppelen.\n# <<< lobby\n')
-  expect(await opties()).toEqual(['Iemand anders', 'Mijn andere computer', 'Codex loskoppelen'])
+  lobby.rol = 'meepraten'
+  expect(await vensters('Andere lobby of stoppen', 'Stoppen in deze chat')).toEqual([
+    [kop, 'Mijn andere computer', 'Codex loskoppelen', 'Andere lobby of stoppen'], ['Andere lobby', 'Stoppen in deze chat']])
 })

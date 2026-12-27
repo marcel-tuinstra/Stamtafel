@@ -366,11 +366,13 @@ const kort = (naam) => (naam.length > 40 ? `${naam.slice(0, 39)}…` : naam);
 const STARTEN = 'Lobby starten';
 const MET_LINK = 'Meedoen met een link';
 const MIJN_COMPUTER = 'Mijn andere computer';
-const CODEX_ERBIJ = 'Codex op deze computer';
+const CODEX_ERBIJ = 'Codex koppelen';
 const CODEX_LOS = 'Codex loskoppelen';
-const COMPUTER_OF_CODEX = 'Computer of Codex erbij';
+const STOPPEN = 'Stoppen in deze chat';
 const BIJWERKEN = 'Bijwerken';
 const MEER = 'Andere lobby of bijwerken';
+const MEER_OF_STOPPEN = 'Andere lobby, bijwerken of stoppen';
+const ANDERE_OF_STOPPEN = 'Andere lobby of stoppen';
 const LINK_OF_MEER = 'Link plakken of bijwerken';
 
 // Van wie hij is, en of je er in een andere chat al bij zit.
@@ -415,21 +417,23 @@ async function menuInLobby($, k) {
   const deze = lobbys.find((l) => l.id === k.lobby && l.hub === k.hub);
   // Alleen wie Codex heeft, ziet die keuze.
   const codexKeuze = await isGekoppeld($).catch(() => false) ? CODEX_LOS : await vindCodex($).catch(() => null) ? CODEX_ERBIJ : null;
-  const eigenKeuze = codexKeuze ? COMPUTER_OF_CODEX : MIJN_COMPUTER;
-  const keuzes = ['Hoe staat het ervoor?', deze?.rol === 'eigenaar' ? 'Iemand uitnodigen' : eigenKeuze, 'Stoppen in deze chat', kanBij ? MEER : 'Andere lobby'];
+  const erbij = deze?.rol === 'eigenaar' ? 'Iemand uitnodigen' : MIJN_COMPUTER;
+  // Er passen vier keuzes in een venster. Met Codex erbij schuift stoppen een venster verder.
+  const meer = codexKeuze ? (kanBij ? MEER_OF_STOPPEN : ANDERE_OF_STOPPEN) : (kanBij ? MEER : 'Andere lobby');
+  const keuzes = ['Hoe staat het ervoor?', erbij, codexKeuze ?? STOPPEN, meer];
   let antwoord = await kies($, `Deze chat hoort bij "${kort(k.naam)}". Wat wil je doen?`, keuzes);
-  if (antwoord === MEER) antwoord = await kies($, 'Wat wil je doen?', ['Andere lobby', BIJWERKEN]);
+  if (antwoord === meer && meer !== 'Andere lobby') {
+    antwoord = await kies($, 'Wat wil je doen?', ['Andere lobby', ...(kanBij ? [BIJWERKEN] : []), ...(codexKeuze ? [STOPPEN] : [])]);
+  }
   if (antwoord === BIJWERKEN) return { tekst: await menuBijwerken($) };
-  if (antwoord === 'Stoppen in deze chat') return opdracht($, 'stop');
+  if (antwoord === STOPPEN) return opdracht($, 'stop');
   if (antwoord === 'Hoe staat het ervoor?') return laatClaude($, 'Vertel me kort hoe het ervoor staat in de lobby, en wat er van mij nodig is.');
   if (antwoord === 'Andere lobby') return menuGewoon($, k);
-  if (antwoord === COMPUTER_OF_CODEX) antwoord = await kies($, 'Wat komt erbij?', [MIJN_COMPUTER, codexKeuze]);
   if (antwoord === MIJN_COMPUTER) return { tekst: await computerErbij($) };
   if (antwoord === CODEX_ERBIJ || antwoord === CODEX_LOS) return { tekst: await codex($, antwoord === CODEX_LOS) };
   if (antwoord !== 'Iemand uitnodigen') return opdracht($, antwoord);
-  const wie = await kies($, 'Wie komt erbij?', ['Iemand anders', MIJN_COMPUTER, ...(codexKeuze ? [codexKeuze] : [])]);
+  const wie = await kies($, 'Wie komt erbij?', ['Iemand anders', MIJN_COMPUTER]);
   if (wie === MIJN_COMPUTER) return { tekst: await computerErbij($) };
-  if (wie === CODEX_ERBIJ || wie === CODEX_LOS) return { tekst: await codex($, wie === CODEX_LOS) };
   if (wie !== 'Iemand anders') return opdracht($, wie);
   const uit = await roep($, k.hub, 'nodig_uit', { lobby: k.lobby });
   const regel = (kop) => new RegExp(`${kop}: (\\S+)`).exec(uit.tekst)?.[1];

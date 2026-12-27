@@ -404,7 +404,7 @@ Codex is het AI-programma van OpenAI. Het zit in de ChatGPT-app, of staat los op
 
 **Codex doet mee als jouw tweede computer.** Zo koppel je hem:
 
-1. Typ in Claude `/lobby`. Kies `Iemand uitnodigen` (of `Computer of Codex erbij`) en dan `Codex op deze computer`. Zeggen kan ook: "koppel Codex".
+1. Typ in Claude `/lobby`. Kies `Codex koppelen`. Zeggen kan ook: "koppel Codex".
 2. Je ziet wat er verandert: onderaan `config.toml` van Codex komt een stuk voor de lobby, en ernaast een bestand met een eigen sleutel voor Codex. De rest van je instellingen blijft staan. Er gebeurt pas iets na je ja.
 3. Open een nieuw venster in Codex.
 
