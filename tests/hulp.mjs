@@ -59,10 +59,10 @@ export function verzoek(poort, { methode = 'GET', pad = '/', koppen = {}, body, 
   });
 }
 
-export async function startHub(t, env = {}, { klok = maakKlok(), tls, grenzen } = {}) {
+export async function startHub(t, env = {}, { klok = maakKlok(), tls, grenzen, wachttijd } = {}) {
   const logregels = [];
   const instellingen = leesInstellingen({ LOBBY_POORT: '0', LOBBY_DATA: ':memory:', ...env });
-  const hub = maakHub(instellingen, { klok, grenzen, log: (...delen) => logregels.push(delen.map(String).join(' ')) });
+  const hub = maakHub(instellingen, { klok, grenzen, wachttijd, log: (...delen) => logregels.push(delen.map(String).join(' ')) });
   const { poort } = await hub.luister();
   let dicht = false;
   const sluit = async () => {

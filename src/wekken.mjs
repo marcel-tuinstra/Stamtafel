@@ -1,5 +1,5 @@
 // Welke sessie hoort bij een lobby, is er iets waarvoor die wakker moet worden, en wat mag die dan?
-import { aantalKlaar, computersVan, INHOUD, magAfronden, magDoen, neemAan, nogVrijTeGeven } from './computers.mjs';
+import { aantalKlaar, computersVan, INHOUD, magAfronden, magDoen, neemAan, nogVrijTeGeven, programmaVan } from './computers.mjs';
 import { bevestigPost, onthoudPost, post, postGezien } from './dicht.mjs';
 import { bevestig, sessieId, volgnummer } from './nieuws.mjs';
 
@@ -190,6 +190,9 @@ const laatstGetypt = (ctx, lobby, niet) => {
 
 const bezigMet = (db, lobby, nummer) => db.prepare('SELECT bezig FROM werk WHERE lobby_id = ? AND nummer = ?').get(lobby.id, nummer)?.bezig;
 
+// Een besluit, afspraak of doel van de gebruiker uit een ander programma, zoals Codex. Met (persoon) komt dat daar alleen door na zijn bevestiging.
+const uitProgramma = (ctx, g) => g.door === ctx.email && ['besluit', 'afspraak', 'doel'].includes(g.soort) && Boolean(programmaVan(ctx, g.computer_id));
+
 // Voor welke computer is dit bericht? Wie aan de taak werkt, of wie het vroeg. Anders waar de gebruiker het laatst typte.
 // Las een andere computer het nieuws al, dan is het daar afgehandeld. Voor een vraag geldt dat niet: die staat open tot het antwoord.
 function computerVoor(ctx, lobby, wie, g, actief) {
@@ -202,7 +205,9 @@ function computerVoor(ctx, lobby, wie, g, actief) {
     const plek = laatstGetypt(ctx, lobby, niet);
     return plek === niet ? null : plek;
   }
-  if (g.soort === 'vraag') beste = g.taak && bezigMet(db, lobby, g.taak);
+  // Daar is geen chat die het vertelt. Dus naar waar de gebruiker het laatst typte, ook als die computer niet bezig is.
+  if (uitProgramma(ctx, g)) beste = laatstGetypt(ctx, lobby, niet);
+  else if (g.soort === 'vraag') beste = g.taak && bezigMet(db, lobby, g.taak);
   else if (g.soort === 'verdeling') beste = bezigMet(db, lobby, g.nummer);
   else if (g.soort === 'antwoord') {
     beste = db.prepare("SELECT computer_id FROM gebeurtenissen WHERE lobby_id = ? AND nummer = ? AND soort = 'vraag' AND door = ? ORDER BY id LIMIT 1")
@@ -337,6 +342,7 @@ export function wek(ctx, sessie, lobby, sinds, kan, lijst) {
   const taken = post(ctx, lobby, true);
   const stil = meer ? taken.stil.has(ctx.computerId) : Boolean(stand.nieuw && stand.veranderd);
   const werk = Boolean(stand.eigen && !stil && (!meer || mag.bezig.length));
+  const bezig = stil || !stand.eigen ? [] : (mag ?? magDoen(ctx, lobby.id)).verder;
   let redenen = db.prepare(`SELECT g.id, g.door, g.soort, g.nummer, g.computer_id, g.voor_email, r.voor,
       EXISTS (SELECT 1 FROM via v WHERE v.gebeurtenis_id = g.id) AS via FROM wekplekken w
     JOIN lobbys l ON l.id = w.lobby_id
@@ -361,6 +367,8 @@ export function wek(ctx, sessie, lobby, sinds, kan, lijst) {
   }
   return {
     hoort: true, tot: redenen.length ? volgnummer(db, lobby, redenen[0].id) : 0, van: [...new Set(redenen.map((g) => g.door))].slice(0, 3), werk,
+    // Waar deze computer nu aan mag werken. Alleen daarvoor mag de plugin zonder gebruiker Codex starten.
+    ...(bezig.length && { bezig }),
     ...(meer && {
       computers: computersVan(ctx).length,
       // Een vraag kan hierheen verhuizen als de andere computer uitgaat. Aan tot is dat niet te zien.
@@ -369,7 +377,7 @@ export function wek(ctx, sessie, lobby, sinds, kan, lijst) {
       // Werk dat af is, telt daar niet bij: daar zit altijd echt werk tussen, dus het gaat nooit eindeloos heen en weer.
       vreemd: redenen.some((g) => !eigenKlaar(ctx, g) && (g.door !== ctx.email || g.via)),
       // Alleen eigen werk dat af is. Dat telt ook niet als een beurt waarin niets af kwam.
-      af: redenen.length > 0 && redenen.every((g) => eigenKlaar(ctx, g)),
+      af: redenen.length > 0 && redenen.every((g) => eigenKlaar(ctx, g) || uitProgramma(ctx, g)),
       taak,
       mag: stil ? [] : [...mag.bezig, ...mag.los],
       afronden: stil ? [] : magAfronden(ctx, lobby.id),

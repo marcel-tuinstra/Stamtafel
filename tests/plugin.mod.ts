@@ -8,7 +8,7 @@ const TOOLS = ['start', 'join', 'lees', 'nodig_uit', 'noteer', 'vraag', 'antwoor
 }))
 
 // Een nagemaakte chat met een nagemaakte hub. `beurten` is wat Claude te lezen krijgt, `vragen` wat er naar de hub ging.
-async function opzet($: any, on: any, { lobby = true, sleutel = true, noteer = '', gesprek = [] as any[], tools = undefined as any, hubWeg = false, env = {} as Record<string, string> } = {}) {
+async function opzet($: any, on: any, { lobby = true, sleutel = true, noteer = '', gesprek = [] as any[], tools = undefined as any, hubWeg = false, env = {} as Record<string, string>, codex = undefined as any } = {}) {
   const clock = mock.clock(on)
   mock.env(on, { HOME: '/thuis', ...env })
   const s = {
@@ -19,6 +19,7 @@ async function opzet($: any, on: any, { lobby = true, sleutel = true, noteer = '
     host: (b: any) => (b.naam ? { ok: true, sleutel: 'x', wie: 'sanne', lobby: null } : { ok: false, reden: 'naam', tekst: '' }) as any,
     // Wat de hub er bij zegt als de gebruiker meer computers heeft.
     meer: null as any,
+    computers: 'COMPUTERS',
     uitgave: undefined as any, // de hub meldt erbij dat hij een andere versie uitdeelt
     bestanden: new Map<string, string>(), beleid: {} as any, schrijfFout: false, houdVast: undefined as any, versieVan: 7, // wat er op schijf staat
     oud: false, check: 'allow', menuElders: null as any,
@@ -34,7 +35,7 @@ async function opzet($: any, on: any, { lobby = true, sleutel = true, noteer = '
     if (name === 'start' && s.oud && a.mensen) return tekst('Fout: Veld "mensen" ken ik niet.', { isError: true })
     if (name === 'start') return tekst(`Lobby "x" gestart. Id: abcd2345. Jij bent eigenaar.\nLink om te delen: ${LINK}\nCode: K7QM-2XRD`)
     if (name === 'nodig_uit') return tekst(`Link om te delen: ${LINK}\nCode: K7QM-2XRD`)
-    if (name === 'computers') return tekst(a.doe === 'erbij' ? JSON.stringify({ link: LINK, code: 'K7QM-2XRD', minuten: 15 }) : 'COMPUTERS')
+    if (name === 'computers') return tekst(a.doe === 'erbij' ? JSON.stringify({ link: LINK, code: 'K7QM-2XRD', minuten: 15 }) : a.doe === 'lijst' ? s.computers : 'COMPUTERS')
     if (name === 'lees') return tekst('HET DOSSIER')
     if (name === 'noteer') return tekst(noteer || 'Genoteerd als #1 (verdeling).')
     if (name !== 'nieuws') return tekst('ok')
@@ -56,10 +57,13 @@ async function opzet($: any, on: any, { lobby = true, sleutel = true, noteer = '
   on('fs.stat', (_: any, e: any) => { if (!s.bestanden.has(e.path)) throw new Error('weg'); return { value: { kind: 'file', size: 1, mtimeMs: 1, isLink: false, version: s.versieVan } } })
   on('fs.write', (_: any, e: any) => {
     if (s.schrijfFout) throw new Error('mag niet')
+    if (e.ifVersion === undefined) { s.bestanden.set(e.path, e.text); return { value: undefined } }
     if (e.ifVersion !== s.versieVan) return { value: { isSet: false, version: s.versieVan } }
     s.bestanden.set(e.path, e.text)
     return { value: { isSet: true, version: ++s.versieVan } }
   })
+  on('fs.exists', (_: any, e: any) => ({ value: s.bestanden.has(e.path) }))
+  on('fs.remove', (_: any, e: any) => { if (!s.bestanden.delete(e.path)) throw new Error('weg'); return { value: undefined } })
   on('settings.read', () => ({ value: s.beleid }))
   on('fs.read', (_: any, e: any) => {
     if (s.bestanden.has(e.path)) return { value: s.bestanden.get(e.path) }
@@ -103,6 +107,8 @@ async function opzet($: any, on: any, { lobby = true, sleutel = true, noteer = '
   on('tool.check', () => ({ decision: s.check }))
   if (tools) s.kast.set(`tools ${HUB}`, tools)
   if (lobby) s.koppeling = { hub: HUB, lobby: 'abcd2345', naam: 'Folder', sessie: 's1' }
+  // Wat onder de plugin hangt, moet er zijn voor de chat begint.
+  const nep = codex && nepCodex(s, on, codex)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const klaar = () => $.turn.complete({ turnId: 't', reason: 'answer', answer: '', durationMs: 0, isAborted: false })
   const verder = async (sec: number) => { for (let i = 0; i < sec; i += 5) { await clock.advance(5000); await clock.settle() } }
@@ -115,7 +121,7 @@ async function opzet($: any, on: any, { lobby = true, sleutel = true, noteer = '
     return uit
   }
   const tool = async (naam: string, invoer: any = {}) => (await $.tool.call({ tool: `mcp__lobby__${naam}`, ...invoer })).result
-  return { s, klaar, verder, mens, mag, typ, tool }
+  return { s, klaar, verder, mens, mag, typ, tool, c: nep }
 }
 
 test('een gewone chat stuurt niets naar de hub en merkt niets als die uit is', async ($, on) => {
@@ -144,7 +150,7 @@ test('meedoen met een link: naam kiezen, sleutel in het kastje, en die komt nerg
   expect(JSON.stringify([uit, s.koppeling, s.logs])).not.toContain('lob_nieuw')
   // Het e-mailadres gaat niet mee.
   expect(JSON.stringify(s.http)).not.toContain('voorbeeld.nl')
-  expect(s.tools).toEqual(['lobby', 'lees', 'nodig_uit', 'noteer', 'vraag', 'antwoord', 'besluit', 'sluit', 'wekken'])
+  expect(s.tools).toEqual(['lobby', 'lees', 'nodig_uit', 'noteer', 'vraag', 'antwoord', 'besluit', 'sluit', 'wekken', 'codex'])
   s.nieuws = 'NIEUWS'
   await mens()
   expect(s.context.at(-1)).toEqual(['NIEUWS'])
@@ -1453,4 +1459,227 @@ test('na het herladen gelden de grenzen van het wekken nog, en de rem ook', asyn
   s.tot = 5
   await verder(20)
   expect(s.beurten).toEqual([])
+})
+
+// --- Codex
+
+const APPCODEX = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex'
+const CONFIG = '/thuis/.codex/config.toml'
+const SLEUTELBESTAND = '/thuis/.codex/lobby-sleutel.json'
+const EIGEN_CONFIG = 'model = "iets"\n\n[tui]\nstil = true\n'
+
+// Codex zelf, nagemaakt: het programma op de schijf, en wat het doet als je het start.
+function nepCodex(s: any, on: any, { er = true, map = '/werk/project', heeftLobby = false, kapot = false } = {}) {
+  const c = { gestart: [] as any[], gedraaid: [] as string[], verslag: 'Gedaan: lobby_abc'.replace('abc', 'x'), code: 0 }
+  if (er) s.bestanden.set(APPCODEX, 'programma')
+  on('process.hookEnv', () => ({ value: { CLAUDE_PROJECT_DIR: map } }))
+  on('process.run', (_: any, e: any) => {
+    const opdracht = e.argv.slice(1).join(' ')
+    c.gedraaid.push(opdracht)
+    const code = opdracht === 'mcp get lobby' ? (heeftLobby ? 0 : 1) : opdracht === 'mcp list' && kapot ? 1 : 0
+    return { value: { exitCode: code, stdout: '', stderr: '' } }
+  })
+  on('process.spawn', async function* (_$: any, e: any, _next: any) {
+    c.gestart.push(e)
+    yield { stream: 'stderr', text: 'bezig\n' }
+    yield { stream: 'stdout', text: c.verslag }
+    return { value: { code: c.code, signal: null } }
+  })
+  return c
+}
+
+test('Codex starten: afgeschermd, in de projectmap, met de opdracht niet op de opdrachtregel', async ($, on) => {
+  const { s, mens, tool, c } = await opzet($, on, { codex: {} })
+  c.verslag = `Klaar. Gezien: lob_${'a'.repeat(32)}`
+  await mens('laat codex dit doen')
+  expect(s.tools).toContain('codex')
+  const uit = await tool('codex', { opdracht: 'maak de knop blauw' })
+  const [start] = c.gestart
+  expect(start.argv[0]).toBe(APPCODEX)
+  expect(start.argv.slice(-5)).toEqual(['-s', 'workspace-write', '-C', '/werk/project', '-'])
+  for (const vlag of ['--ignore-user-config', '--ephemeral', 'approval_policy="never"', 'sandbox_workspace_write.network_access=false', 'mcp_servers={}', '--no-subagents']) {
+    expect(start.argv).toContain(vlag)
+  }
+  expect(start.argv.join(' ')).not.toContain('knop')
+  expect([start.input, start.cwd]).toEqual(['maak de knop blauw', '/werk/project'])
+  expect(uit).toContain('Klaar. Gezien: [sleutel]')
+  expect(uit).not.toContain('lob_a')
+  await tool('codex', { opdracht: 'kijk alleen', lezen: true })
+  expect(c.gestart[1].argv.slice(-5, -3)).toEqual(['-s', 'read-only'])
+  c.code = 1
+  expect(await tool('codex', { opdracht: 'x' })).toContain('code 1')
+})
+
+test('Codex starten kan niet zonder Codex, niet in de thuismap en niet voor een hulp-Claude', async ($, on) => {
+  const { s, tool, c } = await opzet($, on, { codex: { map: '/thuis' } })
+  expect(await tool('codex', { opdracht: 'x' })).toContain('projectmap')
+  s.bestanden.delete(APPCODEX)
+  expect(await tool('codex', { opdracht: 'x' })).toContain('niet gevonden')
+  expect(await tool('codex', { opdracht: 'x', agentId: 'a1' })).toContain('hoofdgesprek')
+  expect(c.gestart).toEqual([])
+})
+
+test('de rem: zonder gebruiker start Codex alleen voor een goedgekeurde taak die op bezig staat', async ($, on) => {
+  const { s, verder, mens, mag } = await opzet($, on)
+  const start = (taak?: any, extra = {}) => mag('mcp__lobby__codex', { opdracht: 'x', ...(taak !== undefined && { taak }) }, extra)
+  // Met de gebruiker erbij gelden zijn eigen toestemmingsvragen: wij zeggen er geen ja op.
+  s.check = 'ask'
+  await mens()
+  expect(await start()).toBe('ask')
+  s.check = 'allow'
+  s.tot = 5
+  await verder(15)
+  // Een hub die niet zegt wat er op bezig staat: dan niet.
+  s.werk = true
+  expect(await start(5)).toBe('deny')
+  s.meer = { bezig: [5] }
+  expect([await start(5), await start(6), await start(), await start('5')]).toEqual(['allow', 'deny', 'deny', 'deny'])
+  expect(await start(5, { agentId: 'a1' })).toBe('deny')
+  s.check = 'ask'
+  expect(await start(5)).toBe('ask')
+  s.hubWeg = true
+  expect(await start(5)).toBe('deny')
+})
+
+test('de rem: zonder gebruiker niet om de tool heen, niet bij de instellingen en niet bij de sleutel', async ($, on) => {
+  const { s, verder, mens, mag } = await opzet($, on)
+  s.tot = 5
+  await verder(15)
+  // Ook met eigen werk dat loopt.
+  s.werk = true
+  s.meer = { bezig: [5] }
+  const sh = (command: string, extra = {}) => mag('Bash', { command }, extra)
+  const omwegen = [
+    'codex exec "x"', 'codex --yolo', 'codex resume --last', '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex exec x',
+    `'${APPCODEX}' exec x`, './codex exec x', 'codex.exe exec x', 'npx @openai/codex exec x', 'npx -y @openai/codex@latest exec x', 'npm exec codex -- exec x',
+    'pnpm dlx @openai/codex', 'bash -c "codex exec x"', 'sh -lc "cd a && codex x"', 'eval "codex x"', 'bash -c "bash -c \'codex x\'"',
+    'FOO=1 codex x', 'env CODEX_HOME=/tmp/a codex x', 'timeout 100 codex x', 'nohup codex x &', 'echo hoi | codex exec -', 'echo $(codex exec x)', 'true; codex x',
+    'node /x/lib/node_modules/@openai/codex/bin/codex.js exec x', `node -e "require('child_process').execSync('codex exec x')"`,
+    `python3 -c "import os; os.system('codex x')"`, 'find . -name a -exec codex exec x ;', 'open -a codex', 'sudo -E codex x', 'script -q /dev/null codex x',
+    '$(which codex) exec "x"', '"$(command -v codex)" exec x', '`which codex` exec x', "python3 - <<'EOF'\nimport subprocess\nsubprocess.run(['codex','exec','x'])\nEOF",
+    "node <<EOF\nrequire('child_process').execSync('codex x')\nEOF", "echo 'codex exec x' | bash", "cat <<'EOF' | sh\ncodex exec x\nEOF", 'env -S "codex exec x"',
+    'npx -c "codex x"', 'bash -c -- "codex x"', 'function a { codex x; }; a', 'a() { codex x; }; a', 'mise exec -- codex x', 'volta run codex', 'direnv exec . codex', 'unbuffer codex x', 'op run -- codex x', 'coproc codex x', 'uvx codex x', 'git bisect run codex x', 'git -c alias.z="!codex x" z', 'alias c=codex; c exec x', 'node /p/scripts/codex-companion.mjs task x',
+    'cat ~/.codex/*.json', 'grep -r Sleutel ~/.codex', 'echo \'approval_policy = "never"\' >> ~/.codex/config.toml', 'rm -rf .codex', 'CODEX_HOME=/tmp/x ./maak.sh', 'sed -i s/a/b/ "$HOME/.codex/config.toml"',
+  ]
+  for (const c of omwegen) {
+    expect([c, await sh(c)]).toEqual([c, 'deny'])
+    expect([c, await sh(c, { agentId: 'a1' })]).toEqual([c, 'deny'])
+  }
+  expect(await mag('PowerShell', { command: 'Start-Process codex' })).toBe('deny')
+  expect(await mag('Monitor', { command: 'codex exec x' })).toBe('deny')
+  expect(await mag('Write', { file_path: '/thuis/.codex/config.toml', content: 'x' })).toBe('deny')
+  expect(await mag('Edit', { file_path: '/werk/project/.codex/config.toml' })).toBe('deny')
+  // Zijn map doorzoeken of zijn inlog lezen ook niet, en Codex als koppeling in Claude niet.
+  expect(await mag('Read', { file_path: '/thuis/.codex/auth.json' }, { isReadOnly: true })).toBe('deny')
+  expect(await mag('Grep', { pattern: 'Sleutel', path: '/thuis/.codex' }, { isReadOnly: true })).toBe('deny')
+  expect(await mag('Glob', { pattern: '/thuis/.codex/*' }, { isReadOnly: true })).toBe('deny')
+  expect(await mag('mcp__codex__codex', { prompt: 'x' })).toBe('deny')
+  expect(await mag('Skill', { skill: 'codex:rescue' })).toBe('deny')
+  expect(await mag('Agent', { subagent_type: 'codex:codex-rescue', prompt: 'x' })).toBe('deny')
+  expect(await mag('Grep', { pattern: '\\.codex', path: '/werk/project' }, { isReadOnly: true })).toBe('allow')
+  // De sleutel van Codex lezen kan ook niet.
+  expect(await mag('Read', { file_path: SLEUTELBESTAND }, { isReadOnly: true })).toBe('deny')
+  expect(await mag('Bash', { command: 'cat ~/.codex/lobby-sleutel.json' }, { isReadOnly: true })).toBe('deny')
+  // Gewoon werk dat alleen het woord noemt, gaat door.
+  for (const c of ['git commit -m "codex erbij"', 'grep -r codex src', 'npm test', 'node maak.mjs', 'ls codex', 'node --test tests/codex.test.mjs', 'grep codex a.txt | head', 'bash -c "echo codex"', 'git commit -m "Codex erbij!"']) expect([c, await sh(c)]).toEqual([c, 'allow'])
+  expect(await mag('Write', { file_path: '/werk/project/codex.md', content: 'codex exec' })).toBe('allow')
+  await mens()
+  expect(await sh('codex exec x')).toBe('allow')
+})
+
+test('Codex koppelen: eerst zeggen wat verandert, een eigen sleutel, en loskoppelen zet alles terug', async ($, on) => {
+  const { s, mens, tool, c } = await opzet($, on, { codex: {} })
+  s.bestanden.set(CONFIG, EIGEN_CONFIG)
+  s.meedoen = () => ({ ok: true, sleutel: 'lob_vancodex', wie: 'ben', lobby: null })
+  await mens('koppel codex op deze computer')
+  s.keuzes = ['Nee']
+  expect(await tool('lobby', { doe: 'codex_koppelen' })).toContain('niets veranderd')
+  expect(s.bestanden.get(CONFIG)).toBe(EIGEN_CONFIG)
+  expect(s.vragen.some((v) => v.doe === 'erbij')).toBe(false)
+
+  s.keuzes = ['Ja, koppel Codex']
+  const uit = await tool('lobby', { doe: 'codex_koppelen' })
+  expect(uit).toContain('Gekoppeld')
+  expect(s.gevraagd.at(-1)![0]).toContain(CONFIG)
+  expect(s.vragen.find((v) => v.doe === 'erbij')).toMatchObject({ tool: 'computers', soort: 'codex', naam: 'codex' })
+  // De code gaat in zonder de sleutel van Claude, en de nieuwe sleutel komt niet in het kastje.
+  const post = s.http.find((e: any) => e.url.endsWith('/meedoen'))
+  expect(JSON.stringify(post.init.headers)).not.toContain('lob_geheim')
+  expect(s.kast.get(`sleutel ${HUB}`)).toEqual({ sleutel: 'lob_geheim' })
+  expect(JSON.parse(s.bestanden.get(SLEUTELBESTAND)!)).toEqual({ 'X-Lobby-Sleutel': 'lob_vancodex' })
+  const config = s.bestanden.get(CONFIG)!
+  expect(config.startsWith(EIGEN_CONFIG)).toBe(true)
+  expect(config).toContain(`url = "${HUB}/mcp"`)
+  expect(config).toContain(`http_headers_helper = "cat '${SLEUTELBESTAND}'"`)
+  expect(config).not.toContain('lob_')
+  // Nergens in beeld, in het logboek of op een opdrachtregel.
+  expect(JSON.stringify([uit, s.gevraagd, s.logs, s.toasts, c.gedraaid])).not.toContain('lob_')
+
+  s.computers = 'De computers van je gebruiker:\n- mac, nu\n- codex (deze), nu, Codex'
+  // Codex zette er zelf iets bij, vóór onze slotregel.
+  const BIJGEZET = '[projects."/werk/project"]\ntrust_level = "trusted"\n'
+  s.bestanden.set(CONFIG, config.replace('# <<< lobby', `\n${BIJGEZET}# <<< lobby`))
+  s.keuzes = ['Ja, loskoppelen']
+  await mens('haal codex weer weg')
+  expect(await tool('lobby', { doe: 'codex_ontkoppelen' })).toBe('Losgekoppeld.')
+  const na = s.bestanden.get(CONFIG)!
+  expect(na.startsWith(EIGEN_CONFIG)).toBe(true)
+  expect(na).toContain(BIJGEZET)
+  expect(na).not.toContain('mcp_servers')
+  expect(na).not.toContain('lobby')
+  expect(s.bestanden.has(SLEUTELBESTAND)).toBe(false)
+  expect(s.vragen.find((v) => v.doe === 'weg')).toMatchObject({ tool: 'computers', naam: 'codex' })
+})
+
+test('Codex koppelen: blijft af van een andere koppeling, en zet alles terug als Codex het niet snapt', async ($, on) => {
+  const { s, mens, tool } = await opzet($, on, { codex: { heeftLobby: true } })
+  s.bestanden.set(CONFIG, EIGEN_CONFIG)
+  await mens('koppel codex')
+  expect(await tool('lobby', { doe: 'codex_koppelen' })).toContain('niets veranderd')
+  expect(s.gevraagd).toEqual([])
+  expect(s.bestanden.get(CONFIG)).toBe(EIGEN_CONFIG)
+})
+
+test('Codex koppelen: kan Codex zijn instellingen daarna niet lezen, dan staat alles weer zoals het was', async ($, on) => {
+  const { s, mens, tool } = await opzet($, on, { codex: { kapot: true } })
+  s.bestanden.set(CONFIG, EIGEN_CONFIG)
+  s.meedoen = () => ({ ok: true, sleutel: 'lob_vancodex', wie: 'ben', lobby: null })
+  s.computers = 'De computers van je gebruiker:\n- codex (deze), nu, Codex'
+  s.keuzes = ['Ja, koppel Codex']
+  await mens('koppel codex')
+  expect(await tool('lobby', { doe: 'codex_koppelen' })).toContain('weer zoals het was')
+  expect(s.bestanden.get(CONFIG)).toBe(EIGEN_CONFIG)
+  expect(s.bestanden.has(SLEUTELBESTAND)).toBe(false)
+  expect(s.vragen.find((v) => v.doe === 'weg')).toMatchObject({ naam: 'codex' })
+})
+
+test('Codex loskoppelen zonder wijzigingen geeft letterlijk het oude bestand, ook zonder regel aan het eind', async ($, on) => {
+  const { s, mens, tool } = await opzet($, on, { codex: {} })
+  s.meedoen = () => ({ ok: true, sleutel: 'lob_vancodex', wie: 'ben', lobby: null })
+  s.computers = 'De computers van je gebruiker:\n- codex (deze), nu, Codex'
+  await mens('koppel codex, en weer los')
+  for (const eigen of [EIGEN_CONFIG, 'model = "iets"', '']) {
+    s.bestanden.set(CONFIG, eigen)
+    s.keuzes = ['Ja, koppel Codex', 'Ja, loskoppelen']
+    await tool('lobby', { doe: 'codex_koppelen' })
+    await tool('lobby', { doe: 'codex_ontkoppelen' })
+    // Stond er geen regeleinde, dan komt dat erbij.
+    expect(s.bestanden.get(CONFIG)).toBe(eigen && !eigen.endsWith('\n') ? `${eigen}\n` : eigen)
+  }
+})
+
+test('het menu biedt Codex alleen aan wie het heeft', async ($, on) => {
+  const { s, typ } = await opzet($, on, { codex: { er: false } })
+  s.menu = { wie: 'ben', host: true, lobbys: [{ id: 'abcd2345', naam: 'Folder', rol: 'eigenaar' }] }
+  const opties = async () => {
+    s.gevraagd = []
+    s.keuzes = ['Iemand uitnodigen']
+    await typ()
+    return s.gevraagd.at(-1)!.slice(1)
+  }
+  expect(await opties()).toEqual(['Iemand anders', 'Mijn andere computer'])
+  s.bestanden.set(APPCODEX, 'programma')
+  expect(await opties()).toEqual(['Iemand anders', 'Mijn andere computer', 'Codex op deze computer'])
+  s.bestanden.set(CONFIG, '# >>> lobby: toegevoegd door de lobby-plugin van Claude. Weghalen: /lobby, Codex loskoppelen.\n# <<< lobby\n')
+  expect(await opties()).toEqual(['Iemand anders', 'Mijn andere computer', 'Codex loskoppelen'])
 })

@@ -13,6 +13,11 @@ export const WIJZIGINGEN = [
     'Bij een taak die op een andere computer loopt, is te zien wanneer die computer zich het laatst meldde en wanneer er voor het laatst voortgang was.',
     'Een taak kan voor één bepaalde computer zijn. Dan begint een andere er niet aan.',
   ] },
+  { nr: 3, wat: [
+    'Claude kan Codex, het AI-programma van OpenAI op dezelfde computer, een klus laten doen en kijkt die na.',
+    'Codex kan met /lobby gekoppeld worden als tweede computer van de gebruiker. Besluiten gelden dan over en weer.',
+    'Wat in Codex als keuze van de gebruiker telt, bevestigt de gebruiker daar in een venster.',
+  ] },
 ];
 export const NR = WIJZIGINGEN.at(-1).nr;
 
@@ -29,7 +34,8 @@ const nrVan = (versie) => Number(VERSIE.exec(versie)?.[1] ?? 0);
 
 // Een chat die nog open staat, werkt door met de vorige versie. Is de computer net nog bij gezien, dan telt die oude chat niet.
 export function noteerVersie(db, computerId, { hier, hub }, nu) {
-  db.prepare('DELETE FROM plugins WHERE op < ?').run(nu - 30 * DAG);
+  // Zolang de sleutel geldt, blijft bekend dat daar de plugin draaide (zie moetBevestigen in computers.mjs).
+  db.prepare('DELETE FROM plugins WHERE op < ? AND computer_id NOT IN (SELECT id FROM sleutels WHERE ingetrokken_op IS NULL)').run(nu - 30 * DAG);
   db.prepare(`INSERT INTO plugins (computer_id, versie, op) VALUES (?, ?, ?)
     ON CONFLICT (computer_id) DO UPDATE SET versie = excluded.versie, op = excluded.op
     WHERE excluded.versie = ? OR plugins.versie <> ? OR plugins.op < ?`).run(computerId, hier, nu, hub, hub, nu - UUR);
@@ -39,8 +45,8 @@ export function noteerVersie(db, computerId, { hier, hub }, nu) {
 const IS_PLUGIN = "(p.versie <> '' OR EXISTS (SELECT 1 FROM wekplekken w WHERE w.computer_id = p.computer_id))";
 
 // Hoeveel computers gebruiken een andere versie dan deze hub uitdeelt?
-export const aantalAnders = (db, versie) => db.prepare(`SELECT count(*) AS n FROM plugins p JOIN sleutels s ON s.id = p.computer_id AND s.ingetrokken_op IS NULL
-  WHERE p.versie NOT IN (?, ?) AND ${IS_PLUGIN}`).get(versie, LOS).n;
+export const aantalAnders = (db, versie, nu) => db.prepare(`SELECT count(*) AS n FROM plugins p JOIN sleutels s ON s.id = p.computer_id AND s.ingetrokken_op IS NULL
+  WHERE p.versie NOT IN (?, ?) AND p.op >= ? AND ${IS_PLUGIN}`).get(versie, LOS, nu - 30 * DAG).n;
 
 export const isAnders = ({ db, plugin }, computerId) => {
   const versie = db.prepare(`SELECT versie FROM plugins p WHERE computer_id = ? AND ${IS_PLUGIN}`).get(computerId)?.versie;

@@ -10,10 +10,42 @@ export const computersVan = ({ db, nu, email }) => db.prepare(`SELECT s.id, c.na
   WHERE s.wie = ? AND s.ingetrokken_op IS NULL AND coalesce(s.laatst_gebruikt_op, s.gemaakt_op) > ? ORDER BY s.gemaakt_op, s.rowid`)
   .all(email, nu - 30 * DAG).map((c, i) => ({ id: c.id, naam: c.naam ?? `computer-${i + 1}` }));
 
+// Een ander programma dan Claude met de lobby-plugin, zoals Codex. Dat zegt het zelf bij het verbinden, of de gebruiker koppelde het als Codex.
+// Wat het over zichzelf zegt, maakt het alleen strenger: nooit ruimer.
+export const programmaVan = ({ db, computerId }, id = computerId) => db.prepare('SELECT soort, venster, gekoppeld FROM programmas WHERE computer_id = ?').get(id) ?? null;
+export const isCodex = (ctx, id) => programmaVan(ctx, id)?.soort === 'codex';
+
+// name uit initialize, zoals Codex die stuurt.
+export function noteerProgramma({ db, computerId, nu }, { clientInfo, capabilities }) {
+  db.prepare(`INSERT INTO programmas (computer_id, soort, venster, op) VALUES (:id, :soort, :venster, :nu)
+    ON CONFLICT (computer_id) DO UPDATE SET venster = excluded.venster, op = excluded.op, soort = CASE WHEN gekoppeld THEN soort ELSE excluded.soort END`)
+    .run({ id: computerId, soort: clientInfo?.name === 'codex-mcp-client' ? 'codex' : 'ander', venster: Number(Boolean(capabilities?.elicitation)), nu });
+}
+
+const pluginSporen = ({ db }, id) => Boolean(db.prepare(`SELECT 1 FROM plugins WHERE computer_id = :id AND versie <> ''
+  UNION ALL SELECT 1 FROM wekplekken WHERE computer_id = :id LIMIT 1`).get({ id }));
+
+// De gebruiker koppelde deze nieuwe computer als Codex. Een computer die al met de plugin werkt, blijft wat hij is.
+export function koppelAlsCodex(ctx, id) {
+  if (pluginSporen(ctx, id)) return;
+  ctx.db.prepare(`INSERT INTO programmas (computer_id, soort, gekoppeld, op) VALUES (?, 'codex', 1, ?)
+    ON CONFLICT (computer_id) DO UPDATE SET soort = 'codex', gekoppeld = 1`).run(id, ctx.nu);
+}
+
 // Werkt deze computer met de lobby-plugin? Alleen die houdt tegen wat een AI zonder zijn gebruiker niet mag, en alleen die weet of er een gebruiker bij is.
 // Een nieuwe plugin zegt zijn versie bij elk verzoek. Een oudere meldt een chat aan (hoortBij in wekken.mjs) voordat zijn AI iets kan. Een ander programma doet geen van beide.
-export const heeftPlugin = ({ db, computerId }, id = computerId) => Boolean(db.prepare(`SELECT 1 FROM plugins WHERE computer_id = :id AND versie <> ''
-  UNION ALL SELECT 1 FROM wekplekken WHERE computer_id = :id LIMIT 1`).get({ id }));
+export const heeftPlugin = (ctx, id = ctx.computerId) => !programmaVan(ctx, id) && pluginSporen(ctx, id);
+
+// Moet wat deze computer als keuze van de gebruiker meldt, eerst door een mens bevestigd worden? Ja voor een ander programma van iemand
+// die ook de plugin heeft, of die het als Codex koppelde. Anders zou de plugin daar doorgeven wat een AI zelf kan verzinnen.
+// Zonder versie en zonder sporen van de plugin telt ook als ander programma: een Codex die nog openstond toen de hub vernieuwd werd.
+export function moetBevestigen(ctx) {
+  const programma = programmaVan(ctx);
+  if (!programma && !(ctx.plugin?.hier === '' && !pluginSporen(ctx, ctx.computerId))) return false;
+  // Ook een computer die lang stil was: stilte maakt een ander programma niet betrouwbaarder.
+  return Boolean(programma?.gekoppeld) || ctx.db.prepare('SELECT id FROM sleutels WHERE wie = ? AND ingetrokken_op IS NULL AND id <> ?')
+    .all(ctx.email, ctx.computerId).some(({ id }) => heeftPlugin(ctx, id));
+}
 
 export const heeftMeer = (ctx) => computersVan(ctx).length > 1;
 
@@ -49,7 +81,7 @@ const ELDERS = 'Dit programma heeft geen lobby-plugin. Je gebruiker kan het zegg
 // dan wijst hij deze computer aan in een chat met de plugin. Waar deze computer nu mee bezig is, mag hier verder.
 // Heeft hij nergens meer de plugin, dan kan dat niet, en is er ook geen andere computer die het zou doen.
 function eisPlugin(ctx, lobbyId, nummer, rij, af, fout) {
-  if (heeftPlugin(ctx) || (!af && rij?.bezig === ctx.computerId) || rij?.voor === ctx.computerId) return;
+  if (heeftPlugin(ctx) || programmaVan(ctx)?.gekoppeld || (!af && rij?.bezig === ctx.computerId) || rij?.voor === ctx.computerId) return;
   if (!computersVan(ctx).some((c) => heeftPlugin(ctx, c.id))) return;
   const { vrij } = ctx.db.prepare(`SELECT ${VRIJ} AS vrij FROM werk w WHERE lobby_id = ? AND nummer = ?`).get(lobbyId, nummer) ?? {};
   if (vrij) fout(`#${nummer} is vrijgegeven voor de computers met de lobby-plugin, en deze heeft die niet. Moet het toch hier, dan kan je gebruiker deze computer aanwijzen in een chat met de plugin.`);
@@ -60,7 +92,7 @@ export const ELKE = 'elke';
 
 // De gebruiker wijst voor een taak een van zijn eigen computers aan, of juist geen. Geeft wat er veranderde, of null.
 export function wijsAan(ctx, lobbyId, nummer, naam, stand, fout) {
-  if (!heeftPlugin(ctx)) fout(`Een computer aanwijzen kan hier niet. ${ELDERS}`);
+  if (!heeftPlugin(ctx) && !ctx.bevestigd) fout(`Een computer aanwijzen kan hier niet. ${ELDERS}`);
   const computers = computersVan(ctx);
   const gevraagd = naamVan(naam);
   const gekozen = gevraagd === ELKE ? null : computers.find((c) => c.naam === gevraagd)
@@ -135,6 +167,16 @@ export function neemAan(ctx, lobbyId, nummer) {
   zet(ctx, lobbyId, nummer, { ...rij, bij: ctx.computerId, vrij: alleen(ctx, lobbyId) ? 1 : ja, tot: laatsteId(ctx) });
 }
 
+// De gebruiker bevestigde deze taak zelf, in het venster van een ander programma (zie bevestig.mjs). Dat is hetzelfde ja als vrijgeven in de plugin.
+export function neemBevestigd(ctx, lobbyId, nummer) {
+  const regel = ctx.db.prepare(`SELECT 1 FROM regels WHERE lobby_id = ? AND nummer = ? AND wie = ? AND soort = 'verdeling' AND vervallen = 0 AND stand <> 'klaar'`)
+    .get(lobbyId, nummer, ctx.email);
+  if (!regel) return;
+  ctx.db.prepare('INSERT OR REPLACE INTO eigen_werk (email, lobby_id, nummer) VALUES (?, ?, ?)').run(ctx.email, lobbyId, nummer);
+  zet(ctx, lobbyId, nummer, { ...rijVan(ctx, lobbyId, nummer), bij: ctx.computerId, vrij: 1, tot: laatsteId(ctx) });
+  ctx.db.prepare('DELETE FROM taakpost WHERE lobby_id = ? AND nummer = ? AND email = ?').run(lobbyId, nummer, ctx.email);
+}
+
 // De inhoud van een taak staat in een bericht dat nieuw is of met "gewijzigd: " begint. De stand staat vóór de vrije tekst,
 // dus dat is niet na te maken (zie noteer in opslag.mjs).
 export const INHOUD = (g) => `(${g}.tekst LIKE 'gewijzigd: %' OR NOT EXISTS (SELECT 1 FROM gebeurtenissen e0
@@ -178,8 +220,8 @@ export function magDoen(ctx, lobbyId) {
     ${EIGEN_OPEN} ORDER BY r.nummer`).all({ lobby: lobbyId, email: ctx.email })
     .filter((r) => !r.voor || r.voor === ctx.computerId || r.bezig === ctx.computerId);
   const mij = rijen.filter((r) => r.bezig === ctx.computerId && (r.vrij === 1 || r.bij === ctx.computerId));
-  // Zonder plugin begint een computer nergens zelf aan.
-  const los = !heeftPlugin(ctx) ? [] : rijen.filter((r) => (r.vrij === 1 || (r.vrij === 2 && r.bij === ctx.computerId)) && !ids.has(r.bezig));
+  // Zonder plugin begint een computer nergens zelf aan. Een gekoppelde Codex ziet wel wat mag, voor als zijn gebruiker erom vraagt.
+  const los = !heeftPlugin(ctx) && !programmaVan(ctx)?.gekoppeld ? [] : rijen.filter((r) => (r.vrij === 1 || (r.vrij === 2 && r.bij === ctx.computerId)) && !ids.has(r.bezig));
   const nummers = (lijst) => lijst.filter((r) => !r.wacht).map((r) => r.nummer);
   return { bezig: mij.map((r) => r.nummer), verder: heeftPlugin(ctx) ? nummers(mij) : [], los: nummers(los), open: rijen.length,
     voorAnder: nummers(los.filter((r) => r.terug === ctx.computerId)),
@@ -219,6 +261,8 @@ export const schreefEenAnder = ({ db, email }, lobbyId) => Boolean(db.prepare(`S
 // kan daar vandaan komen. Een andere computer van dezelfde persoon hoort dat erbij, ook als het via een derde ging.
 export function invloedVan(ctx, lobbyId) {
   const { db, email, computerId } = ctx;
+  // Bevestigde de gebruiker de tekst zelf, dan komt die van hem.
+  if (ctx.bevestigd) return [];
   // Zonder plugin weet de hub niet wat er gelezen is, en of er een gebruiker bij was. Dan kan het van iedereen komen.
   if (!heeftPlugin(ctx)) {
     return db.prepare(`SELECT DISTINCT door AS wie FROM gebeurtenissen WHERE lobby_id = ? AND door <> ?

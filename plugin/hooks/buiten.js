@@ -166,6 +166,72 @@ function gaat(tekst, diep) {
 
 export const gaatNaarBuiten = (opdracht) => gaat(String(opdracht ?? ''), 0);
 
+// Start deze opdracht Codex? Wat via een variabele of een eigen script gaat, zien we niet: daarvoor zijn de gewone toestemmingsvragen.
+const CODEX = /^codex(?:-(?:x86_64|aarch64)[\w-]*|-companion)?(?:\.(?:m?js|ps1))?(?:@[\w.-]+)?$/;
+const NOEMT_CODEX = /\bcodex\b/i;
+// Deze krijgen een opdracht als tekst. Wat daarin staat, lezen we niet woord voor woord.
+const NEEMT_TEKST = new Set(['node', 'python', 'python3', 'ruby', 'deno', 'tsx', 'perl', 'osascript', 'screen', 'tmux', 'script', 'watch', 'parallel', 'at', 'su', 'cmd']);
+const START_OOK = new Set([...DRAAIT, ...PAKKET, 'start', 'start-process', 'saps', 'sudo', 'doas', 'setsid', 'chronic', 'sandbox-exec', 'arch', 'open', 'function',
+  'mise', 'volta', 'direnv', 'asdf', 'op', 'coproc', 'uvx', 'pipx', 'rtx', 'proto', 'unbuffer', 'flock', 'ionice', 'chrt', 'taskset']);
+// Een opdracht in één woord, zoals env -S "..." of npx -c "...".
+const ALS_TEKST = /^(?:-\w*[Sc]|--split-string|--call)$/;
+
+const programmaIn = (woorden) => naam(woorden.find((x) => !/^\w+=/.test(x)));
+// Leest dit programma zijn opdracht van de invoer, uit een pijp of een heredoc?
+const leestInvoer = (woorden) => {
+  const programma = programmaIn(woorden);
+  return (SHELL.has(programma) || NEEMT_TEKST.has(programma)) && woorden.slice(woorden.findIndex((x) => !/^\w+=/.test(x)) + 1).every((x) => optie(x) || x === '-');
+};
+
+function startCodex(woorden, diep) {
+  let begin = 0;
+  while (/^\w+=/.test(woorden[begin] ?? '')) begin += 1;
+  const programma = naam(woorden[begin]);
+  const rest = woorden.slice(begin + 1);
+  if (!programma) return false;
+  if (diep > DIEP || CODEX.test(programma)) return true;
+  if (SHELL.has(programma)) {
+    if (programma === 'eval') return noemtStart(rest.join(' '), diep + 1);
+    const metTekst = rest.some((x) => /^-\w*c/i.test(x));
+    return rest.some((x) => CODEX.test(naam(x)) || (metTekst && !optie(x) && noemtStart(x, diep + 1)));
+  }
+  // Een bestandsnaam met codex erin mag, code die het noemt niet.
+  if (NEEMT_TEKST.has(programma)) return rest.some((x) => CODEX.test(naam(x)) || (/[\s'"();`]/.test(x) && NOEMT_CODEX.test(x)));
+  if (programma === 'find' || programma === 'fd') return rest.some((x, i) => /^-(?:exec|ok|x)/i.test(x) && startCodex(rest.slice(i + 1), diep + 1));
+  if (programma === 'alias') return rest.some((x) => NOEMT_CODEX.test(x));
+  if (programma === 'git') {
+    return rest.some((x, i) => (/^(?:alias\.[\w.-]+=)?!/.test(x) && NOEMT_CODEX.test(x))
+      || (['run', 'foreach', '--exec', '-x'].includes(rest[i - 1]) && (noemtStart(x, diep + 1) || startCodex(rest.slice(i), diep + 1))));
+  }
+  return START_OOK.has(programma) && rest.slice(0, 12).some((x, i) => (ALS_TEKST.test(rest[i - 1] ?? '') && noemtStart(x, diep + 1))
+    || (!optie(x) && startCodex(rest.slice(i), diep + 1)));
+}
+
+function noemtStart(tekst, diep) {
+  if (diep > DIEP) return true;
+  const { opdrachten, binnen } = lees(tekst);
+  // $(which codex) exec: het programma komt uit wat ertussen staat.
+  if (binnen.some((x) => NOEMT_CODEX.test(x)) && opdrachten.some((woorden) => woorden.some((x) => !/^\w+=/.test(x)) && !programmaIn(woorden))) return true;
+  if (/<<|\|/.test(tekst) && NOEMT_CODEX.test(tekst) && opdrachten.some(leestInvoer)) return true;
+  return opdrachten.some((woorden) => startCodex(woorden, diep)) || binnen.some((x) => noemtStart(x, diep + 1));
+}
+
+const CODEXMAP = /(?:^|[\\/\s'"=>~])\.codex(?:[\\/'"\s]|$)/i;
+
+// Zonder gebruiker: Codex starten buiten de tool van de lobby, ook als koppeling in Claude, of in zijn map kijken of iets wijzigen.
+// In die map staan zijn instellingen, zijn eigen inlog en de sleutel die de lobby voor hem maakte.
+export function raaktCodex({ tool, input }) {
+  // Een andere weg naar Codex: als koppeling in Claude, of via een skill of subagent die hem start.
+  if (/^mcp__(?!lobby__).*codex/i.test(tool) || /codex/i.test(tool === 'Skill' ? input?.skill : tool === 'Agent' ? input?.subagent_type : '')) return true;
+  if (JSON.stringify(input ?? {}).includes('lobby-sleutel')) return true;
+  if (typeof input?.command === 'string') {
+    return noemtStart(input.command, 0) || CODEXMAP.test(input.command) || /\bCODEX_HOME\b/.test(input.command);
+  }
+  // Bij zoeken is het patroon van Grep de gezochte tekst, niet een pad.
+  const velden = tool === 'Glob' ? /path|pattern/i : tool === 'Grep' ? /path|glob/i : /path/i;
+  return Object.entries(input ?? {}).some(([veld, x]) => velden.test(veld) && typeof x === 'string' && CODEXMAP.test(x));
+}
+
 const PLUGINWERK = new Set(['update', 'install', 'i', 'uninstall', 'remove', 'rm', 'enable', 'disable', 'marketplace']);
 const INSTELLING = /(?:^|[\\/=])(?:settings[\w.-]*|known_marketplaces)\.json$/i;
 const VANZELF = /autoupdate/i;

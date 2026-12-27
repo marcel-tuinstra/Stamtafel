@@ -1,4 +1,5 @@
 // De server: controle op Host, herkomst en toegang, en MCP over HTTP zonder sessies.
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer as maakHttp } from 'node:http';
 import { createServer as maakHttps } from 'node:https';
@@ -7,12 +8,14 @@ import { gunzipSync } from 'node:zlib';
 import { GRENS_TEKST, maakGrenzen } from './grenzen.mjs';
 import { domeinToegestaan, isZin, naamUitZin, naamVan, normaalEmail, TE_LANG } from './namen.mjs';
 import { normaalIp } from './netwerk.mjs';
+import { VORM } from './bevestig.mjs';
+import { noteerProgramma, programmaVan } from './computers.mjs';
 import { noteerVerbinding, openOpslag, STARTEN_MAG_NIET, tellingen, transactie } from './opslag.mjs';
 import { maakPluginRepo } from './plugin-repo.mjs';
 import { leesCode, linkFout, maakSleutels } from './sleutels.mjs';
 import { statusPagina } from './status.mjs';
 import { maakToegang, netwerkTekst, startTekst } from './toegang.mjs';
-import { bestaatTool, instructies, roepTool, TOOL_LIJST } from './tools.mjs';
+import { bestaatTool, instructies, roepTool, soortProgramma, TOOL_LIJST, vraagBevestiging } from './tools.mjs';
 import { aantalAnders, leesVersie, noteerVersie } from './uitgave.mjs';
 import { uitnodigingsPagina } from './uitnodiging.mjs';
 
@@ -21,6 +24,10 @@ const VERSIES = ['2025-03-26', '2025-06-18', '2025-11-25'];
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)));
 const KOPPEN = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store' };
 const MCP_FOUT = 'Er ging iets mis in de hub.';
+// Zo lang mag een gebruiker over een venster doen, en zo vaak laten we intussen merken dat we er nog zijn.
+const WACHTTIJD = 5 * 60_000;
+const TEKEN_VAN_LEVEN = 15_000;
+const VENSTERS = 3;
 
 function stuur(res, status, koppen, body = '') {
   res.writeHead(status, koppen);
@@ -52,7 +59,7 @@ function teGroot(req, res) {
   req.resume();
 }
 
-export function maakHub(instellingen, { klok = Date.now, log = console.error, grenzen: eigenGrenzen } = {}) {
+export function maakHub(instellingen, { klok = Date.now, log = console.error, grenzen: eigenGrenzen, wachttijd = WACHTTIJD } = {}) {
   const { adres, domeinen } = instellingen;
   const db = openOpslag(instellingen.data);
   const sleutels = maakSleutels(db, { klok });
@@ -74,7 +81,7 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
   function cijfers() {
     return {
       ...tellingen(db, klok()),
-      anderePlugin: aantalAnders(db, repo.versie),
+      anderePlugin: aantalAnders(db, repo.versie, klok()),
       geweigerdVandaag: toegang.geweigerdVandaag(),
       starten: startTekst(instellingen),
       netwerk: netwerkTekst(instellingen),
@@ -84,11 +91,12 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
 
   const mislukt = (text, extra) => ({ content: [{ type: 'text', text }], isError: true, ...extra });
 
-  function roep(name, invoer, bron, koppen) {
+  // Wie is dit? Geeft de context voor een tool, of de weigering.
+  function toelating(bron, koppen) {
     const keuring = toegang.keur(bron, koppen);
     if (!keuring.ok) {
       toegang.tel(keuring.reden, bron, koppen['x-lobby-sleutel']);
-      return mislukt(toegang.weigertekst(keuring.reden), { _meta: { 'lobby/reden': keuring.reden } });
+      return { geweigerd: mislukt(toegang.weigertekst(keuring.reden), { _meta: { 'lobby/reden': keuring.reden } }) };
     }
     const { email, computerId } = keuring;
     // Zonder domeinlijst mag iedereen starten.
@@ -99,26 +107,74 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
       noteerVerbinding(db, keuring, nu);
       noteerVersie(db, computerId, plugin, nu);
     });
-    const grens = name === 'start' && host ? transactie(db, () => grenzen.lobby(bron, email)) : null;
+    return { ctx: { db, nu, email, computerId, host, adres, plugin } };
+  }
+
+  function roep(name, invoer, ctx, bron, keuze) {
+    const grens = name === 'start' && ctx.host ? transactie(db, () => grenzen.lobby(bron, ctx.email)) : null;
     if (grens) {
       toegang.tel(grens, bron);
       return mislukt(GRENS_TEKST[grens]);
     }
-    const uit = roepTool(name, invoer, { db, nu, email, computerId, host, adres, plugin });
+    const uit = roepTool(name, invoer, { ...ctx, nu: klok() }, keuze);
     if (name === 'start' && !uit.isError) grenzen.tel('lobbys', bron);
     return uit;
   }
 
-  function voerUit(res, { id, method, params }, bron, koppen) {
+  // Vensters die nog op een antwoord wachten, per kenmerk.
+  const wachtend = new Map();
+
+  // Stuurt het programma een venster en wacht op het antwoord. Geeft 'ja', 'nee' of niets, als niemand het bevestigde.
+  // Het antwoord komt als eigen verzoek binnen, en telt alleen van dezelfde computer.
+  function vraagMens(res, computerId, bericht) {
+    const kenmerk = randomUUID();
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'x-accel-buffering': 'no' });
+    res.write(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: kenmerk, method: 'elicitation/create', params: { message: bericht, requestedSchema: VORM } })}\n\n`);
+    return new Promise((klaar) => {
+      const levend = setInterval(() => res.write(': wacht\n\n'), TEKEN_VAN_LEVEN);
+      const stop = (keuze) => {
+        clearInterval(levend);
+        clearTimeout(op);
+        wachtend.delete(kenmerk);
+        res.off('close', weg);
+        klaar(keuze);
+      };
+      const weg = () => stop(undefined);
+      const op = setTimeout(weg, wachttijd);
+      res.once('close', weg);
+      wachtend.set(kenmerk, { computerId, stop });
+    });
+  }
+
+  // Een antwoord van het programma op een venster.
+  function ontvang({ id, result }, bron, koppen) {
+    const { ctx } = toelating(bron, koppen);
+    const venster = wachtend.get(id);
+    if (!ctx || venster?.computerId !== ctx.computerId) return;
+    const gekozen = result?.action === 'accept' ? result.content?.akkoord : undefined;
+    venster.stop(gekozen === 'ja' || gekozen === 'nee' ? gekozen : undefined);
+  }
+
+  const kanVragen = (computerId, koppen) => /text\/event-stream/.test(koppen.accept ?? '')
+    && programmaVan({ db, computerId })?.venster === 1
+    && [...wachtend.values()].filter((v) => v.computerId === computerId).length < VENSTERS;
+
+  async function voerUit(res, { id, method, params }, bron, koppen) {
     const goed = (result) => json(res, 200, { jsonrpc: '2.0', id, result });
     if (method === 'initialize') {
       // De plugin stuurt zijn versie mee. Een oudere niet, maar die stuurt ook geen clientInfo, en dat moet elk ander programma volgens MCP wel.
       const gevraagd = params?.protocolVersion;
+      let soort = 'plugin';
+      if (koppen['x-lobby-versie'] === undefined && params?.clientInfo) {
+        const { ctx } = toelating(bron, koppen);
+        if (ctx) transactie(db, () => noteerProgramma(ctx, params));
+        soort = ctx ? soortProgramma(ctx) : 'ander';
+      }
       return goed({
         protocolVersion: VERSIES.includes(gevraagd) ? gevraagd : VERSIES.at(-1),
         capabilities: { tools: {} },
         serverInfo: { name: 'lobby', version },
-        instructions: instructies(koppen['x-lobby-versie'] !== undefined || !params?.clientInfo),
+        instructions: instructies(soort),
       });
     }
     if (method === 'ping') return goed({});
@@ -127,7 +183,20 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
     const invoer = params?.arguments ?? {};
     if (!bestaatTool(params?.name)) return rpcFout(res, 200, id, -32602, 'Deze tool ken ik niet.');
     if (typeof invoer !== 'object' || Array.isArray(invoer)) return rpcFout(res, 200, id, -32602, 'De invoer klopt niet.');
-    return goed(roep(params.name, invoer, bron, koppen));
+    const { ctx, geweigerd: nee } = toelating(bron, koppen);
+    if (nee) return goed(nee);
+    const bericht = kanVragen(ctx.computerId, koppen) ? vraagBevestiging(params.name, invoer, ctx) : null;
+    if (bericht === null) return goed(roep(params.name, invoer, ctx, bron));
+
+    let keuze = await vraagMens(res, ctx.computerId, bericht);
+    // De hub is intussen gestopt.
+    if (!db.isOpen || res.destroyed) return undefined;
+    // Opnieuw kijken wie dit is: de computer kan intussen afgekoppeld zijn.
+    const nu = toelating(bron, koppen);
+    if (keuze === 'ja' && nu.ctx && vraagBevestiging(params.name, invoer, nu.ctx) !== bericht) keuze = 'veranderd';
+    const result = nu.geweigerd ?? roep(params.name, invoer, nu.ctx, bron, keuze ?? 'geen');
+    res.end(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id, result })}\n\n`);
+    return undefined;
   }
 
   // Alleen JSON via POST en niet vanaf een andere website. Anders is het antwoord al verstuurd.
@@ -154,14 +223,20 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
     } catch (e) {
       return e.code === 'ERR_BUFFER_TOO_LARGE' ? teGroot(req, res) : rpcFout(res, 400, null, -32700, 'Dit is geen geldige JSON.');
     }
-    if (Array.isArray(bericht) || bericht?.jsonrpc !== '2.0' || typeof bericht.method !== 'string') {
+    const isAntwoord = typeof bericht?.id === 'string' && bericht.method === undefined && (bericht.result !== undefined || bericht.error !== undefined);
+    if (Array.isArray(bericht) || bericht?.jsonrpc !== '2.0' || (typeof bericht.method !== 'string' && !isAntwoord)) {
       return rpcFout(res, 400, null, -32600, 'Dit is geen geldig verzoek.');
     }
     if (!Object.hasOwn(bericht, 'id')) return stuur(res, 202, {});
     try {
-      return voerUit(res, bericht, bron, req.headers);
+      if (isAntwoord) {
+        ontvang(bericht, bron, req.headers);
+        return stuur(res, 202, {});
+      }
+      return await voerUit(res, bericht, bron, req.headers);
     } catch (e) {
       log(`Fout in de hub: ${e.message}`);
+      if (res.headersSent) return res.destroy();
       return rpcFout(res, 200, bericht.id, -32603, MCP_FOUT);
     }
   }

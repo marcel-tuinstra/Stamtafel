@@ -1,4 +1,5 @@
 // Hoort deze chat bij een lobby? Zo ja: welke tools staan er, wat is het nieuws, en wat moet Claude weten.
+import { CODEX_TOOL } from './codex.js';
 import { bewaardeTools, haalTools, HubWeg, roep } from './hub.js';
 
 const KOPPEL = { plugin: 'lobby', key: 'koppeling' };
@@ -80,6 +81,7 @@ export async function stemAf($) {
     toolsVan = k.hub;
     for (const tool of lijst.filter((t) => !NIET_DOORGEVEN.includes(t.name))) tools.push(await $.tool.register(zonderLobby(tool)));
     tools.push(await $.tool.register(WEK_TOOL));
+    tools.push(await $.tool.register(CODEX_TOOL));
   }
   return k;
 }

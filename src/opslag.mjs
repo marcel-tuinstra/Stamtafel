@@ -101,6 +101,10 @@ CREATE TABLE IF NOT EXISTS computers (
 CREATE TABLE IF NOT EXISTS koppels (
   code TEXT PRIMARY KEY, naam TEXT, computer_id TEXT NOT NULL, lobby_id TEXT
 ) STRICT;
+CREATE TABLE IF NOT EXISTS programmas (
+  computer_id TEXT PRIMARY KEY, soort TEXT NOT NULL CHECK (soort IN ('codex', 'ander')),
+  venster INTEGER NOT NULL DEFAULT 0 CHECK (venster IN (0, 1)), gekoppeld INTEGER NOT NULL DEFAULT 0 CHECK (gekoppeld IN (0, 1)), op INTEGER NOT NULL
+) STRICT;
 CREATE TABLE IF NOT EXISTS werk (
   lobby_id TEXT NOT NULL REFERENCES lobbys ON DELETE CASCADE, nummer INTEGER NOT NULL, bij TEXT, bezig TEXT,
   vrij INTEGER NOT NULL DEFAULT 0 CHECK (vrij IN (0, 1, 2)), tot INTEGER NOT NULL DEFAULT 0, klaar_op INTEGER, PRIMARY KEY (lobby_id, nummer)
@@ -206,6 +210,8 @@ export function openOpslag(map) {
     // Later bij versie 4 gekomen. Een oudere hub van versie 4 merkt er niets van, dus het nummer blijft gelijk.
     if (!db.prepare("SELECT 1 FROM pragma_table_info('werk') WHERE name = 'terug'").get()) db.exec('ALTER TABLE werk ADD COLUMN terug TEXT');
     if (!db.prepare("SELECT 1 FROM pragma_table_info('werk') WHERE name = 'voor'").get()) db.exec('ALTER TABLE werk ADD COLUMN voor TEXT');
+    // Voor welk programma is deze koppelcode? Een oudere hub noemt zijn kolommen en merkt er niets van.
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('koppels') WHERE name = 'soort'").get()) db.exec('ALTER TABLE koppels ADD COLUMN soort TEXT');
     if (!db.prepare("SELECT 1 FROM pragma_table_info('wekkers') WHERE name = 'verwerkt_id'").get()) {
       db.exec('ALTER TABLE wekkers ADD COLUMN verwerkt_id INTEGER NOT NULL DEFAULT 0');
     }
@@ -620,7 +626,7 @@ export function noteer(ctx, velden) {
   const vorige = overdrachtVan(ctx.db, lobby.id, nummer);
   const over = overdracht !== undefined && vorige?.tekst !== overdracht;
   // Kan er iets van een ander in staan, dan telt het als een andere tekst: een eerder ja geldt dan niet meer (zie computers.mjs).
-  const andereInhoud = andereTekst || (over && schreefEenAnder(ctx, lobby.id));
+  const andereInhoud = andereTekst || (over && (ctx.losProgramma || schreefEenAnder(ctx, lobby.id)));
   if (!verder && !over && !begint && !bedoeld && Object.entries(nieuw).every(([kolom, waarde]) => regel[kolom] === waarde)) return { uitkomst: 'niets', nummer, vorige };
   if (verder) zetVoortgang(ctx, lobby.id, nummer, voortgang, van);
   if (over) zetOverdracht(ctx, lobby.id, nummer, overdracht, van);

@@ -1,6 +1,6 @@
 // Maakt een stilstaande Claude wakker als er in de lobby iets voor zijn gebruiker is of zijn werk raakt,
 // en houdt tegen wat zo'n beurt niet mag. Alleen in een chat die bij een lobby hoort.
-import { gaatNaarBuiten, raaktPlugins } from './buiten.js';
+import { gaatNaarBuiten, raaktCodex, raaktPlugins } from './buiten.js';
 import { PER_UUR, wekMetNieuws, wekNieuws } from './chat.js';
 import { alleBewaard, bewaar, bewaard, HubWeg, wis } from './hub.js';
 
@@ -51,6 +51,9 @@ const naarBuiten = (e) => (typeof e.input?.command === 'string' && !e.isReadOnly
 // Een beurt die later begint, telt als een beurt van de gebruiker (zie bijBericht). Die mag Claude dus niet zelf klaarzetten.
 const PLANT = /cron|schedule|remotetrigger/i;
 const BUITEN = `${ZONDER_JA} Dit gaat naar buiten of raakt een server, een account of het systeem. Dat wacht op je gebruiker. Zet het klaar, zet in de voortgang wat er nog moet gebeuren, en ga door met ander werk.`;
+
+const CODEX_OMWEG = `${ZONDER_JA} Codex start je dan alleen met de tool codex van de lobby, en aan zijn instellingen en sleutel kom je niet. Wacht anders op je gebruiker.`;
+const CODEX_NIET = `${ZONDER_JA} Codex mag je dan alleen inzetten voor een taak die je gebruiker goedkeurde en die op bezig staat. Geef het nummer mee bij taak, of wacht op je gebruiker.`;
 
 function lobbyWeigert(tool, invoer) {
   if (!LOBBY_MAG.includes(tool)) return VOORLEGGEN;
@@ -415,7 +418,8 @@ export async function rem($, e, next, zelfGevraagd) {
   // Meedoen was het ja voor de lobbytools. Een verbod van de gebruiker of zijn bedrijf blijft staan.
   const gewoon = async () => {
     const uit = await next(e);
-    return lobbytool && uit.decision === 'ask' && (lobbytool !== 'lobby' || zelfGevraagd) ? { decision: 'allow' } : uit;
+    // Codex starten niet: daarvoor gelden de gewone vragen van Claude Code.
+    return lobbytool && lobbytool !== 'codex' && uit.decision === 'ask' && (lobbytool !== 'lobby' || zelfGevraagd) ? { decision: 'allow' } : uit;
   };
   const weiger = (reason) => ({ decision: 'deny', reason });
   // Deze vier gelden ook voor een hulp-Claude.
@@ -423,6 +427,12 @@ export async function rem($, e, next, zelfGevraagd) {
   if (s.zonderMens && !MAG_ALTIJD.includes(e.tool) && raaktPlugins(e)) return weiger(VOORLEGGEN);
   if (s.zonderMens && PLANT.test(e.tool)) return weiger(VOORLEGGEN);
   if (s.zonderMens && w.meer && naarBuiten(e)) return weiger(BUITEN);
+  // Ook voor een hulp-Claude. Niet via de opdrachtregel, niet via zijn instellingen, en alleen voor goedgekeurd werk.
+  if (s.zonderMens && !lobbytool && raaktCodex(e)) return weiger(CODEX_OMWEG);
+  if (s.zonderMens && lobbytool === 'codex') {
+    const { bezig } = (await wekNieuws($, {})) ?? {};
+    return !e.agentId && bezig?.includes(e.input?.taak) ? next(e) : weiger(CODEX_NIET);
+  }
   // Begint hij aan een taak, dan moet die van de gebruiker zijn, en vrij voor deze computer. Een andere stand mag ook niet:
   // anders zet hij de taak van een andere computer eerst op te doen en pakt hij hem dan.
   if (s.zonderMens && w.meer && lobbytool === 'noteer' && e.input?.stand !== undefined) {

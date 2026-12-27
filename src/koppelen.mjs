@@ -1,6 +1,6 @@
 // Nog een computer van dezelfde persoon. De computer die er al is, zegt ja: die maakt een link voor één computer, een kwartier geldig.
 // De nieuwe computer zegt alleen dat hij het zelf is. Zonder zo'n link wordt niemand dezelfde persoon, wat hij ook opgeeft.
-import { heeftMeer, heeftPlugin, INHOUD, noemComputer } from './computers.mjs';
+import { heeftMeer, heeftPlugin, INHOUD, isCodex, koppelAlsCodex, noemComputer } from './computers.mjs';
 import { hernoemOok, PLEKKEN } from './hernoemen.mjs';
 import { naamVan } from './namen.mjs';
 import { fout, gebeurtenis, nieuweLink, openLobbys, trekLinksIn } from './opslag.mjs';
@@ -26,15 +26,15 @@ function geefNaam(ctx, id, naam) {
 }
 
 // lobby: daar gaat de andere computer meteen in verder.
-export function maakKoppelLink(ctx, { naam, deze, lobby }) {
+export function maakKoppelLink(ctx, { naam, deze, lobby, soort }) {
   const { db, nu, email, computerId } = ctx;
   if (zitVol(db, email)) fout(`Je hebt al ${MAX} computers. Haal er eerst een weg.`);
   if (!db.prepare('SELECT 1 FROM computers WHERE id = ?').get(computerId)) geefNaam(ctx, computerId, deze);
   // Hooguit één tegelijk.
   trekKoppelsIn(db, nu, email);
   const link = nieuweLink(db, nu, { wie: email, door: email, duur: MINUTEN * 60_000 });
-  db.prepare('INSERT INTO koppels (code, naam, computer_id, lobby_id) VALUES (?, ?, ?, ?)')
-    .run(link.code.replace('-', ''), naamVan(naam) || null, computerId, lobby ?? null);
+  db.prepare('INSERT INTO koppels (code, naam, computer_id, lobby_id, soort) VALUES (?, ?, ?, ?, ?)')
+    .run(link.code.replace('-', ''), naamVan(naam) || null, computerId, lobby ?? null, soort ?? null);
   return { link, minuten: MINUTEN };
 }
 
@@ -77,6 +77,7 @@ function voegSamen(ctx, oud) {
 export function rondAf({ db, nu, wie, id }, koppel, was, zelf) {
   const ctx = { db, nu, email: wie, computerId: id };
   const samen = was ? voegSamen(ctx, was) : [];
+  if (koppel.soort === 'codex') koppelAlsCodex(ctx, id);
   const naam = geefNaam(ctx, id, koppel.naam ?? zelf);
   for (const l of openLobbys(ctx)) {
     if (samen.includes(l.id)) gebeurtenis(ctx, l.id, { soort: 'naam', tekst: was });
@@ -129,8 +130,8 @@ function zoek(ctx, naam) {
 const DAG = 24 * 60 * 60 * 1000;
 const laatst = (nu, op) => (!op ? 'nog niet gebruikt' : nu - op < DAG ? 'vandaag nog gebruikt' : `${Math.floor((nu - op) / DAG)} dagen niet gebruikt`);
 
-export function computers(ctx, { doe, naam, nieuw, deze, lobby }) {
-  if (doe === 'erbij') return maakKoppelLink(ctx, { naam, deze, lobby });
+export function computers(ctx, { doe, naam, nieuw, deze, lobby, soort }) {
+  if (doe === 'erbij') return maakKoppelLink(ctx, { naam, deze, lobby, soort });
   if (doe !== 'lijst' && !naam) fout('Veld "naam" ontbreekt.');
   if (doe === 'weg') {
     const c = zoek(ctx, naam);
@@ -149,6 +150,6 @@ export function computers(ctx, { doe, naam, nieuw, deze, lobby }) {
   const lijst = geldige(ctx.db, ctx.email);
   return { tekst: [
     heeftMeer(ctx) ? 'De computers van je gebruiker:' : 'Je gebruiker doet mee met één computer:',
-    ...lijst.map((c) => `- ${c.naam}${c.id === ctx.computerId ? ' (deze)' : ''}, ${laatst(ctx.nu, c.laatst_gebruikt_op)}${isAnders(ctx, c.id) ? ', andere versie van de lobby dan de hub uitdeelt' : !heeftPlugin(ctx, c.id) ? ', zonder lobby-plugin' : ''}`),
+    ...lijst.map((c) => `- ${c.naam}${c.id === ctx.computerId ? ' (deze)' : ''}, ${laatst(ctx.nu, c.laatst_gebruikt_op)}${isAnders(ctx, c.id) ? ', andere versie van de lobby dan de hub uitdeelt' : isCodex(ctx, c.id) ? ', Codex' : !heeftPlugin(ctx, c.id) ? ', zonder lobby-plugin' : ''}`),
   ].join('\n') };
 }

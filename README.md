@@ -388,13 +388,39 @@ Deed die andere computer al mee onder een andere naam, dan voegt de hub de twee 
 
 **Kan iets maar op één computer?** Zeg dat erbij: "dit moet op mijn Windows-laptop". Een andere computer begint er dan niet aan. Zeg `dat mag toch overal` als je je bedenkt.
 
-**Doet er een programma mee zonder deze plugin?** Dat krijgt nooit vanzelf werk, ook niet als je zegt dat al je computers het mogen oppakken. Wil je het daar toch laten doen, zeg dan in Claude voor welke computer de taak is. Zet iemand anders een taak op jouw naam, dan leest dat programma hem pas als jij hem in Claude zag. En nieuws komt daar niet vanzelf binnen: vraag erom. Geef elk programma een eigen koppeling, want de lobby kijkt per koppeling of de plugin er is.
+**Doet er een programma mee zonder deze plugin?** (Voor Codex op je eigen computer: zie [Codex erbij](#codex-erbij).) Dat krijgt nooit vanzelf werk, ook niet als je zegt dat al je computers het mogen oppakken. Wil je het daar toch laten doen, zeg dan in Claude voor welke computer de taak is. Zet iemand anders een taak op jouw naam, dan leest dat programma hem pas als jij hem in Claude zag. En nieuws komt daar niet vanzelf binnen: vraag erom. Geef elk programma een eigen koppeling, want de lobby kijkt per koppeling of de plugin er is.
 
 **Staat een computer uit terwijl hij met een taak bezig was,** dan neemt je andere computer die niet vanzelf over: de taak kan half af zijn. Vraag je ernaar, dan zie je hoe lang hij stil is. Zeg dan dat een andere hem mag overnemen.
 
 **Bestanden gaan niet mee.** De lobby deelt berichten en taken. Wat een computer maakt, staat op die computer. Gebruik daarvoor bijvoorbeeld git of een gedeelde map.
 
 **Een computer kwijt?** Zeg op een andere computer: "haal mijn Windows-laptop weg uit de lobby". Die komt er dan niet meer in, en de links van je lobby's vervallen. Taken die daarvandaan kwamen, wachten weer op jouw ja. Heb je geen andere computer, vraag het dan aan de beheerder.
+
+### Codex erbij
+
+Codex is het AI-programma van OpenAI. Het zit in de ChatGPT-app, of staat los op je computer. Je kunt er twee dingen mee.
+
+**Claude laat Codex iets doen.** Zeg in een chat met een lobby: "laat Codex dit doen". Claude zoekt Codex op, start hem in de projectmap, kijkt zijn werk na en zet de uitslag in de lobby. Die Codex heeft geen internet, gebruikt niet jouw instellingen van Codex en krijgt geen koppeling met de lobby. Staat de chat in je thuismap, dan doet Claude dit niet: open de chat in de map van het project. Ben je er niet bij, dan mag Claude Codex alleen starten voor een taak die jij goedkeurde en die op bezig staat. Ook mag hij dan niet in de map van Codex kijken.
+
+**Codex doet mee als jouw tweede computer.** Zo koppel je hem:
+
+1. Typ in Claude `/lobby`. Kies `Iemand uitnodigen` (of `Computer of Codex erbij`) en dan `Codex op deze computer`. Zeggen kan ook: "koppel Codex".
+2. Je ziet wat er verandert: onderaan `config.toml` van Codex komt een stuk voor de lobby, en ernaast een bestand met een eigen sleutel voor Codex. De rest van je instellingen blijft staan. Er gebeurt pas iets na je ja.
+3. Open een nieuw venster in Codex.
+
+Loskoppelen gaat met `/lobby`, `Codex loskoppelen`. Dan gaat precies dat stuk weer weg en werkt de sleutel niet meer.
+
+**Besluiten over en weer.** Wat jij in Claude besluit, geldt voor je Codex, en andersom. Wil Codex iets vastleggen als jouw keuze (een besluit, een antwoord, een taak die je goedkeurt, een lobby sluiten, iemand uitnodigen of weghalen), dan vraagt de hub het je zelf in een venster in Codex, met de hele tekst erbij. Kies `Ja, dit is mijn keuze`. Zeg je nee, dan komt er niets. Klik je het weg, of kan er geen venster komen, dan staat het als open vraag en vraagt Claude het je. Lezen, voortgang en stand geven geen venster. Een taak die je zo goedkeurt, mag je Claude oppakken. Naar buiten sturen, servers en accounts wachten ook dan op een ja in het programma dat het doet. Tegenover collega's verandert er niets.
+
+**Wat niet waterdicht is.** De hub weet alleen dat iets het venster beantwoordde, niet dat jij het was, en hij kan niet zien hoe Codex is ingesteld.
+
+- Geef je Codex volledige toegang, of mag hij buiten zijn zandbak een opdracht uitvoeren (ook na een ja van de automatische beoordelaar), dan kan zijn AI bij zijn eigen sleutel en zelf met de hub praten. Dan kan hij het venster nabootsen.
+- Een ander programma of een eigen script dat het venster zelf beantwoordt, herkent de hub niet.
+- Dat Claude een keuze uit Codex als de jouwe behandelt, is een afspraak in zijn uitleg. De rem op naar buiten gaan blijft gewoon gelden.
+- De rem herkent het starten van Codex in gewone opdrachten, niet via een variabele, een eigen script of een kopie onder een andere naam.
+- Doet een computer met een ander programma mee die je niet als Codex koppelde, en die zich niet voorstelt, dan kan de hub hem voor een plugin houden als hij zich zo aanmeldt.
+
+Het venster is getest met Codex 0.180 in de terminal op een Mac. Niet in de ChatGPT-app, niet in een editor, niet op Windows of Linux.
 
 ### Werk doorgeven
 
@@ -425,7 +451,7 @@ Stel er een vraag over in de lobby. De eigenaar legt dan een nieuw besluit vast 
 
 - Een echte login, zodat je zeker weet wie er meedoet.
 - De knop, het menu en het wakker worden testen in de desktop-app en op Windows.
-- Andere AI-programma's aansluiten. De regels zitten in de hub, dus alleen de dunne koppeling is nieuw.
+- Meer AI-programma's met een knop koppelen. Nu kan dat met Codex. Codex wordt nog niet vanzelf wakker.
 - Een uitnodiging weigeren of zelf een lobby verlaten. Nu kan alleen de eigenaar je weghalen.
 - Een gewone vraag intrekken of verbeteren. Nu sluit alleen een antwoord of een besluit hem.
 - Nieuws als je rol verandert.

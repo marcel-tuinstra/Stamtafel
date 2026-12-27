@@ -37,8 +37,9 @@ export async function bekendeHubs($) {
 // Een andere hub deelt een andere plugin uit, en gaat dus niet over deze versie.
 const versieVoor = (hub) => (hub === UITGAVE.van ? UITGAVE.versie : 'los');
 
-async function haal($, hub, pad, invoer, timeoutMs) {
-  const eigen = await sleutelVoor($, hub);
+// sleutel: een andere dan die van deze computer, of null voor geen. Weglaten is de eigen sleutel.
+async function haal($, hub, pad, invoer, timeoutMs, sleutel) {
+  const eigen = sleutel === undefined ? await sleutelVoor($, hub) : sleutel && { sleutel };
   let antwoord;
   let waarom;
   try {
@@ -65,8 +66,13 @@ export async function wissel($, hub, pad, invoer) {
   return rest;
 }
 
-async function rpc($, hub, method, params, timeoutMs = 10_000) {
-  const { result } = await haal($, hub, '/mcp', { jsonrpc: '2.0', id: 1, method, params }, timeoutMs);
+// Een sleutel voor een ander programma op deze computer (codex.js). Die komt niet in het kastje en vervangt de eigen sleutel niet.
+export async function koppelSleutel($, hub, invoer) {
+  return haal($, hub, '/meedoen', invoer, 10_000, null);
+}
+
+async function rpc($, hub, method, params, timeoutMs = 10_000, sleutel) {
+  const { result } = await haal($, hub, '/mcp', { jsonrpc: '2.0', id: 1, method, params }, timeoutMs, sleutel);
   if (!result) throw new HubWeg();
   return result;
 }
@@ -74,12 +80,16 @@ async function rpc($, hub, method, params, timeoutMs = 10_000) {
 // Je netwerk mag even niet: dat gaat over, dus de chat blijft bij de lobby.
 const EVEN_NIET = ['ip', 'ip_onbekend', 'proxy'];
 
-export async function roep($, hub, name, args, timeoutMs) {
-  const uit = await rpc($, hub, 'tools/call', { name, arguments: args }, timeoutMs);
+export async function roep($, hub, name, args, timeoutMs, sleutel) {
+  const uit = await rpc($, hub, 'tools/call', { name, arguments: args }, timeoutMs, sleutel);
   const reden = uit._meta?.['lobby/reden'];
   const tekst = uit.content[0].text;
   if (EVEN_NIET.includes(reden)) throw new HubWeg(tekst);
   return { tekst, isFout: uit.isError === true, reden };
+}
+
+export async function roepMet($, hub, sleutel, name, args) {
+  return roep($, hub, name, args, undefined, sleutel);
 }
 
 // De hub bepaalt welke tools er zijn en wat erin staat. Zo hoeft de plugin niet mee te veranderen.
