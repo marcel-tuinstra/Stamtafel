@@ -5,6 +5,7 @@
 // Alleen bij wie meer computers heeft: anders werkt er niemand zelf een lijst af (zie wekken.mjs).
 // Een computer zonder de plugin zegt nooit of er een gebruiker bij is. Daar blijft zo'n taak altijd dicht, tot de gebruiker hem zag op een computer
 // met de plugin, of hem aannam. Heeft hij er zo geen, dan kan dat niet, en leest hij hem gewoon: anders komt hij nooit bij zijn eigen taken.
+import { lobbyStand, stilTekst } from './activiteit.mjs';
 import { computersVan, heeftMeer, heeftPlugin, INHOUD, magDoen } from './computers.mjs';
 
 // Tabel taakpost, per computer. stand 0: hij kreeg de tekst niet, alleen dat er iets is. 1: de tekst ging mee in een antwoord.
@@ -93,8 +94,24 @@ export const dichtDossier = (dossier, dicht, uitleg = DICHT) => (dicht.size ? {
 
 const rij = (nummers) => nummers.map((n) => `#${n}`).join(', ');
 
-// Werk dat wel mocht, ligt hier nu stil. Dat ziet de gebruiker anders niet.
-export function stilUitleg(ctx, lobby) {
+// Wat de lobby alleen de host te zeggen heeft, zolang het speelt. Ook in het dossier: een nieuwe chat ziet oud nieuws niet.
+function hostSein({ db, nu, email }, lobby) {
+  if (lobby.status !== 'open' || lobby.eigenaar !== email) return [];
+  const van = 'Van de lobby zelf, alleen voor je gebruiker:';
+  const uit = db.prepare(`SELECT v.wie, v.aantal FROM verdacht v JOIN deelnemers d ON d.lobby_id = v.lobby_id AND d.email = v.wie
+    WHERE v.lobby_id = ? AND v.bekend = 0 ORDER BY v.op LIMIT 5`).all(lobby.id)
+    .map((v) => `${van} ${v.wie} kwam binnen en zat hier nog nooit, na ${v.aantal} foute sleutels of codes in 24 uur. Je gebruiker heeft nog niet gezegd dat die erbij hoort.`);
+  // Het seintje als bericht haalt een nieuwe chat niet, en dan gaat de lobby zonder waarschuwing dicht.
+  const stand = lobbyStand(db, nu, db.prepare('SELECT id, gemaakt_op FROM lobbys WHERE id = ?').get(lobby.id));
+  return stand.activiteit === 'bijna dicht' ? [...uit, `${van} ${stilTekst(stand).replace(/^Er/, 'er')}`] : uit;
+}
+
+// Werk dat wel mocht, ligt hier nu stil. Dat ziet de gebruiker anders niet. sein: ook wat alleen de host hoort.
+export function stilUitleg(ctx, lobby, sein = true) {
+  return [...(sein ? hostSein(ctx, lobby) : []), ...ligtStil(ctx, lobby)];
+}
+
+function ligtStil(ctx, lobby) {
   if (lobby.status !== 'open' || !heeftMeer(ctx)) return [];
   const gelezen = ongezien(postVan(ctx, lobby.id)).filter((p) => p.computer_id === ctx.computerId).map((p) => p.nummer);
   if (!gelezen.length) return [];

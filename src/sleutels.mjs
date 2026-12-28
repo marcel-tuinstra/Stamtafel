@@ -1,11 +1,13 @@
 // Links en sleutels: een link laat iemand binnen, een sleutel zegt daarna wie dat is.
 import { createHash, randomInt } from 'node:crypto';
+import { soortVan } from './activiteit.mjs';
 import { hoortErbij, moetAdres, noemtAdres } from './adresboek.mjs';
 import { GRENS_TEKST } from './grenzen.mjs';
 import { maakBestaat } from './hernoemen.mjs';
 import { koppelVan, lobbyVan, neemAf, rondAf, zitVol } from './koppelen.mjs';
-import { BEZETTE_NAMEN, isZin, naamVan, normaalEmail, willekeurig } from './namen.mjs';
-import { geldigeLink, komtBinnen, lobbyVol, nieuweLink, toonCode, transactie, trekLinksIn } from './opslag.mjs';
+import { BEZETTE_NAMEN, isZin, naamVan, nieuweNaam, noemtPlek, normaalEmail, willekeurig, zonderPlek } from './namen.mjs';
+import { geldigeLink, inTransactie, komtBinnen, lobbyVol, nieuweLink, toonCode, transactie, trekLinksIn } from './opslag.mjs';
+import { isHandleVanAnder } from './plek.mjs';
 
 // Zo leest de hub wat iemand overtypt: een O is een nul, een I of L een een.
 export const leesCode = (tekst) => String(tekst ?? '').toUpperCase().replace(/[^0-9A-Z]/g, '').replaceAll('O', '0').replace(/[IL]/g, '1');
@@ -20,10 +22,12 @@ const NIET_GELUKT = {
   gesloten: [410, 'Deze lobby is gesloten. Vraag degene die je uitnodigde of er een nieuwe is.'],
   lobby_vol: [410, 'Deze lobby zit vol. Vraag degene die je uitnodigde om plek te maken.'],
   te_vaak: [429, 'Er is te vaak een verkeerde code geprobeerd. Wacht een kwartier en probeer het dan opnieuw.'],
+  te_druk: [429, 'Er wordt nu heel veel geraden naar codes. Daarom neemt de hub even geen codes aan. Probeer het over een kwartier opnieuw.'],
+  terug: [403, 'Deze link is voor iemand die al meedeed. Open hem op de computer waarmee je meedeed, of vraag de host om een gewone uitnodiging.'],
   ip_druk: [429, GRENS_TEKST.ip_druk],
   hub_vol: [429, GRENS_TEKST.hub_vol],
   // Geen fout van de link: de plugin vraagt de naam en probeert het opnieuw.
-  naam: [200, 'Onder welke naam doe je mee?'],
+  naam: [200, 'Onder welke naam doe je mee? Alleen je eigen naam, zonder computer of AI.'],
   // Ook geen fout: de eigenaar wacht op iemand van zijn lijst.
   email: [200, 'Met welk e-mailadres ben je uitgenodigd?'],
   // Een link voor nog een computer van dezelfde persoon. De plugin vraagt eerst of dat klopt. Een oude plugin toont deze zin.
@@ -52,9 +56,23 @@ export function maakSleutels(db, { klok = Date.now } = {}) {
     return link.gebruikt >= link.max ? 'vol' : null;
   }
 
+  // Voor het eerst gebruikt: vanaf nu geldt de nieuwe sleutel, en is een kopie van de oude niets meer waard.
+  function neemInGebruik(hash) {
+    const rij = db.prepare(`SELECT s.id, s.wie, s.host FROM wissels w JOIN sleutels s ON s.id = w.computer_id AND s.ingetrokken_op IS NULL
+      WHERE w.hash = ?`).get(hash);
+    if (!rij) return null;
+    inTransactie(db, () => {
+      db.prepare('INSERT OR IGNORE INTO oude_sleutels (hash) SELECT hash FROM sleutels WHERE id = ?').run(rij.id);
+      db.prepare('UPDATE sleutels SET hash = ? WHERE id = ?').run(hash, rij.id);
+      db.prepare('DELETE FROM wissels WHERE computer_id = ?').run(rij.id);
+    });
+    return rij;
+  }
+
   function zoek(sleutel) {
     if (!sleutel) return null;
-    const rij = db.prepare('SELECT id, wie, host FROM sleutels WHERE hash = ? AND ingetrokken_op IS NULL').get(hashVan(sleutel));
+    const hash = hashVan(sleutel);
+    const rij = db.prepare('SELECT id, wie, host FROM sleutels WHERE hash = ? AND ingetrokken_op IS NULL').get(hash) ?? neemInGebruik(hash);
     if (!rij) return null;
     db.prepare('UPDATE sleutels SET laatst_gebruikt_op = ? WHERE id = ?').run(klok(), rij.id);
     return { id: rij.id, wie: rij.wie, host: rij.host === 1 };
@@ -62,21 +80,30 @@ export function maakSleutels(db, { klok = Date.now } = {}) {
 
   const bestaat = maakBestaat(db);
 
+  // Noemde iemand de plek erbij, zoals sanne-windows-claude, dan gaat die eraf: die komt er vanzelf achter.
+  // De plugin zegt dat erbij.
+  const afgehaald = (gevraagd) => {
+    const heel = naamVan(gevraagd, 200);
+    return zonderPlek(heel) === heel ? {} : { afgehaald: true };
+  };
+
   function vrijeNaam(gevraagd) {
-    const basis = naamVan(gevraagd) || 'gast';
+    const basis = nieuweNaam(gevraagd) || 'gast';
     for (let n = 1; ; n += 1) {
       // Bij een heel gewone naam niet duizenden nummers aflopen.
       const nummer = n === 1 ? '' : `-${n <= 100 ? n : randomInt(101, 1_000_000)}`;
       const naam = `${[...basis].slice(0, 40 - nummer.length).join('').replace(/-$/, '')}${nummer}`;
-      if (!BEZETTE_NAMEN.has(naam) && !bestaat(naam)) return naam;
+      if (!BEZETTE_NAMEN.has(naam) && !bestaat(naam) && !isHandleVanAnder(db, naam)) return naam;
     }
   }
+
+  // 32 tekens van 5 bits: 160 bits.
+  const maakSleutel = () => `lob_${willekeurig(32)}`;
 
   function nieuweSleutel(wie, host) {
     let id = willekeurig(6);
     while (db.prepare('SELECT 1 FROM sleutels WHERE id = ?').get(id)) id = willekeurig(6);
-    // 32 tekens van 5 bits: 160 bits.
-    const sleutel = `lob_${willekeurig(32)}`;
+    const sleutel = maakSleutel();
     db.prepare('INSERT INTO sleutels (id, hash, wie, host, gemaakt_op) VALUES (?, ?, ?, ?, ?)')
       .run(id, hashVan(sleutel), wie, Number(host), klok());
     return { id, sleutel, wie };
@@ -101,6 +128,38 @@ export function maakSleutels(db, { klok = Date.now } = {}) {
     return { ok: true, wie, host: houder.host, lobby: lobbyVan(db, wie, erbij) };
   }
 
+  // Dezelfde computer, een nieuwe sleutel. De oude werkt tot de nieuwe gebruikt is: een antwoord kan onderweg verloren gaan.
+  function volgendeSleutel(id) {
+    const sleutel = maakSleutel();
+    db.prepare('INSERT OR REPLACE INTO wissels (computer_id, hash, op) VALUES (?, ?, ?)').run(id, hashVan(sleutel), klok());
+    return sleutel;
+  }
+
+  // Terug na een nieuwe sessie. Werkt alleen met een sleutel die al van precies die persoon is. Anders gebeurt er niets:
+  // wie de link onderschept, wordt er niemand mee, en de link blijft te gebruiken.
+  function komTerug({ link, terug, reden, sleutel, nee }) {
+    if (reden && reden !== 'vol') return nee(reden);
+    const houder = zoek(sleutel);
+    if (houder?.wie !== terug.wie) return nee('terug');
+    const lid = db.prepare('SELECT rol, status FROM deelnemers WHERE lobby_id = ? AND email = ?').get(link.lobby_id, houder.wie);
+    const uit = (nieuw, rol) => {
+      const antwoord = { ok: true, ...(nieuw && { sleutel: nieuw }), wie: houder.wie, host: houder.host, lobby: { id: link.lobby_id, naam: link.naam, rol } };
+      // Geen sleutel erbij voor de grens per dag, en niet te zien voor wie het antwoord krijgt.
+      return Object.defineProperty(antwoord, 'gewisseld', { value: true });
+    };
+    if (reden === 'vol') {
+      if (lid?.status !== 'actief') return nee(reden);
+      // Nog een keer met de oude sleutel: het vorige antwoord kwam niet aan.
+      const wacht = db.prepare('SELECT 1 FROM wissels WHERE computer_id = ?').get(houder.id);
+      return uit(wacht && volgendeSleutel(houder.id), lid.rol);
+    }
+    if (!lid && lobbyVol(db, link.lobby_id)) return nee('lobby_vol');
+    const rol = komtBinnen({ db, nu: klok(), email: houder.wie, computerId: houder.id }, link.lobby_id, terug.rol);
+    db.prepare('UPDATE terug SET gebruikt_op = ? WHERE code = ?').run(klok(), link.code);
+    db.prepare('UPDATE links SET gebruikt = gebruikt + 1 WHERE code = ?').run(link.code);
+    return uit(volgendeSleutel(houder.id), rol);
+  }
+
   // email: niet meegestuurd is een oude plugin of een weggeklikte vraag, null is nog niet gevraagd, leeg is liever niet.
   // koppel: de gebruiker zei dat deze computer ook van hem is. computer: hoe die heet, als de link dat niet zegt.
   function wissel({ code, sleutel, naam, email, magErbij, koppel, computer }) {
@@ -108,6 +167,8 @@ export function maakSleutels(db, { klok = Date.now } = {}) {
     const reden = waaromNiet(link);
     const nee = (waarom) => ({ ok: false, reden: waarom, max: link?.max });
     if (reden === 'onbekend' || reden === 'gesloten') return nee(reden);
+    const terug = db.prepare('SELECT * FROM terug WHERE code = ?').get(link.code);
+    if (terug) return komTerug({ link, terug, reden, sleutel, nee });
 
     const houder = zoek(sleutel);
     const deelname = houder && link.lobby_id
@@ -124,7 +185,7 @@ export function maakSleutels(db, { klok = Date.now } = {}) {
     if (!houder && !link.wie) {
       const grens = magErbij?.();
       if (grens) return nee(grens);
-      if (!naamVan(naam) || isZin(naam)) return nee('naam');
+      if (!naamVan(naam) || isZin(naam) || noemtPlek(nieuweNaam(naam))) return nee('naam');
     }
 
     if (!reden && email === null && moetAdres(db, link, houder?.wie)) return { ...nee('email'), van: link.eigenaar };
@@ -142,7 +203,7 @@ export function maakSleutels(db, { klok = Date.now } = {}) {
     }
     if (!alBinnen) db.prepare('UPDATE links SET gebruikt = gebruikt + 1 WHERE code = ?').run(link.code);
     const host = db.prepare('SELECT host FROM sleutels WHERE id = ?').get(id).host === 1;
-    return { ok: true, ...(nieuw && { sleutel: nieuw.sleutel }), wie, host, lobby };
+    return { ok: true, ...(nieuw && { sleutel: nieuw.sleutel }), ...(nieuw && !link.wie && afgehaald(naam)), wie, host, lobby };
   }
 
   return {
@@ -151,7 +212,7 @@ export function maakSleutels(db, { klok = Date.now } = {}) {
     linkVan: (lobbyId, rol = 'meepraten') => geldigeLink(db, klok(), lobbyId, rol),
     trekLinksIn: (lobbyId) => trekLinksIn(db, klok(), lobbyId),
 
-    // Alleen kijken: dit verbruikt niets.
+    // Alleen kijken: dit verbruikt niets. ais: alleen het soort van wie er meedoen, geen namen.
     bekijk(code) {
       const link = zoekLink(code);
       const reden = waaromNiet(link);
@@ -159,6 +220,11 @@ export function maakSleutels(db, { klok = Date.now } = {}) {
       return {
         ok: true, code: toonCode(link.code), door: link.door, wie: link.wie,
         lobby: link.lobby_id ? { id: link.lobby_id, naam: link.naam } : null, verlooptOp: link.verloopt_op,
+        terug: Boolean(db.prepare('SELECT 1 FROM terug WHERE code = ?').get(link.code)),
+        ais: db.prepare(`SELECT s.id FROM sleutels s JOIN deelnemers d ON d.email = s.wie AND d.lobby_id = ? AND d.status = 'actief'
+          WHERE s.ingetrokken_op IS NULL AND coalesce(s.laatst_gebruikt_op, s.gemaakt_op) > ?
+          ORDER BY coalesce(s.laatst_gebruikt_op, s.gemaakt_op) DESC LIMIT 12`)
+          .all(link.lobby_id, klok() - 30 * 24 * 60 * 60 * 1000).map((s) => soortVan(db, s.id)),
       };
     },
 
@@ -173,7 +239,7 @@ export function maakSleutels(db, { klok = Date.now } = {}) {
       if (houder && host) maakHost(houder.wie);
       if (houder) return { wie: houder.wie };
       const nieuw = nieuweSleutel(vrijeNaam(naam), host);
-      return { sleutel: nieuw.sleutel, wie: nieuw.wie };
+      return { sleutel: nieuw.sleutel, wie: nieuw.wie, ...afgehaald(naam) };
     }),
 
     geef: ({ wie, host = false }) => transactie(db, () => nieuweSleutel(wie, host)),

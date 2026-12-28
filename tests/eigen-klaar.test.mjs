@@ -255,9 +255,16 @@ test('een collega die iets bij de taak zet, haalt de aangewezen computer niet we
 });
 
 test('de aangewezen computer staat al een maand uit: wie de taak dan toch pakt, kan hem ook afmaken', async (t) => {
-  const { mac, linux, klok, wek, zet, taak } = await samen(t, { extra: ['windows', 'linux'] });
+  const { mac, linux, h, lobby, klok, wek, zet, taak } = await samen(t, { extra: ['windows', 'linux'] });
   const n = await taak(mac, 'de knop', { computer: 'windows' });
-  for (let dag = 0; dag < 31; dag += 1) { klok.verder(24 * 60 * MINUUT); await wek(mac); await wek(linux); }
+  const zeg = () => h.goed(ben, 'noteer', { lobby, soort: 'afspraak', van: 'persoon', tekst: 'de knop blijft rond' });
+  for (let dag = 0; dag < 31; dag += 1) {
+    klok.verder(24 * 60 * MINUUT);
+    await wek(mac);
+    await wek(linux);
+    // Halverwege zegt Ben nog iets, anders gaat de lobby na 30 stille dagen dicht.
+    if (dag === 15) await zeg();
+  }
   assert.deepEqual([(await wek(mac)).mag, (await wek(linux)).mag], [[], []], 'niemand begint er vanzelf aan');
   await zet(mac, { nummer: n, stand: 'bezig' });
   assert.deepEqual([(await wek(mac)).mag, (await wek(linux)).mag], [[n], []]);
@@ -296,8 +303,13 @@ test('één computer: aanwijzen kan geen kwaad en verandert niets', async (t) =>
 test('toestemming is nooit een aanname: dat staat in de regels, bij antwoord en bij het nieuws tussendoor', async (t) => {
   const { mac, h, lobby } = await samen(t);
   const { instructions } = (await h.mcp('initialize', {}, mac)).json.result;
-  assert.match(instructions, /Toestemming geeft alleen een mens\./);
+  assert.match(instructions, /Verder geeft alleen een mens toestemming\./);
   const { tools } = (await h.mcp('tools/list', {}, mac)).json.result;
   assert.match(tools.find((x) => x.name === 'antwoord').description, /Vraagt iemand toestemming.*alleen je gebruiker geeft die/);
   assert.match(JSON.parse(await h.goed(mac, 'nieuws', { lobby, sessie: 's', vorm: 'tussendoor' })).uitleg, /toestemming nooit/);
+});
+
+test('een nieuwe naam geldt op alle computers, en dat zegt de hub erbij', async (t) => {
+  const { mac, h } = await samen(t, { extra: ['windows'] });
+  assert.match(await h.goed(mac, 'naam', { naam: 'Nieuw' }), /heet nu nieuw, .*Die naam geldt op al zijn computers: .*windows.*samen één persoon\./);
 });

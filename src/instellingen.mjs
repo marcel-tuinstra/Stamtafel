@@ -11,7 +11,7 @@ export { InstellingFout };
 
 const NAMEN = new Set([
   'LOBBY_ADRES', 'LOBBY_LUISTER', 'LOBBY_POORT', 'LOBBY_CERTIFICAAT', 'LOBBY_SLEUTEL', 'LOBBY_PROXIES',
-  'LOBBY_HTTP_IN_EIGEN_NETWERK', 'LOBBY_DOMEINEN', 'LOBBY_IP_ADRESSEN', 'LOBBY_DATA',
+  'LOBBY_HTTP_IN_EIGEN_NETWERK', 'LOBBY_DOMEINEN', 'LOBBY_IP_ADRESSEN', 'LOBBY_DATA', 'LOBBY_NAAM', 'LOBBY_KLEUR',
 ]);
 const ADRES = /^https?:\/\/(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(:\d{1,5})?\/?$/i;
 const DOMEIN = /^([a-z0-9-]+\.)+[a-z0-9-]{2,63}$/;
@@ -55,6 +55,13 @@ function leesDomeinen(tekst) {
     if (!DOMEIN.test(domein)) stop(`LOBBY_DOMEINEN: "${deel}" is geen domein.`);
     return domein;
   });
+}
+
+// Hoe de hub zichzelf noemt op zijn pagina's, en in welke kleur.
+function leesMerk({ LOBBY_NAAM: naam = 'Stamtafel', LOBBY_KLEUR: kleur = '#12343B' }) {
+  if ([...naam].length > 30 || /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(naam)) stop('LOBBY_NAAM mag hooguit 30 tekens zijn, zonder stuurtekens.');
+  if (!/^#[0-9a-f]{6}$/i.test(kleur)) stop('LOBBY_KLEUR moet eruitzien als #12343B.');
+  return { naam, kleur };
 }
 
 function leesCertificaat(waarden, host) {
@@ -144,6 +151,7 @@ export function leesInstellingen(env) {
     proxies,
     ipLijst,
     domeinen,
+    merk: leesMerk(w),
     data: data === ':memory:' ? data : resolve(data),
     waarschuwingen,
   };

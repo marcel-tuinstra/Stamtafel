@@ -2,9 +2,9 @@
 import { chmodSync, closeSync, mkdirSync, openSync } from 'node:fs';
 import { join as pad } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { heeftPlugin, invloedVan, pakTaak, schreefEenAnder, volgTaak, voorWelke, waarBezig, wijsAan } from './computers.mjs';
+import { ELKE, heeftPlugin, invloedVan, pakTaak, richtVraag, schreefEenAnder, volgTaak, voorWelke, waarBezig, wijsAan, zoekComputer } from './computers.mjs';
 import { post } from './dicht.mjs';
-import { BEZETTE_NAMEN, willekeurig } from './namen.mjs';
+import { BEZETTE_NAMEN, naamVan, willekeurig } from './namen.mjs';
 import { afbakenen, eenRegel, kort } from './nieuws.mjs';
 
 const DAG = 24 * 60 * 60 * 1000;
@@ -23,6 +23,18 @@ export class LobbyFout extends Error {
 export const fout = (tekst) => {
   throw new LobbyFout(tekst);
 };
+
+// Wat de hub zelf in een lobby zet, staat op naam van de eigenaar met deze "computer". Is het ook voor hem bedoeld,
+// dan ziet niemand anders het, ook niet aan de nummering.
+export const HUB = 'hub';
+export const ZICHTBAAR = (g) => `(${g}.computer_id <> '${HUB}' OR ${g}.voor_email IS NULL OR ${g}.voor_email = :kijker)`;
+export const kijker = (lobby) => (lobby.rol === 'eigenaar' ? lobby.eigenaar : '');
+
+// Zoveel foute sleutels en codes in een dag, en een nieuw gezicht: dan hoort de host het.
+const VERDACHT_VANAF = 30;
+// foute_pogingen: alles wat geraden is. raad_pogingen: daarvan hooguit tien per adres per dag, alleen voor de drempel.
+export const foutSinds = (db, tijd, tabel = 'foute_pogingen') => db.prepare(`SELECT coalesce(sum(aantal), 0) AS n FROM ${tabel} WHERE uur >= ?`)
+  .get(Math.floor(tijd / 3_600_000)).n;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS sleutels (
@@ -142,6 +154,42 @@ CREATE TABLE IF NOT EXISTS adresboek (
 CREATE TABLE IF NOT EXISTS weigeringen (
   dag TEXT NOT NULL, sleutel TEXT NOT NULL, PRIMARY KEY (dag, sleutel)
 ) STRICT;
+-- Alleen nieuwe tabellen en zonder verwijzing naar lobbys: een oudere hub kent ze niet en moet lobby's kunnen blijven opruimen.
+-- Wat elke AI per uur deed (zie activiteit.mjs). samen: uren met twee of meer AI's, dat blijft staan.
+CREATE TABLE IF NOT EXISTS activiteit (
+  uur INTEGER NOT NULL, computer_id TEXT NOT NULL, soort TEXT NOT NULL, laatst_op INTEGER NOT NULL, PRIMARY KEY (uur, computer_id)
+) STRICT;
+CREATE TABLE IF NOT EXISTS ais (
+  computer_id TEXT PRIMARY KEY, soort TEXT NOT NULL, actief_sinds INTEGER NOT NULL, actief_op INTEGER NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS samen (uur INTEGER PRIMARY KEY) STRICT;
+CREATE TABLE IF NOT EXISTS foute_pogingen (uur INTEGER PRIMARY KEY, aantal INTEGER NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS raad_pogingen (uur INTEGER PRIMARY KEY, aantal INTEGER NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS blijvend (naam TEXT PRIMARY KEY, waarde INTEGER NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS hartslag (id INTEGER PRIMARY KEY CHECK (id = 1), sinds INTEGER NOT NULL, laatst INTEGER NOT NULL) STRICT;
+-- Iemand kwam binnen terwijl er veel geraden werd. Alleen de host ziet dit.
+CREATE TABLE IF NOT EXISTS verdacht (
+  lobby_id TEXT NOT NULL, wie TEXT NOT NULL, computer_id TEXT NOT NULL, op INTEGER NOT NULL, aantal INTEGER NOT NULL,
+  bekend INTEGER NOT NULL DEFAULT 0 CHECK (bekend IN (0, 1)), PRIMARY KEY (lobby_id, wie)
+) STRICT;
+-- Wie eruit ging, met wat hij was: zo kan de host hem terugzetten.
+CREATE TABLE IF NOT EXISTS eruit (
+  lobby_id TEXT NOT NULL, wie TEXT NOT NULL, rol TEXT NOT NULL, status TEXT NOT NULL, op INTEGER NOT NULL, PRIMARY KEY (lobby_id, wie)
+) STRICT;
+-- Beheer (zie sessie.mjs). Van de host-sleutel en het koekje alleen de hash.
+CREATE TABLE IF NOT EXISTS sessies (
+  lobby_id TEXT PRIMARY KEY, nummer INTEGER NOT NULL, begonnen_op INTEGER NOT NULL, code TEXT NOT NULL,
+  host_hash BLOB, tot INTEGER NOT NULL DEFAULT 0, computer_id TEXT
+) STRICT;
+CREATE TABLE IF NOT EXISTS koekjes (hash BLOB PRIMARY KEY, lobby_id TEXT NOT NULL, computer_id TEXT NOT NULL, tot INTEGER NOT NULL) STRICT;
+-- Een link waarmee iemand terugkomt na een nieuwe sessie. Met opzet niet links.wie: die link zou een sleutel als die persoon geven.
+CREATE TABLE IF NOT EXISTS terug (
+  code TEXT PRIMARY KEY, lobby_id TEXT NOT NULL, wie TEXT NOT NULL, rol TEXT NOT NULL, gebruikt_op INTEGER
+) STRICT;
+-- Een nieuwe sleutel die nog niet gebruikt is (zie sleutels.mjs), en van vervangen sleutels de hash.
+CREATE TABLE IF NOT EXISTS wissels (computer_id TEXT PRIMARY KEY, hash BLOB NOT NULL UNIQUE, op INTEGER NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS oude_sleutels (hash BLOB PRIMARY KEY) STRICT;
+CREATE INDEX IF NOT EXISTS activiteit_op ON activiteit (laatst_op);
 CREATE INDEX IF NOT EXISTS gebeurtenissen_lobby ON gebeurtenissen (lobby_id, id);
 CREATE INDEX IF NOT EXISTS gebeurtenissen_door ON gebeurtenissen (door);
 CREATE INDEX IF NOT EXISTS gebeurtenissen_voor ON gebeurtenissen (voor_email);
@@ -159,6 +207,9 @@ CREATE INDEX IF NOT EXISTS hernoemd_nu ON hernoemd (nu);
 CREATE INDEX IF NOT EXISTS lijst_adres ON lijst (adres);
 CREATE UNIQUE INDEX IF NOT EXISTS adresboek_adres ON adresboek (eigenaar, adres) WHERE adres <> '';
 `;
+
+// Voor wie ook vanuit een tool wordt aangeroepen: die heeft al een transactie.
+export const inTransactie = (db, werk) => (db.isTransaction ? werk() : transactie(db, werk));
 
 export function transactie(db, werk) {
   db.exec('BEGIN IMMEDIATE');
@@ -207,6 +258,8 @@ export function openOpslag(map) {
         DELETE FROM gebeurtenissen WHERE soort = 'uitnodiging'`);
     }
     db.exec(SCHEMA);
+    // Het vaste ja op pushen verdween samen met de rem.
+    db.exec('DROP TABLE IF EXISTS pushrechten');
     // Later bij versie 4 gekomen. Een oudere hub van versie 4 merkt er niets van, dus het nummer blijft gelijk.
     if (!db.prepare("SELECT 1 FROM pragma_table_info('werk') WHERE name = 'terug'").get()) db.exec('ALTER TABLE werk ADD COLUMN terug TEXT');
     if (!db.prepare("SELECT 1 FROM pragma_table_info('werk') WHERE name = 'voor'").get()) db.exec('ALTER TABLE werk ADD COLUMN voor TEXT');
@@ -226,6 +279,11 @@ export function openOpslag(map) {
     if (over) {
       const kolommen = db.prepare('PRAGMA table_info(regels)').all().map((k) => k.name).join(', ');
       db.exec(`INSERT INTO regels (${kolommen}) SELECT ${kolommen} FROM regels_oud; DROP TABLE regels_oud`);
+    }
+    // Ook later bij versie 4. Pas na het overzetten hierboven: regels_oud heeft deze kolom niet.
+    // plek: waar de naam van een computer van komt (zie plek.mjs). computer_id: vanaf welke computer iets geschreven is.
+    for (const [tabel, kolom] of [['computers', 'plek'], ['regels', 'computer_id'], ['voortgang', 'computer_id'], ['antwoorden', 'computer_id']]) {
+      if (!db.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name = ?').get(tabel, kolom)) db.exec(`ALTER TABLE ${tabel} ADD COLUMN ${kolom} TEXT`);
     }
     db.exec(`PRAGMA user_version = ${VERSIE}`);
   });
@@ -272,22 +330,40 @@ const alsLink = (rij) => ({
 });
 
 // Een link voor een lobby is voor 10 mensen, een persoonlijke link (zonder lobby) werkt één keer.
-export function nieuweLink(db, nu, { lobby = null, rol = 'meepraten', wie = null, door, duur = DAG }) {
+export function nieuweLink(db, nu, { lobby = null, rol = 'meepraten', wie = null, door, duur = DAG, max = lobby ? 10 : 1 }) {
   let code = willekeurig(8, LINK_TEKENS);
   while (db.prepare('SELECT 1 FROM links WHERE code = ?').get(code)) code = willekeurig(8, LINK_TEKENS);
   return alsLink(db.prepare(`INSERT INTO links (code, lobby_id, rol, wie, door, gemaakt_op, verloopt_op, max)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`).get(code, lobby, rol, wie, door, nu, nu + duur, lobby ? 10 : 1));
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`).get(code, lobby, rol, wie, door, nu, nu + duur, max));
 }
 
 export function geldigeLink(db, nu, lobbyId, rol) {
   const rij = db.prepare(`SELECT * FROM links WHERE lobby_id = ? AND rol = ? AND ingetrokken_op IS NULL AND verloopt_op > ? AND gebruikt < max
-    ORDER BY gemaakt_op DESC, rowid DESC`).get(lobbyId, rol, nu);
+    AND code NOT IN (SELECT code FROM terug) ORDER BY gemaakt_op DESC, rowid DESC`).get(lobbyId, rol, nu);
   return rij ? alsLink(rij) : null;
 }
 
-// Alle links van een lobby, of alleen die van één rol.
+// Alle links om te delen van een lobby, of alleen die van één rol. Een terug-link hoort bij één persoon (zie trekTerugIn).
 export const trekLinksIn = (db, nu, lobbyId, rol = null) => db.prepare(`UPDATE links SET ingetrokken_op = :nu
-  WHERE lobby_id = :lobby AND ingetrokken_op IS NULL AND rol = coalesce(:rol, rol)`).run({ nu, lobby: lobbyId, rol }).changes;
+  WHERE lobby_id = :lobby AND ingetrokken_op IS NULL AND rol = coalesce(:rol, rol) AND code NOT IN (SELECT code FROM terug)`)
+  .run({ nu, lobby: lobbyId, rol }).changes;
+
+// De terug-links van een lobby, of die van één persoon. Haal een rij uit terug nooit weg zonder dit: dan was het een gewone link.
+export const trekTerugIn = (db, nu, lobbyId, wie = null) => db.prepare(`UPDATE links SET ingetrokken_op = :nu
+  WHERE ingetrokken_op IS NULL AND code IN (SELECT code FROM terug WHERE lobby_id = :lobby AND wie = coalesce(:wie, wie))`)
+  .run({ nu, lobby: lobbyId, wie });
+
+// Iemand gaat eruit, ook als hij alleen nog terug kon komen. Wat hij was, blijft bewaard. Geeft false als hij er niet was.
+export function haalEruit(db, nu, lobbyId, wie) {
+  const oud = db.prepare('SELECT rol, status FROM deelnemers WHERE lobby_id = ? AND email = ?').get(lobbyId, wie)
+    ?? db.prepare("SELECT rol, 'uitgenodigd' AS status FROM terug WHERE lobby_id = ? AND wie = ? AND gebruikt_op IS NULL").get(lobbyId, wie);
+  if (!oud) return false;
+  db.prepare('INSERT OR REPLACE INTO eruit (lobby_id, wie, rol, status, op) VALUES (?, ?, ?, ?, ?)').run(lobbyId, wie, oud.rol, oud.status, nu);
+  db.prepare('DELETE FROM deelnemers WHERE lobby_id = ? AND email = ?').run(lobbyId, wie);
+  trekTerugIn(db, nu, lobbyId, wie);
+  db.prepare('DELETE FROM terug WHERE lobby_id = ? AND wie = ?').run(lobbyId, wie);
+  return true;
+}
 
 export const lobbyVol = (db, lobbyId) => db.prepare('SELECT count(*) AS n FROM deelnemers WHERE lobby_id = ?').get(lobbyId).n >= 50;
 
@@ -367,14 +443,13 @@ export function gebeurtenis(ctx, lobbyId, { soort, nummer = null, tekst = null, 
 }
 
 // Waar iemand nu mee bezig is, of wat eruit kwam. Alleen het laatste blijft staan.
-function zetVoortgang({ db, nu, email }, lobbyId, nummer, tekst, van) {
-  db.prepare('INSERT OR REPLACE INTO voortgang (lobby_id, nummer, tekst, van, door, op) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(lobbyId, nummer, tekst, van, email, nu);
+function zetVoortgang({ db, nu, email, computerId }, lobbyId, nummer, tekst, van) {
+  db.prepare('INSERT OR REPLACE INTO voortgang (lobby_id, nummer, tekst, van, door, op, computer_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(lobbyId, nummer, tekst, van, email, nu, computerId);
 }
 
 // Wat een ander nodig heeft om een taak over te nemen. Er is er één per taak: wie verdergaat, werkt dezelfde bij.
-export const overdrachtVan = (db, lobbyId, nummer) => db.prepare(`SELECT o.*, c.naam AS computer FROM overdrachten o
-  LEFT JOIN computers c ON c.id = o.computer_id WHERE o.lobby_id = ? AND o.nummer = ?`).get(lobbyId, nummer);
+export const overdrachtVan = (db, lobbyId, nummer) => db.prepare('SELECT * FROM overdrachten WHERE lobby_id = ? AND nummer = ?').get(lobbyId, nummer);
 
 // Bekende vormen van sleutels en wachtwoorden. De lijst is nooit compleet: de rest is aan wie het schrijft.
 const GEHEIM = [
@@ -399,7 +474,7 @@ function nieuweRegel(ctx, lobby, { soort, tekst, van, erbij, ...rest }) {
     .get(lobby.id);
   const rij = {
     lobby_id: lobby.id, nummer, soort, tekst, van, door: email, gemaakt_door: email, gemaakt_op: nu, gewijzigd_op: nu,
-    wie: null, stand: null, voor: null, aanname: 0, status: null, reden: null, vraag_nummer: null, vervangt: null, ...rest,
+    wie: null, stand: null, voor: null, aanname: 0, status: null, reden: null, vraag_nummer: null, vervangt: null, computer_id: ctx.computerId, ...rest,
   };
   const kolommen = Object.keys(rij);
   db.prepare(`INSERT INTO regels (${kolommen.join(', ')}) VALUES (${kolommen.map((k) => `:${k}`).join(', ')})`).run(rij);
@@ -443,8 +518,7 @@ function zetDeelnemer(ctx, lobby, { wie, rol }) {
   const { db, nu } = ctx;
   if (wie === lobby.eigenaar) fout('Je bent zelf de eigenaar.');
   if (rol === 'geen') {
-    const { changes } = db.prepare('DELETE FROM deelnemers WHERE lobby_id = ? AND email = ?').run(lobby.id, wie);
-    if (!changes) fout(`${wie} staat niet in deze lobby.`);
+    if (!haalEruit(db, nu, lobby.id, wie)) fout(`${wie} staat niet in deze lobby.`);
     db.prepare('DELETE FROM lijst WHERE lobby_id = ? AND wie = ?').run(lobby.id, wie);
     // Anders is diegene met een oude link zo weer binnen.
     trekLinksIn(db, nu, lobby.id);
@@ -458,6 +532,7 @@ function zetDeelnemer(ctx, lobby, { wie, rol }) {
     if (lobbyVol(db, lobby.id)) fout('Deze lobby zit vol.');
     db.prepare("INSERT INTO deelnemers (lobby_id, email, rol, status) VALUES (?, ?, ?, 'uitgenodigd')").run(lobby.id, wie, rol);
   }
+  db.prepare('DELETE FROM eruit WHERE lobby_id = ? AND wie = ?').run(lobby.id, wie);
   return { wie, rol, was: oud?.status === 'actief' ? 'actief' : 'uitgenodigd' };
 }
 
@@ -472,6 +547,8 @@ export function start(ctx, { naam, doel, van }) {
     .run(id, naam, email, nu);
   db.prepare("INSERT INTO deelnemers (lobby_id, email, rol, status) VALUES (?, ?, 'eigenaar', 'actief')").run(id, email);
   nieuweRegel(ctx, { id, naam, eigenaar: email }, { soort: 'doel', tekst: doel, van });
+  // Lege lobby's worden later opgeruimd. Zo loopt het aantal gestarte lobby's nooit terug.
+  db.prepare("INSERT INTO blijvend (naam, waarde) VALUES ('lobbys', 1) ON CONFLICT (naam) DO UPDATE SET waarde = waarde + 1").run();
   return { id, naam, link: nieuweLink(db, nu, { lobby: id, door: email }) };
 }
 
@@ -480,11 +557,31 @@ export function komtBinnen(ctx, lobbyId, rol) {
   const { db, email } = ctx;
   const oud = db.prepare('SELECT rol, status FROM deelnemers WHERE lobby_id = ? AND email = ?').get(lobbyId, email);
   if (oud?.status === 'actief') return oud.rol;
+  const nieuwGezicht = !db.prepare("SELECT 1 FROM gebeurtenissen WHERE lobby_id = ? AND soort = 'meedoen' AND door = ?").get(lobbyId, email);
+  db.prepare('DELETE FROM eruit WHERE lobby_id = ? AND wie = ?').run(lobbyId, email);
   db.prepare(`INSERT INTO deelnemers (lobby_id, email, rol, status) VALUES (?, ?, ?, 'actief')
     ON CONFLICT (lobby_id, email) DO UPDATE SET status = 'actief'`).run(lobbyId, email, oud?.rol ?? rol);
   gebeurtenis(ctx, lobbyId, { soort: 'meedoen' });
   if (!oud) neemWerkOver(ctx, lobbyId);
+  if (nieuwGezicht) meldVerdacht(ctx, lobbyId);
   return oud?.rol ?? rol;
+}
+
+// De host krijgt alleen de feiten. Zijn AI vertelt het in eigen woorden.
+export const hubBericht = (db, nu, lobby, { soort, tekst = null, voorEmail = null }) =>
+  gebeurtenis({ db, nu, email: lobby.eigenaar, computerId: HUB }, lobby.id, { soort, tekst, voorEmail });
+
+function meldVerdacht({ db, nu, email, computerId }, lobbyId) {
+  const lobby = db.prepare('SELECT id, eigenaar FROM lobbys WHERE id = ?').get(lobbyId);
+  // De laatste 24 uur, dit uur meegeteld.
+  const sinds = nu - 23 * 3_600_000;
+  if (lobby.eigenaar === email || foutSinds(db, sinds, 'raad_pogingen') < VERDACHT_VANAF) return;
+  const aantal = foutSinds(db, sinds);
+  db.prepare('INSERT OR REPLACE INTO verdacht (lobby_id, wie, computer_id, op, aantal) VALUES (?, ?, ?, ?, ?)').run(lobbyId, email, computerId, nu, aantal);
+  hubBericht(db, nu, lobby, {
+    soort: 'verdacht', voorEmail: lobby.eigenaar,
+    tekst: `${email} kwam binnen en zat hier nog nooit. In de 24 uur daarvoor is ${aantal} keer een foute sleutel of code geprobeerd op deze hub.`,
+  });
 }
 
 const deedMee = (db, lobbyId, wie) => Boolean(db.prepare(`SELECT 1 FROM deelnemers WHERE lobby_id = :lobby AND email = :wie
@@ -614,6 +711,7 @@ export function noteer(ctx, velden) {
     tekst: tekst ?? regel.tekst,
     van: volgt ? van : regel.van,
     door: volgt ? ctx.email : regel.door,
+    computer_id: volgt ? ctx.computerId : regel.computer_id,
     wie: wie ?? regel.wie,
     stand: stand ?? regel.stand,
     vervallen: vervallen === undefined ? regel.vervallen : Number(vervallen),
@@ -630,7 +728,7 @@ export function noteer(ctx, velden) {
   if (!verder && !over && !begint && !bedoeld && Object.entries(nieuw).every(([kolom, waarde]) => regel[kolom] === waarde)) return { uitkomst: 'niets', nummer, vorige };
   if (verder) zetVoortgang(ctx, lobby.id, nummer, voortgang, van);
   if (over) zetOverdracht(ctx, lobby.id, nummer, overdracht, van);
-  ctx.db.prepare(`UPDATE regels SET tekst = :tekst, van = :van, door = :door, wie = :wie, stand = :stand,
+  ctx.db.prepare(`UPDATE regels SET tekst = :tekst, van = :van, door = :door, computer_id = :computer_id, wie = :wie, stand = :stand,
     vervallen = :vervallen, gewijzigd_op = :nu WHERE lobby_id = :lobby AND nummer = :nummer`)
     .run({ ...nieuw, nu: ctx.nu, lobby: lobby.id, nummer });
   if (regel.soort === 'verdeling') {
@@ -646,11 +744,18 @@ export function noteer(ctx, velden) {
 }
 
 // bij: de taak waar de vraag over gaat. Zo komt hij bij de computer die daaraan werkt.
-export function vraag(ctx, { lobby: verwijzing, tekst, van, voor, bij }) {
+// computer: de vraag is voor die ene computer, van wie in voor staat. Zonder voor is dat de gebruiker zelf.
+export function vraag(ctx, { lobby: verwijzing, tekst, van, voor, bij, computer }) {
   const lobby = voorSchrijven(ctx, verwijzing, 'meepraten');
   if (bij !== undefined) zoekSoort(ctx, lobby, bij, 'verdeling');
-  const nogNiet = voor ? eisDeelnemer(ctx, lobby, voor) : null;
-  return { nummer: openVraag(ctx, lobby, { tekst, van, voor: voor ?? null, vraag_nummer: bij ?? null }), nogNiet };
+  const eenComputer = computer !== undefined && naamVan(computer) !== ELKE;
+  const wie = voor ?? (eenComputer ? ctx.email : null);
+  const nogNiet = wie ? eisDeelnemer(ctx, lobby, wie) : null;
+  const gekozen = eenComputer ? zoekComputer(ctx, wie, computer, fout) : null;
+  const erbij = metErbij(gekozen && `voor computer ${gekozen.naam}`);
+  const nummer = openVraag(ctx, lobby, { tekst, van, voor: wie, vraag_nummer: bij ?? null, ...erbij });
+  if (gekozen) richtVraag(ctx, lobby.id, nummer, gekozen.id);
+  return { nummer, nogNiet };
 }
 
 export function antwoord(ctx, { lobby: verwijzing, nummer, tekst: kaal, van, aanname }) {
@@ -671,8 +776,8 @@ export function antwoord(ctx, { lobby: verwijzing, nummer, tekst: kaal, van, aan
   if (aantal.eigen >= 20) fout(`Je hebt al 20 keer geantwoord op #${nummer}.`);
   // Op wie de vraag wacht, kan er altijd nog bij: anders houden anderen hem voorgoed open.
   if (aantal.alle >= 50 && email !== wacht) fout('Deze lobby zit vol.');
-  db.prepare('INSERT INTO antwoorden (lobby_id, vraag_nummer, tekst, van, door, gemaakt_op) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(lobby.id, nummer, tekst, van, email, nu);
+  db.prepare('INSERT INTO antwoorden (lobby_id, vraag_nummer, tekst, van, door, gemaakt_op, computer_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(lobby.id, nummer, tekst, van, email, nu, ctx.computerId);
   // Een antwoord dat zelf een aanname is, sluit niets: er koos nog geen mens.
   const sluit = !aanname && !regel.aanname && (!wacht || wacht === email);
   if (sluit) db.prepare("UPDATE regels SET status = 'beantwoord', gewijzigd_op = ? WHERE lobby_id = ? AND nummer = ?").run(nu, lobby.id, nummer);
@@ -708,8 +813,28 @@ export function sluit(ctx, { lobby: verwijzing }) {
   const lobby = voorSchrijven(ctx, verwijzing, 'eigenaar');
   ctx.db.prepare("UPDATE lobbys SET status = 'gesloten' WHERE id = ?").run(lobby.id);
   trekLinksIn(ctx.db, ctx.nu, lobby.id);
+  trekTerugIn(ctx.db, ctx.nu, lobby.id);
   gebeurtenis(ctx, lobby.id, { soort: 'gesloten' });
   return lobby;
+}
+
+export function heropen(ctx, { lobby: verwijzing } = {}) {
+  const { db, email } = ctx;
+  let lobby;
+  if (verwijzing) lobby = vindLobby(ctx, verwijzing);
+  else {
+    const dicht = mijnLobbys(ctx).filter((l) => l.status === 'gesloten' && l.eigenaar === email);
+    if (dicht.length > 1) fout(`Kies een lobby:\n${opsomming(dicht)}`);
+    lobby = dicht[0] ?? fout('Je hebt geen gesloten lobby.');
+  }
+  eisRol(lobby, 'eigenaar');
+  if (lobby.status === 'open') fout('Deze lobby is al open.');
+  if (db.prepare("SELECT count(*) AS n FROM lobbys WHERE eigenaar = ? AND status = 'open'").get(email).n >= 50) {
+    fout("Je hebt te veel open lobby's. Sluit er eerst een.");
+  }
+  db.prepare("UPDATE lobbys SET status = 'open' WHERE id = ?").run(lobby.id);
+  gebeurtenis(ctx, lobby.id, { soort: 'heropend' });
+  return { ...lobby, status: 'open' };
 }
 
 // Staat werk of een vraag op naam van iemand die er niet is, dan moet je dat zien: anders wacht iedereen op diegene.
@@ -719,7 +844,7 @@ function metPlek({ db }, lobby, regels) {
   const voor = voorWelke(db, lobby.id);
   return regels.map((r) => {
     if (r.stand === 'bezig' && waar.has(r.nummer)) r = { ...r, waar: waar.get(r.nummer) };
-    if (r.stand === 'te doen' && voor.has(r.nummer)) r = { ...r, bedoeld: voor.get(r.nummer) };
+    if ((r.stand === 'te doen' || r.soort === 'vraag') && voor.has(r.nummer)) r = { ...r, bedoeld: voor.get(r.nummer) };
     const naam = r.wie ?? r.voor;
     if (!naam || r.stand === 'klaar' || (r.status && r.status !== 'open')) return r;
     const d = wieIsEr.get(naam);

@@ -1,4 +1,5 @@
 // Binnenkomen met een link: wat werkt, wat niet, en wie je daarna bent. Raden en het log staan in toegang.test.mjs.
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
@@ -44,7 +45,7 @@ test('meedoen met een link: een sleutel, een naam en de lobby', async (t) => {
 
 test('zonder bruikbare naam vraagt de hub erom, en verbruikt niets', async (t) => {
   const { h, lobby, code } = await opzet(t);
-  const vraag = { ok: false, reden: 'naam', tekst: 'Onder welke naam doe je mee?' };
+  const vraag = { ok: false, reden: 'naam', tekst: 'Onder welke naam doe je mee? Alleen je eigen naam, zonder computer of AI.' };
   for (const naam of [undefined, '', '  ', '!!!', 42]) assert.deepEqual(await h.meedoen(code, naam), vraag, String(naam));
   assert.equal(h.hub.sleutels.linkVan(lobby).gebruikt, 0);
   // Een foute link gaat voor.
@@ -57,29 +58,32 @@ test('zonder bruikbare naam vraagt de hub erom, en verbruikt niets', async (t) =
 
 test('een link die niet werkt: verlopen, ingetrokken, vol of gesloten, en de pagina noemt niets', async (t) => {
   const { h, lobby, code } = await opzet(t);
-  const niet = async (welke, reden, status, tekst) => {
+  const niet = async (welke, reden, status, tekst, kop, opPagina = tekst) => {
     assert.deepEqual(await h.meedoen(welke, 'eva'), { ok: false, reden, tekst });
     const pagina = await h.haal(`/u/${welke}`);
     assert.equal(pagina.status, status, reden);
-    assert.ok(pagina.tekst.includes(tekst), reden);
-    assert.match(pagina.tekst, /<h1>Deze link werkt niet<\/h1>/);
-    assert.doesNotMatch(pagina.tekst, /Geheim|4471|Ben\b|ben@|nodigt|claude:/, reden);
+    assert.ok(pagina.tekst.includes(`<h1>${kop}</h1>`), reden);
+    assert.ok(pagina.tekst.includes(`<p>${opPagina}</p>`), reden);
+    assert.doesNotMatch(pagina.tekst, /Geheim|4471|Ben\b|ben@|nodigt|(claude|codex|vscode):\/\//, reden);
   };
-  await niet('AAAA-AAAA', 'onbekend', 404, 'Deze link of code klopt niet. Kopieer hem nog eens helemaal, of vraag om een nieuwe.');
+  await niet('AAAA-AAAA', 'onbekend', 404, 'Deze link of code klopt niet. Kopieer hem nog eens helemaal, of vraag om een nieuwe.', 'Deze link klopt niet');
+  const weg = 'Deze link werkt niet meer';
+  const nieuwe = 'Vraag een nieuwe aan wie je uitnodigde. Dat kost die persoon één klik.';
 
   h.klok.verder(24 * UUR);
-  await niet(code, 'verlopen', 410, 'Deze link is verlopen. Vraag om een nieuwe.');
+  await niet(code, 'verlopen', 410, 'Deze link is verlopen. Vraag om een nieuwe.', weg, nieuwe);
   const ingetrokken = h.hub.sleutels.maakLink({ lobby, door: ben.email });
   h.hub.sleutels.trekLinksIn(lobby);
-  await niet(ingetrokken.code, 'ingetrokken', 410, 'Deze link is niet meer geldig. Vraag om een nieuwe.');
+  await niet(ingetrokken.code, 'ingetrokken', 410, 'Deze link is niet meer geldig. Vraag om een nieuwe.', weg, nieuwe);
 
   const eigen = h.hub.sleutels.maakLink({ wie: 'noor', door: 'beheerder' });
   assert.equal((await h.meedoen(eigen.code)).wie, 'noor');
-  await niet(eigen.code, 'vol', 410, 'Deze link is al gebruikt. Vraag om een nieuwe.');
+  await niet(eigen.code, 'vol', 410, 'Deze link is al gebruikt. Vraag om een nieuwe.', weg);
 
   const open = h.hub.sleutels.maakLink({ lobby, door: ben.email });
   await h.goed(ben, 'sluit', { lobby });
-  await niet(open.code, 'gesloten', 410, 'Deze lobby is gesloten. Vraag degene die je uitnodigde of er een nieuwe is.');
+  await niet(open.code, 'gesloten', 410, 'Deze lobby is gesloten. Vraag degene die je uitnodigde of er een nieuwe is.', 'Deze lobby is gesloten',
+    'Vraag degene die je uitnodigde of er een nieuwe is.');
 });
 
 test('een link is voor tien mensen, ook als ze tegelijk komen', async (t) => {
@@ -211,7 +215,7 @@ test('klaargezet werk komt ook aan als de naam in deze hub al bezet is', async (
   assert.equal((await h.meedoen(h.hub.sleutels.linkVan(lobby).code, 'Ben')).wie, 'ben-2');
 });
 
-test('de uitnodigingspagina: kijken verbruikt niets, geen scripts, alles ge-escaped', async (t) => {
+test('de uitnodigingspagina: kijken verbruikt niets, niets van buiten, alles ge-escaped', async (t) => {
   const h = await startHub(t, DOMEIN);
   const lobby = await h.lobby(ben, { naam: '<script>alert(1)</script> & "co"' });
   const { code } = h.hub.sleutels.linkVan(lobby);
@@ -219,23 +223,33 @@ test('de uitnodigingspagina: kijken verbruikt niets, geen scripts, alles ge-esca
   const pagina = await h.haal(`/u/${code}`);
   assert.equal(pagina.status, 200);
   assert.equal(h.hub.sleutels.linkVan(lobby).gebruikt, 0);
-  assert.doesNotMatch(pagina.tekst, /<script|\bsrc=|<link|<form|ben@|lob_/i);
-  assert.match(pagina.tekst, /<h1>Ben nodigt je uit<\/h1>/);
+  assert.doesNotMatch(pagina.tekst, /\bsrc=|<form|ben@|lob_/i);
+  // Eén eigen script, en alleen dat mag draaien: de hash staat in de koppen.
+  const scripts = [...pagina.tekst.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+  assert.equal(scripts.length, 1);
+  assert.equal(pagina.tekst.match(/<script/gi).length, 1);
+  const hash = createHash('sha256').update(scripts[0][1]).digest('base64');
+  assert.ok(pagina.koppen['content-security-policy'].includes(`script-src 'sha256-${hash}'`));
+  assert.deepEqual(pagina.tekst.match(/<link [^>]*href="[^":]*/g).map((l) => l.split('href="')[1]), ['data']);
+  assert.match(pagina.tekst, /<h1>Je bent uitgenodigd<\/h1>/);
   // De hub haalt haken al uit een naam; wat overblijft, gaat door HTML-escaping.
-  assert.ok(pagina.tekst.includes('Het gaat over: ‹script›alert(1)‹/script› &#38; &#39;co&#39;'));
+  assert.ok(pagina.tekst.includes('Voor de lobby <b>‹script›alert(1)‹/script› &#38; &#39;co&#39;</b>'));
   assert.match(pagina.tekst, /<meta name="robots" content="noindex">/);
-  assert.match(pagina.tekst, />Meedoen in Claude</);
-  assert.ok(pagina.tekst.includes(`<pre tabindex="0">${code}</pre>`));
-  assert.match(pagina.tekst, /Deze link werkt nog 24 uur\./);
+  const app = /<a class="knop vol" data-ai="claude"[^>]*href="claude:\/\/code\/new\?q=/;
+  assert.match(pagina.tekst, app);
+  assert.match(pagina.tekst, /Er is plek voor die van jou\./);
+  assert.ok(pagina.tekst.includes(`<pre>/lobby http://127.0.0.1:4817/u/${code}</pre>`), 'de hele link, want een losse code hoort bij de eigen hub');
+  assert.match(pagina.tekst, /De link werkt <span data-tot="\d+">tot morgen 12:00<\/span>\./);
   assert.match(pagina.koppen['content-security-policy'], /default-src 'none'/);
   assert.equal(pagina.koppen['cache-control'], 'no-store');
   h.klok.verder(23.5 * UUR);
-  assert.match((await h.haal(`/u/${code}`)).tekst, /nog minder dan een uur\./);
+  assert.match((await h.haal(`/u/${code}`)).tekst, />tot vandaag 12:00</);
 
   const eigen = h.hub.sleutels.maakLink({ wie: 'eva@voorbeeld.nl', door: 'beheerder' });
   const eigenPagina = (await h.haal(`/u/${eigen.code}`)).tekst;
   assert.match(eigenPagina, /<h1>Dit is de link van Eva<\/h1>/);
-  assert.match(eigenPagina, />Openen in Claude</);
+  assert.match(eigenPagina, app);
+  assert.match(eigenPagina, /Ga verder met deze link/);
   assert.doesNotMatch(eigenPagina, /eva@|Kies je naam/);
 });
 
@@ -299,7 +313,7 @@ test('een database van versie 3: de lobby blijft, en een persoonlijke link geeft
   const uit = await h.meedoen(link.code);
   assert.deepEqual([uit.wie, uit.host], ['ben@voorbeeld.nl', true]);
   assert.deepEqual((await menu(h, uit.sleutel)).lobbys,
-    [{ id: 'aaaaaaaa', naam: 'Oude lobby', eigenaar: 'ben@voorbeeld.nl', rol: 'eigenaar', uitgenodigd: false, andereChat: false }]);
+    [{ id: 'aaaaaaaa', naam: 'Oude lobby', eigenaar: 'ben@voorbeeld.nl', rol: 'eigenaar', uitgenodigd: false, andereChat: false, mensen: [] }]);
   assert.match(await h.goed(gast(uit.sleutel), 'lees', { lobby: 'aaaaaaaa' }), /het oude doel/);
   assert.match(await h.goed(gast(uit.sleutel), 'nodig_uit', { lobby: 'aaaaaaaa' }), /\/u\//);
 

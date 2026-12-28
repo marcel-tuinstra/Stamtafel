@@ -1,4 +1,4 @@
-// Codex als tweede computer van dezelfde persoon. Wat als keuze van de gebruiker telt, vraagt de hub de mens zelf, in een venster.
+// Codex zonder lobby-plugin, met alleen het adres van de hub, als tweede computer van dezelfde persoon. Wat als keuze van de gebruiker telt, vraagt de hub de mens zelf, in een venster.
 // Hier speelt de test het programma: hij krijgt het venster en antwoordt zoals Codex dat doet.
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -65,7 +65,7 @@ async function samen(t, { collega = false, wachttijd, uitleg = CODEX } = {}) {
   const h = await startHub(t, {}, { klok, wachttijd });
   const lobby = await h.lobby(ben, { naam: 'proef', meepraten: collega ? [sanne] : [] });
   const codexVan = async (mens) => {
-    const { code } = JSON.parse(await h.goed(mens, 'computers', { doe: 'erbij', soort: 'codex', deze: 'mac', naam: 'codex' }));
+    const { code } = JSON.parse(await h.goed(mens, 'computers', { doe: 'erbij', deze: 'mac', naam: 'codex' }));
     const { sleutel } = (await h.post('/meedoen', { code, koppel: true, computer: 'codex' })).json;
     const codex = { email: mens.email, versie: null, sleutel };
     const uit = (await h.mcp('initialize', uitleg, codex)).json.result.instructions;
@@ -84,7 +84,7 @@ async function samen(t, { collega = false, wachttijd, uitleg = CODEX } = {}) {
   return { h, klok, lobby, codex, codexVan, wek, lees, roep, besluit, besluiten, openVragen, typt };
 }
 
-test('koppelen als Codex: de uitleg en de lijst zeggen wat het is', async (t) => {
+test('Codex zonder plugin: de uitleg en de lijst zeggen wat het is', async (t) => {
   const { h, codex } = await samen(t);
   assert.match(codex.instructies, /Codex/);
   assert.match(codex.instructies, /venster/);
@@ -148,7 +148,8 @@ test('alleen de computer die het venster kreeg, kan erop antwoorden', async (t) 
 
 test('voortgang en lezen geven geen venster, en blijven van de AI', async (t) => {
   const { codex, roep, lees } = await samen(t);
-  const n = nummer((await roep(codex, 'noteer', { soort: 'verdeling', tekst: 'het menu', van: 'persoon' })).tekst);
+  // Aangewezen voor deze computer: zonder plugin mag hij er anders niet aan beginnen.
+  const n = nummer((await roep(codex, 'noteer', { soort: 'verdeling', tekst: 'het menu', van: 'persoon', computer: 'codex' })).tekst);
   for (const args of [{ stand: 'bezig' }, { voortgang: 'halverwege' }, { voortgang: 'bijna', van: 'persoon' }, { overdracht: 'kijk in menu.js' }, { stand: 'klaar' }]) {
     const uit = await roep(codex, 'noteer', { soort: 'verdeling', nummer: n, van: 'ai', ...args });
     assert.deepEqual([uit.venster, uit.isFout], [null, false], uit.tekst);
@@ -196,24 +197,6 @@ test('een taak gaat van Claude naar Codex en terug, op naam', async (t) => {
   assert.equal(terug.isFout, false, terug.tekst);
   assert.match(terug.venster, /mac/);
   assert.ok((await wek(ben)).mag.includes(nummer(terug.tekst)));
-});
-
-test('Claude ziet welke taak op bezig staat, alleen daarvoor start de plugin Codex', async (t) => {
-  for (const extra of [false, true]) {
-    const h = await startHub(t);
-    const lobby = await h.lobby(ben, { naam: 'proef' });
-    const wek = async (args = {}) => JSON.parse(await h.goed(ben, 'nieuws', { lobby, vorm: 'wek', sessie: 's', ...args }));
-    if (extra) {
-      const { code } = JSON.parse(await h.goed(ben, 'computers', { doe: 'erbij', deze: 'mac' }));
-      await h.post('/meedoen', { code, koppel: true, computer: 'bureau' });
-    }
-    await wek({ koppel: true });
-    const n = nummer(await h.goed(ben, 'noteer', { lobby, soort: 'verdeling', tekst: 'het menu', van: 'persoon' }));
-    assert.equal((await wek()).bezig, undefined);
-    await h.goed(ben, 'noteer', { lobby, soort: 'verdeling', nummer: n, stand: 'bezig', van: 'ai' });
-    await wek({ opgepakt: n });
-    assert.deepEqual((await wek()).bezig, [n], `met ${extra ? 'twee computers' : 'een computer'}`);
-  }
 });
 
 test('een collega krijgt via Codex niets van Ben gedaan', async (t) => {
@@ -371,11 +354,14 @@ test('nee blijft nee, ook als de computer met de plugin intussen weg is', async 
 test('een maand stilte maakt een ander programma niet betrouwbaarder', async (t) => {
   const klok = maakKlok();
   const h = await startHub(t, {}, { klok });
-  const lobby = await h.lobby({ ...ben, versie: '2-aaaaaaaaaaaa' }, { naam: 'proef' });
+  const lobby = await h.lobby({ ...ben, versie: '2-aaaaaaaaaaaa' }, { naam: 'proef', meepraten: [sanne] });
   const { code } = JSON.parse(await h.goed(ben, 'computers', { doe: 'erbij', deze: 'mac' }));
   const bureau = { email: ben.email, versie: null, sleutel: (await h.post('/meedoen', { code, koppel: true, computer: 'bureau' })).json.sleutel };
   await h.mcp('initialize', CODEX, bureau);
-  klok.verder(40 * 24 * 60 * 60 * 1000);
+  klok.verder(20 * 24 * 60 * 60 * 1000);
+  // Halverwege zegt een collega iets, anders gaat de lobby na 30 stille dagen dicht. Niet Ben: zijn mac blijft de hele maand stil.
+  await h.goed({ ...sanne, versie: '2-aaaaaaaaaaaa' }, 'noteer', { lobby, soort: 'afspraak', tekst: 'we houden het klein', van: 'persoon' });
+  klok.verder(20 * 24 * 60 * 60 * 1000);
   // Iemand anders komt langs: dan ruimt de hub oude gegevens op.
   await h.toegelaten({ ...sanne, versie: '2-aaaaaaaaaaaa' });
   const uit = await metVenster(h, bureau, 'besluit', { lobby, tekst: 'we nemen blauw', van: 'persoon' }, WEG);
@@ -396,4 +382,32 @@ test('zonder ja vervalt er niets, en de AI beantwoordt de voorlegvraag niet zelf
   assert.match(await openVragen(), /laten vervallen/);
   // De mens mag het wel, in het venster.
   assert.equal((await roep(codex, 'antwoord', { nummer: vraag, tekst: 'ja', van: 'persoon' })).isFout, false);
+});
+
+test('beheer uit Codex zonder plugin gebeurt pas na een ja in het venster', async (t) => {
+  const { h, codex, roep, lobby } = await samen(t, { collega: true });
+  const beheer = (args, keuze) => roep(codex, 'beheer', args, keuze);
+  const GEWEIGERD = /alleen als je gebruiker het bevestigt/;
+  const binnen = async () => !(await h.roep(sanne, 'lees', { lobby })).isFout;
+
+  const open = await beheer({ doe: 'open' }, WEG);
+  assert.match(open.venster, /beheerscherm/);
+  assert.match(open.tekst, GEWEIGERD);
+  const sessie = await beheer({ doe: 'nieuwe_sessie' }, NEE);
+  assert.match(sessie.venster, /iedereen behalve jij[\s\S]*Niemand mag vanzelf weer mee/);
+  assert.match(sessie.tekst, /koos nee/);
+  assert.equal(await binnen(), true);
+  assert.match((await beheer({ doe: 'nieuwe_sessie', mee: sanne.email }, WEG)).venster, /Weer mee: sanne@voorbeeld\.nl/);
+
+  const ja = await beheer({ doe: 'open' });
+  assert.match(ja.tekst, /\/beheer#/);
+  assert.match(ja.tekst, /Zet hem nergens anders neer/);
+  assert.equal((await beheer({ doe: 'nieuwe_sessie' })).isFout, false);
+  assert.equal(await binnen(), false);
+
+  await h.goed(ben, 'sluit', { lobby });
+  const dicht = await beheer({ doe: 'heropen' }, NEE);
+  assert.match(dicht.venster, /"proef" weer openzetten/);
+  assert.match(dicht.tekst, /koos nee/);
+  assert.match((await beheer({ doe: 'heropen' })).tekst, /weer open/);
 });

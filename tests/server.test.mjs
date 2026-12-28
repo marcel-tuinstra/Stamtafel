@@ -77,7 +77,7 @@ test('geweigerde toegang geeft nooit 401 of 403 op /mcp', async (t) => {
     assert.equal(init.koppen['mcp-session-id'], undefined);
     const lijst = await h.mcp('tools/list', {});
     assert.equal(lijst.status, 200);
-    assert.equal(lijst.json.result.tools.length, 10);
+    assert.equal(lijst.json.result.tools.length, 11);
     const roep = await h.mcp('tools/call', { name: 'lees', arguments: {} });
     assert.equal(roep.status, 200);
     assert.equal(roep.json.result.isError, true);
@@ -135,9 +135,14 @@ test('statuspagina: alleen cijfers, geen namen, adressen, codes of sleutels', as
   await h.probeer(zoutje('eva', { sleutel: `lob_${'z'.repeat(32)}` }));
 
   const cijfers = await h.status();
+  // Alleen Sanne deed iets: Ben vroeg alleen het menu op. Twee lobby's, want de testhulp maakt er een om elkaar te leren kennen.
+  const een = { Claude: 1, ChatGPT: 0, Anders: 0 };
+  const uren = Array.from({ length: 24 }, (_, uur) => (uur === 12 ? een : { Claude: 0, ChatGPT: 0, Anders: 0 }));
   assert.deepEqual(cijfers, {
     verbonden: 2, lobbysOpen: 1, vragenOpen: 2, anderePlugin: 0, geweigerdVandaag: 1,
     starten: 'Alleen met een e-mailadres van een vast domein', netwerk: 'Alleen eigen netwerk', verbinding: 'Niet versleuteld (http)',
+    actiefNu: een, uren, uur: 12, aisVandaag: 1, drukste: { aantal: 1, uur: 12 }, onlineSinds: h.klok(),
+    totaal: { ais: 1, urenSamen: 0, klussenKlaar: 0, foutGeweerd: 1, lobbys: 2 },
   });
 
   const pagina = await h.haal('/');
@@ -152,7 +157,9 @@ test('statuspagina: alleen cijfers, geen namen, adressen, codes of sleutels', as
     assert.equal(r.koppen['x-content-type-options'], 'nosniff');
     assert.equal(r.koppen['cache-control'], 'no-store');
   }
-  assert.doesNotMatch(pagina.tekst, /<script|\bsrc=|<link|<form/i);
+  // Eén eigen script (de hash staat in de koppen, zie uitnodigen.test.mjs) en verder niets van buiten.
+  assert.equal(pagina.tekst.match(/<script/gi).length, 1);
+  assert.doesNotMatch(pagina.tekst, /\bsrc=|<link(?! rel="icon" href="data:)|<form/i);
   assert.match(pagina.koppen['content-security-policy'], /default-src 'none'/);
   assert.match(pagina.tekst, /claude:\/\/code\/new\?q=/);
   assert.doesNotMatch(pagina.tekst, /lob_|\/u\//);

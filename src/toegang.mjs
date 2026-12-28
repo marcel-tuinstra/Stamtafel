@@ -3,6 +3,12 @@ import { createHash } from 'node:crypto';
 import { ipSleutel, klantIp, maakIpLijst, normaalIp, THUISREEKSEN } from './netwerk.mjs';
 
 const KWARTIER = 15 * 60 * 1000;
+const UUR = 60 * 60 * 1000;
+// Over alle adressen samen: meer verschillende foute waarden in een kwartier, dan neemt de hub even geen codes aan.
+const TE_DRUK = 500;
+// Zoveel van één adres tellen daarbij mee: per kwartier. Voor het seintje aan de host (zie opslag.mjs) ook zoveel per dag.
+// Zo kan één buitenstaander niet de hele hub dichtzetten of elke nieuwkomer verdacht maken.
+const PER_ADRES = 10;
 
 export const startTekst = ({ domeinen }) => (domeinen.length ? 'Alleen met een e-mailadres van een vast domein' : 'Iedereen die hier kan komen');
 
@@ -31,6 +37,8 @@ export function maakToegang({ instellingen, db, sleutels, klok, log }) {
   const fouten = new Map();
   const perAdres = new Map();
   let proxyGemeld = false;
+  let samen = { sinds: -Infinity, begin: -Infinity, gezien: new Set() };
+  const perDag = new Map();
 
   function venster(teller) {
     const sleutel = ipSleutel(teller);
@@ -42,6 +50,21 @@ export function maakToegang({ instellingen, db, sleutels, klok, log }) {
     return v;
   }
 
+  // Een sleutel die hier ooit gold, is geen raden. Een oude computer blijft hem proberen, en dat mag de teller niet opblazen.
+  const gold = (waarde) => Boolean(db.prepare(`SELECT 1 FROM sleutels WHERE hash = :hash AND ingetrokken_op IS NOT NULL
+    UNION ALL SELECT 1 FROM oude_sleutels WHERE hash = :hash`).get({ hash: createHash('sha256').update(waarde).digest() }));
+
+  const druk = () => klok() - samen.sinds < KWARTIER;
+
+  // Loopt het raden door in het volgende kwartier, dan blijft begin staan: een rader maakt anders even eerder sleutels.
+  function volgendKwartier() {
+    const door = samen.gezien.size > TE_DRUK && klok() - samen.sinds < 2 * KWARTIER;
+    samen = { sinds: klok(), begin: door ? samen.begin : klok(), gezien: new Set() };
+  }
+
+  const telUur = (tabel) => db.prepare(`INSERT INTO ${tabel} (uur, aantal) VALUES (?, 1) ON CONFLICT (uur) DO UPDATE SET aantal = aantal + 1`)
+    .run(Math.floor(klok() / UUR));
+
   // Elke foute code of sleutel telt één keer, hoe vaak hij ook terugkomt.
   function telFout({ teller }, waarde) {
     let v = venster(teller);
@@ -49,8 +72,23 @@ export function maakToegang({ instellingen, db, sleutels, klok, log }) {
       v = { sinds: klok(), gezien: new Set() };
       bewaar(fouten, ipSleutel(teller), v, 10_000);
     }
-    v.gezien.add(vingerafdruk(waarde));
+    const afdruk = vingerafdruk(waarde);
+    const nieuw = !v.gezien.has(afdruk);
+    if (nieuw && v.gezien.size >= PER_ADRES) return;
+    v.gezien.add(afdruk);
+    if (!druk()) volgendKwartier();
+    if (samen.gezien.size <= TE_DRUK) samen.gezien.add(afdruk);
+    if (!nieuw || gold(waarde)) return;
+    telUur('foute_pogingen');
+    const vandaag = `${dagVan(klok())} ${ipSleutel(teller)}`;
+    const eerder = perDag.get(vandaag) ?? 0;
+    if (eerder >= PER_ADRES) return;
+    bewaar(perDag, vandaag, eerder + 1, 10_000);
+    telUur('raad_pogingen');
   }
+
+  // Een sleutel haal je op /host zo op. Daarom telt bij drukte alleen een sleutel van vóór het raden.
+  const hadAl = ({ id }) => db.prepare('SELECT gemaakt_op FROM sleutels WHERE id = ?').get(id).gemaakt_op < samen.begin;
 
   const teksten = {
     proxy: `Deze hub werkt alleen via ${adres}.`,
@@ -86,7 +124,9 @@ export function maakToegang({ instellingen, db, sleutels, klok, log }) {
     },
 
     // Na 10 foute codes of sleutels in een kwartier neemt de hub van dit adres geen code meer aan.
-    geraden: ({ teller }) => (venster(teller)?.gezien.size ?? 0) >= 10,
+    geraden: ({ teller }) => (venster(teller)?.gezien.size ?? 0) >= PER_ADRES,
+    // Geldt voor wie een code probeert zonder sleutel die er al was, tot het kwartier om is. houder: wie de sleutel geeft.
+    teDruk: (houder) => druk() && samen.gezien.size > TE_DRUK && !(houder && hadAl(houder)),
     telFout,
 
     weigertekst: (reden) => teksten[reden],

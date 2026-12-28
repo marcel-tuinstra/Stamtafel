@@ -21,19 +21,57 @@ export const WIJZIGINGEN = [
   { nr: 4, wat: [
     'Codex koppelen en loskoppelen staat als eigen regel in het menu van /lobby.',
   ] },
+  { nr: 5, wat: [
+    'Een tussenversie. Wat erin kwam, is in de volgende versie weer weg.',
+  ] },
+  { nr: 6, wat: [
+    'De rem is weg. De lobby houdt niets meer tegen als de gebruiker er niet bij is, ook niet pushen of een pagina bijwerken.',
+    'Wat de gebruiker op een van zijn computers zegt, in Claude of in Codex, geldt op allemaal.',
+    'Alleen de toestemmingsvragen van Claude Code zelf gelden nog. Het vaste ja op pushen is daarom ook weg.',
+  ] },
+  { nr: 7, wat: [
+    'Een vraag kan voor één bepaalde computer bedoeld zijn, ook als een collega hem stelt.',
+  ] },
+  { nr: 8, wat: [
+    'Codex (in de ChatGPT-app) doet nu zelf mee in de lobby, met een eigen lobby-plugin. Claude komt daar niet meer aan te pas: niet bij installeren, niet bij koppelen en niet bij wakker maken.',
+    'Installeren gaat met de tekst op de pagina van de hub, onder "In ChatGPT (Codex)".',
+    'Claude start Codex niet meer en koppelt hem niet meer. Die keuzes in /lobby zijn weg.',
+  ] },
+  { nr: 9, wat: [
+    'In Codex begint de lobby pas in een nieuwe chat na het installeren. In de oude chat kon Codex zich half aanmelden: wel in de lijst, maar nooit wakker. Dat kan nu niet meer.',
+  ] },
+  { nr: 10, wat: [
+    'Elke computer krijgt vanzelf een eigen naam in de lobby: de naam van de gebruiker, dan het systeem en de AI, zoals ben-windows-claude.',
+    'Geef als naam alleen je eigen naam op. De rest komt er vanzelf achter.',
+    'Een vraag of taak kan ook aan zo\'n naam gericht worden. Dan is hij voor die ene computer.',
+  ] },
+  { nr: 11, wat: [
+    'Wie de lobby startte, ziet in het menu "Beheren": het beheerscherm openen, een nieuwe sessie starten of de lobby sluiten.',
+    'Bij een nieuwe sessie gaat iedereen eruit en werken de oude links niet meer. Afspraken, vragen en taken blijven. Wie terug mag, krijgt een eigen link.',
+    'Een gesloten lobby kan weer open: vraag het je AI.',
+    'Het menu is anders ingedeeld: stoppen, wisselen en bijwerken staan nu bij elkaar.',
+  ] },
 ];
 export const NR = WIJZIGINGEN.at(-1).nr;
+// Sinds deze uitgave houdt de plugin de beheerlink bij de AI weg en vraagt hij eerst om een ja.
+const BEHEER_SINDS = 11;
 
 const UUR = 60 * 60 * 1000;
 const DAG = 24 * UUR;
-const VERSIE = /^(\d{1,6})-[0-9a-f]{12}$/;
+// De plugin voor Codex heeft een eigen versie, met codex- ervoor. Vergelijk hem dus met die van Codex, niet met die van Claude.
+const VERSIE = /^(codex-)?(\d{1,6})-[0-9a-f]{12}$/;
 // Van een andere hub, of uit een map: daar gaat deze hub niet over.
 const LOS = 'los';
 
 // De kop van de plugin. Geen kop: een plugin van voordat er versies waren.
 export const leesVersie = (kop) => (kop === undefined ? '' : VERSIE.test(kop) ? kop : LOS);
 
-const nrVan = (versie) => Number(VERSIE.exec(versie)?.[1] ?? 0);
+const nrVan = (versie) => Number(VERSIE.exec(versie)?.[2] ?? 0);
+export const vanCodex = (versie) => String(versie).startsWith('codex-');
+// Een oudere plugin keurt een nieuwe tool vanzelf goed. Uit een map of van een andere hub is het nummer niet te zien:
+// dan zegt het veld apart dat hij nieuw genoeg is. Zonder versie is het geen plugin van ons.
+export const oudVoorBeheer = (versie, apart) => (versie === LOS ? !apart : versie !== '' && nrVan(versie) < BEHEER_SINDS);
+export const heeftCodexPlugin = ({ db }, computerId) => vanCodex(db.prepare('SELECT versie FROM plugins WHERE computer_id = ?').get(computerId)?.versie);
 
 // Een chat die nog open staat, werkt door met de vorige versie. Is de computer net nog bij gezien, dan telt die oude chat niet.
 export function noteerVersie(db, computerId, { hier, hub }, nu) {
@@ -45,15 +83,16 @@ export function noteerVersie(db, computerId, { hier, hub }, nu) {
 }
 
 // Zonder versie is het een oudere plugin, of een ander programma. Alleen een plugin meldde ooit een chat aan (zie heeftPlugin in computers.mjs).
-const IS_PLUGIN = "(p.versie <> '' OR EXISTS (SELECT 1 FROM wekplekken w WHERE w.computer_id = p.computer_id))";
+// Een gekoppelde Codex heeft ook een wekplek, maar geen plugin.
+const IS_PLUGIN = "(p.versie <> '' OR (EXISTS (SELECT 1 FROM wekplekken w WHERE w.computer_id = p.computer_id) AND NOT EXISTS (SELECT 1 FROM programmas g WHERE g.computer_id = p.computer_id)))";
 
-// Hoeveel computers gebruiken een andere versie dan deze hub uitdeelt?
-export const aantalAnders = (db, versie, nu) => db.prepare(`SELECT count(*) AS n FROM plugins p JOIN sleutels s ON s.id = p.computer_id AND s.ingetrokken_op IS NULL
-  WHERE p.versie NOT IN (?, ?) AND p.op >= ? AND ${IS_PLUGIN}`).get(versie, LOS, nu - 30 * DAG).n;
+// Hoeveel computers gebruiken een andere versie dan deze hub uitdeelt? versies: die van Claude en die van Codex.
+export const aantalAnders = (db, { claude, codex }, nu) => db.prepare(`SELECT count(*) AS n FROM plugins p JOIN sleutels s ON s.id = p.computer_id AND s.ingetrokken_op IS NULL
+  WHERE p.versie NOT IN (?, ?, ?) AND p.op >= ? AND ${IS_PLUGIN}`).get(claude, codex, LOS, nu - 30 * DAG).n;
 
 export const isAnders = ({ db, plugin }, computerId) => {
   const versie = db.prepare(`SELECT versie FROM plugins p WHERE computer_id = ? AND ${IS_PLUGIN}`).get(computerId)?.versie;
-  return Boolean(plugin) && versie !== undefined && versie !== LOS && versie !== plugin.hub;
+  return Boolean(plugin) && versie !== undefined && versie !== LOS && versie !== (vanCodex(versie) ? plugin.codex : plugin.claude);
 };
 
 function verschil(hier, hub) {
@@ -93,6 +132,7 @@ export function meldUitgave({ db, computerId, plugin }, sessie, magNu) {
     ...verschil(hier, hub),
     'Vertel het je gebruiker kort in je eigen woorden, na het antwoord op zijn vraag. Haast is er niet: alles werkt nu ook. Dit hoor je maar één keer.',
     ...(hier ? [] : [ZELF]),
+    ...(vanCodex(hier) ? ['Vraagt je gebruiker om bij te werken, gebruik dan de tool lobby met doe "bijwerken".'] : []),
   ].join('\n');
 }
 

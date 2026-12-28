@@ -2,6 +2,8 @@
 import { randomBytes } from 'node:crypto';
 import { computersVan } from './computers.mjs';
 import { leesTot, onthoudPost, post, stilUitleg } from './dicht.mjs';
+import { kijker, ZICHTBAAR } from './opslag.mjs';
+import { maakNamen } from './plek.mjs';
 
 const MINUUT = 60 * 1000;
 const DAG = 24 * 60 * MINUUT;
@@ -71,7 +73,10 @@ export function jijBent(ctx) {
   const computers = computersVan(ctx);
   const deze = computers.find((c) => c.id === ctx.computerId);
   const andere = computers.filter((c) => c !== deze).map((c) => c.naam);
-  return `Jij bent ${ctx.email}.${deze && andere.length ? ` Dit is computer ${deze.naam}. Je gebruiker heeft ook: ${andere.join(', ')}.` : ''}`;
+  const ook = andere.length ? ` Je gebruiker heeft ook: ${andere.join(', ')}.` : '';
+  const ik = maakNamen(ctx.db).wie(ctx.email, ctx.computerId);
+  if (ik !== ctx.email) return `Jij bent ${ik}, een AI van ${ctx.email}.${ook}`;
+  return `Jij bent ${ctx.email}.${deze && andere.length ? ` Dit is computer ${deze.naam}.${ook}` : ''}`;
 }
 
 export const standRegels = (ctx) => [jijBent(ctx), ...overzicht(ctx.db, ctx.email)];
@@ -87,14 +92,32 @@ function bijLijst(wie, lijst) {
   return lijst.some((r) => !r.wie) ? ' (zonder adres van je lijst)' : '';
 }
 
+// Voor wie is dit bericht? Een vraag voor één computer van een ander toont die als plek achter de naam, en dan hoeft hij
+// niet nog eens achteraan. Wat er bewaard is, blijft zoals het was.
+// Een taak kan later naar een andere computer gaan. Een taakbericht toont daarom de persoon, met de tekst van toen.
+function bedoeld(g, email, namen, lobbyId) {
+  if (!g.voor_email) return { voor: '', tekst: g.tekst };
+  if (g.voor_email === email) return { voor: ', voor jou', tekst: g.tekst };
+  // Bij een antwoord is g.nummer dat van de vraag, dus alleen de vraag zelf.
+  const naam = namen.wie(g.voor_email, g.soort === 'vraag' ? namen.doel(lobbyId, g.nummer) : undefined);
+  // De computer kan intussen anders heten dan in de bewaarde tekst.
+  return { voor: `, voor ${naam}`, tekst: naam === g.voor_email ? g.tekst : g.tekst.replace(/ \| voor computer [^ |]+$/, '') };
+}
+
 // Eén bericht, zonder de naam van de lobby. Wat de hub zegt, staat vóór de vrije tekst.
-function berichtTekst(g, email, lijst = []) {
-  if (g.soort === 'computer') return `${g.door} doet nu ook mee op ${g.tekst}`;
-  if (g.soort === 'meedoen') return `meedoen door ${g.door}${bijLijst(g.door, lijst)}`;
+function berichtTekst(g, email, lijst, namen, lobbyId) {
+  const door = namen.wie(g.door, g.computer_id);
+  if (g.soort === 'computer') return door === g.door ? `${g.door} doet nu ook mee op ${g.tekst}` : `${door} doet nu ook mee`;
+  if (g.soort === 'meedoen') return `meedoen door ${door}${bijLijst(g.door, lijst)}`;
   if (g.soort === 'naam') return `${g.door} heette eerst ${g.tekst}`;
-  if (g.soort === 'gesloten') return `gesloten door ${g.door}`;
-  const voor = g.voor_email ? `, voor ${g.voor_email === email ? 'jou' : g.voor_email}` : '';
-  return `${g.soort} #${g.nummer} van ${g.door} (${g.van})${g.computer ? ` op ${g.computer}` : ''}${voor}${g.via ? `, na nieuws van ${g.via}` : ''}${g.ingekort ? ' [ingekort]' : ''}: ${g.tekst}`;
+  // Van de hub zelf: alleen de feiten. De AI vertelt het in eigen woorden.
+  if (g.soort === 'verdacht' || g.soort === 'stil') return `van de lobby zelf, alleen voor de host: ${g.tekst}`;
+  if (g.soort === 'sessie') return `nieuwe sessie gestart door ${door}: wie niet is teruggehaald, doet niet meer mee`;
+  if (g.soort === 'heropend') return `weer geopend door ${door}`;
+  if (g.soort === 'gesloten') return g.tekst === 'stil' ? 'de lobby is dicht gegaan: 30 dagen gebeurde er niets' : `gesloten door ${door}`;
+  const los = namen.los(g.door, g.computer_id);
+  const { voor, tekst } = bedoeld(g, email, namen, lobbyId);
+  return `${g.soort} #${g.nummer} van ${door} (${g.van})${los ? ` op ${los}` : ''}${voor}${g.via ? `, na nieuws van ${g.via}` : ''}${g.ingekort ? ' [ingekort]' : ''}: ${tekst}`;
 }
 
 function rangVan(g, email) {
@@ -102,10 +125,8 @@ function rangVan(g, email) {
   return g.voor_email === email ? RANG.voorJou : RANG.gewoon;
 }
 
-// Van welke computer het kwam, en van wie die AI net iets las: dan kan het van diegene komen.
-// Dat laatste alleen bij wie meer computers heeft.
-const HERKOMST = `(SELECT c.naam FROM computers c WHERE c.id = g.computer_id) AS computer,
-  CASE WHEN (SELECT count(*) FROM sleutels s WHERE s.wie = g.door AND s.ingetrokken_op IS NULL) > 1
+// Van wie de AI net iets las: dan kan het van diegene komen. Alleen bij wie meer computers heeft.
+const HERKOMST = `CASE WHEN (SELECT count(*) FROM sleutels s WHERE s.wie = g.door AND s.ingetrokken_op IS NULL) > 1
     THEN (SELECT group_concat(v.wie, ', ') FROM via v WHERE v.gebeurtenis_id = g.id) END AS via`;
 
 // Van een dichte taak alleen dat er iets is, en van wie (zie dicht.mjs). Ook als een eigen computer hem bijwerkte: dan staat dezelfde tekst erin.
@@ -113,19 +134,20 @@ const sluitAf = (g, { dicht, uitleg }) => (g.soort === 'verdeling' && dicht.has(
 
 function berichtenSinds({ db, email, computerId }, lobby, sinds, taken) {
   const lijst = lijstBij(db, lobby, email);
-  return db.prepare(`SELECT id AS volg, soort, nummer, tekst, van, door, voor_email, ingekort, ${HERKOMST} FROM gebeurtenissen g
-    WHERE lobby_id = :lobby AND id > :sinds AND NOT (door = :email AND computer_id = :computer) ORDER BY id`)
-    .all({ lobby: lobby.id, sinds, email, computer: computerId }).map((g) => alsItem(sluitAf(g, taken), lobby, email, lijst));
+  const namen = maakNamen(db);
+  return db.prepare(`SELECT id AS volg, soort, nummer, tekst, van, door, computer_id, voor_email, ingekort, ${HERKOMST} FROM gebeurtenissen g
+    WHERE lobby_id = :lobby AND id > :sinds AND NOT (door = :email AND computer_id = :computer) AND ${ZICHTBAAR('g')} ORDER BY id`)
+    .all({ lobby: lobby.id, sinds, email, computer: computerId, kijker: kijker(lobby) }).map((g) => alsItem(sluitAf(g, taken), lobby, email, lijst, namen));
 }
 
-function alsItem(g, lobby, email, lijst) {
+function alsItem(g, lobby, email, lijst, namen) {
   return {
     rang: rangVan(g, email), volg: g.volg, bericht: true, taak: g.soort === 'verdeling' && g.nummer, ingekort: g.ingekort === 1, vraag: g.soort === 'vraag' && g.voor_email === email && g.nummer,
-    tekst: `"${lobby.naam}" (${lobby.id}): ${berichtTekst(g, email, lijst)}`,
+    tekst: `"${lobby.naam}" (${lobby.id}): ${berichtTekst(g, email, lijst, namen, lobby.id)}`,
   };
 }
 
-const bericht = ({ db }, id) => db.prepare(`SELECT id AS volg, soort, nummer, tekst, van, door, voor_email, ingekort, ${HERKOMST}
+const bericht = ({ db }, id) => db.prepare(`SELECT id AS volg, soort, nummer, tekst, van, door, computer_id, voor_email, ingekort, ${HERKOMST}
   FROM gebeurtenissen g WHERE id = ?`).get(id);
 
 function heleTaak(ctx, lobby, n) {
@@ -136,19 +158,22 @@ function heleTaak(ctx, lobby, n) {
 // Een vraag voor iemand met meer computers komt op één daarvan (zie vragenHier in wekken.mjs). Ook als deze chat al verder las.
 function metVragen(ctx, lobby, items, vragen) {
   const lijst = lijstBij(ctx.db, lobby, ctx.email);
-  return [...items.filter((i) => !i.vraag), ...vragen.map((id) => alsItem(bericht(ctx, id), lobby, ctx.email, lijst))].sort((a, b) => a.volg - b.volg);
+  const namen = maakNamen(ctx.db);
+  return [...items.filter((i) => !i.vraag), ...vragen.map((id) => alsItem(bericht(ctx, id), lobby, ctx.email, lijst, namen))].sort((a, b) => a.volg - b.volg);
 }
 
 const INGEKORT = '[ingekort]: lees met nummer geeft de hele tekst zoals die nu is.';
 
 // Alle berichten van één lobby vanaf een volgnummer, ook je eigen. Zo is terug te lezen wat niet in het nieuws paste.
 export function berichtenVanaf({ db, email }, lobby, vanaf, taken = { dicht: new Set() }, zag = () => {}) {
-  const rijen = db.prepare(`SELECT *, ${HERKOMST} FROM gebeurtenissen g WHERE lobby_id = ? ORDER BY id LIMIT -1 OFFSET ?`).all(lobby.id, vanaf - 1).map((g) => sluitAf(g, taken));
+  const rijen = db.prepare(`SELECT *, ${HERKOMST} FROM gebeurtenissen g WHERE lobby_id = :lobby AND ${ZICHTBAAR('g')} ORDER BY id LIMIT -1 OFFSET :over`)
+    .all({ lobby: lobby.id, kijker: kijker(lobby), over: vanaf - 1 }).map((g) => sluitAf(g, taken));
   const lijst = lijstBij(db, lobby, email);
+  const namen = maakNamen(db);
   const getoond = [];
   let tekens = 0;
   for (const g of rijen) {
-    const tekst = `[${vanaf + getoond.length}] ${berichtTekst(g, email, lijst)}`;
+    const tekst = `[${vanaf + getoond.length}] ${berichtTekst(g, email, lijst, namen, lobby.id)}`;
     if (getoond.length >= MAX_BERICHTEN || tekens + tekst.length > MAX_TEKENS) break;
     tekens += tekst.length;
     getoond.push(tekst);
@@ -191,7 +216,7 @@ function restRegel(db, lobby, rest) {
   const berichten = rest.filter((item) => item.bericht);
   if (!berichten.length) return [];
   const eerste = Math.min(...berichten.map((item) => item.volg));
-  const { n } = db.prepare('SELECT count(*) AS n FROM gebeurtenissen WHERE lobby_id = ? AND id <= ?').get(lobby.id, eerste);
+  const n = volgnummer(db, lobby, eerste);
   return [`En nog ${berichten.length} ${berichten.length === 1 ? 'bericht' : 'berichten'}. Lees ze met lees: lobby ${lobby.id} vanaf ${n}.`];
 }
 
@@ -213,10 +238,11 @@ export function nieuwsTussendoor(ctx, lobby, sessie, bericht = false, vragen = n
 }
 
 // Naar buiten gaat het nummer binnen de lobby. Het echte nummer telt de hele hub, en verraadt hoe druk het bij anderen is.
-export const volgnummer = (db, lobby, id) =>
-  db.prepare('SELECT count(*) AS n FROM gebeurtenissen WHERE lobby_id = ? AND id <= ?').get(lobby.id, id).n;
-export const idVan = (db, lobby, nummer) =>
-  db.prepare('SELECT max(id) AS id FROM (SELECT id FROM gebeurtenissen WHERE lobby_id = ? ORDER BY id LIMIT ?)').get(lobby.id, nummer).id ?? 0;
+// Wat alleen voor de host is, telt voor een ander niet mee: anders ziet hij aan de nummers dat er iets is.
+export const volgnummer = (db, lobby, id) => db.prepare(`SELECT count(*) AS n FROM gebeurtenissen g WHERE lobby_id = :lobby AND id <= :id AND ${ZICHTBAAR('g')}`)
+  .get({ lobby: lobby.id, id, kijker: kijker(lobby) }).n;
+export const idVan = (db, lobby, nummer) => db.prepare(`SELECT max(id) AS id FROM (SELECT id FROM gebeurtenissen g
+  WHERE lobby_id = :lobby AND ${ZICHTBAAR('g')} ORDER BY id LIMIT :nummer)`).get({ lobby: lobby.id, nummer, kijker: kijker(lobby) }).id ?? 0;
 
 const moetHerinneren = ({ db, nu, email }, lobby, vorige) =>
   heeftWerk(db, email, lobby.id) && (!vorige?.herinnerd_op || nu - vorige.herinnerd_op >= 60 * MINUUT);
@@ -262,7 +288,8 @@ function haal(ctx, lobby, id, { herinneren, vragen, alleen = false }) {
   const taken = post(ctx, lobby, alleen);
   const nieuwe = tot === null ? [] : berichtenSinds(ctx, lobby, tot, taken);
   const lijst = lijstBij(db, lobby, email);
-  const alsnog = tot === null ? [] : taken.open.filter((n) => n.inhoud <= tot).map((n) => ({ ...alsItem(heleTaak(ctx, lobby, n), lobby, email, lijst), heel: true }));
+  const namen = maakNamen(db);
+  const alsnog = tot === null ? [] : taken.open.filter((n) => n.inhoud <= tot).map((n) => ({ ...alsItem(heleTaak(ctx, lobby, n), lobby, email, lijst, namen), heel: true }));
   const items = [...stand, ...alsnog, ...(vragen ? metVragen(ctx, lobby, nieuwe, vragen) : nieuwe)];
   const herinner = herinneren && moetHerinneren(ctx, lobby, vorige);
 
@@ -282,7 +309,7 @@ function haal(ctx, lobby, id, { herinneren, vragen, alleen = false }) {
     if (getoond.some((item) => item.ingekort)) delen.push(INGEKORT);
     delen.push(...restRegel(db, lobby, rest));
   }
-  if (items.length) delen.push(...stilUitleg(ctx, lobby));
+  if (items.length) delen.push(...stilUitleg(ctx, lobby, false));
   if (herinner) delen.push('Is werk van jou klaar? Werk de stand bij met noteer.');
   return { tekst: delen.join('\n') || null, tot: laatste, herinnerdOp: herinner ? nu : vorige?.herinnerd_op ?? null };
 }

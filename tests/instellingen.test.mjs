@@ -167,3 +167,13 @@ describe('waarschuwingen', () => {
     assert.deepEqual(waarschuwingen(PROXY), []);
   });
 });
+
+test('naam en kleur van de hub', () => {
+  assert.deepEqual(leesInstellingen({}).merk, { naam: 'Stamtafel', kleur: '#12343B' });
+  assert.deepEqual(leesInstellingen({ LOBBY_NAAM: ' De tafel van Sanne ', LOBBY_KLEUR: '#0e8a5F' }).merk, { naam: 'De tafel van Sanne', kleur: '#0e8a5F' });
+  assert.equal(leesInstellingen({ LOBBY_NAAM: 'x'.repeat(30) }).merk.naam.length, 30);
+  fout({ LOBBY_NAAM: 'x'.repeat(31) }, /LOBBY_NAAM/);
+  fout({ LOBBY_NAAM: 'twee\nregels' }, /LOBBY_NAAM/);
+  fout({ LOBBY_NAAM: 'bel\u0007' }, /LOBBY_NAAM/);
+  for (const kleur of ['12343B', '#123', '#12343G', 'red', '#12343B;x']) fout({ LOBBY_KLEUR: kleur }, /LOBBY_KLEUR/);
+});

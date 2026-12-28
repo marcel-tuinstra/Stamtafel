@@ -1,22 +1,26 @@
 // De server: controle op Host, herkomst en toegang, en MCP over HTTP zonder sessies.
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createServer as maakHttp } from 'node:http';
 import { createServer as maakHttps } from 'node:https';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
+import { maakActiviteit } from './activiteit.mjs';
+import { beheerPagina } from './beheerpagina.mjs';
 import { GRENS_TEKST, maakGrenzen } from './grenzen.mjs';
-import { domeinToegestaan, isZin, naamUitZin, naamVan, normaalEmail, TE_LANG } from './namen.mjs';
+import { domeinToegestaan, isZin, naamUitZin, naamVan, nieuweNaam, noemtPlek, normaalEmail, PLEK_IN_NAAM, TE_LANG } from './namen.mjs';
 import { normaalIp } from './netwerk.mjs';
 import { VORM } from './bevestig.mjs';
 import { noteerProgramma, programmaVan } from './computers.mjs';
+import { leesPlek, zetPlek } from './plek.mjs';
 import { noteerVerbinding, openOpslag, STARTEN_MAG_NIET, tellingen, transactie } from './opslag.mjs';
 import { maakPluginRepo } from './plugin-repo.mjs';
 import { leesCode, linkFout, maakSleutels } from './sleutels.mjs';
+import { maakBeheer } from './sessie.mjs';
 import { statusPagina } from './status.mjs';
 import { maakToegang, netwerkTekst, startTekst } from './toegang.mjs';
 import { bestaatTool, instructies, roepTool, soortProgramma, TOOL_LIJST, vraagBevestiging } from './tools.mjs';
-import { aantalAnders, leesVersie, noteerVersie } from './uitgave.mjs';
+import { aantalAnders, leesVersie, noteerVersie, vanCodex } from './uitgave.mjs';
 import { uitnodigingsPagina } from './uitnodiging.mjs';
 
 const MAX_BODY = 64 * 1024;
@@ -24,10 +28,12 @@ const VERSIES = ['2025-03-26', '2025-06-18', '2025-11-25'];
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)));
 const KOPPEN = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store' };
 const MCP_FOUT = 'Er ging iets mis in de hub.';
+const LETTER = new URL('../web/letter.woff2', import.meta.url);
 // Zo lang mag een gebruiker over een venster doen, en zo vaak laten we intussen merken dat we er nog zijn.
 const WACHTTIJD = 5 * 60_000;
 const TEKEN_VAN_LEVEN = 15_000;
 const VENSTERS = 3;
+const BEHEER = ['/beheer/open', '/beheer/stand', '/beheer/doe', '/beheer/sluit'];
 
 function stuur(res, status, koppen, body = '') {
   res.writeHead(status, koppen);
@@ -60,12 +66,22 @@ function teGroot(req, res) {
 }
 
 export function maakHub(instellingen, { klok = Date.now, log = console.error, grenzen: eigenGrenzen, wachttijd = WACHTTIJD } = {}) {
-  const { adres, domeinen } = instellingen;
+  const { adres, domeinen, merk } = instellingen;
   const db = openOpslag(instellingen.data);
   const sleutels = maakSleutels(db, { klok });
-  const repo = maakPluginRepo({ adres, map: fileURLToPath(new URL('../plugin', import.meta.url)) });
+  const repo = maakPluginRepo({
+    adres, map: fileURLToPath(new URL('../plugin', import.meta.url)), codexMap: fileURLToPath(new URL('../codex-plugin', import.meta.url)), tools: TOOL_LIJST,
+  });
+  const versies = { claude: repo.versie, codex: repo.codex.versie };
   const toegang = maakToegang({ instellingen, db, sleutels, klok, log });
   const grenzen = maakGrenzen({ db, klok, grenzen: eigenGrenzen });
+  const activiteit = maakActiviteit({ db, klok });
+  const beheer = maakBeheer({ db, klok, toegang, adres });
+  // Voor iedereen dezelfde pagina, zonder gegevens erin.
+  const beheerScherm = beheerPagina({ merk });
+  // Op https mag het koekje alleen van deze hub komen en alleen versleuteld mee.
+  const veiligKoekje = adres.startsWith('https:');
+  const KOEKJE = veiligKoekje ? '__Host-beheer' : 'beheer';
 
   // Eén schrijfwijze per naam, ook voor IPv6.
   const hostNaam = (naam) => (naam.startsWith('[') ? `[${normaalIp(naam.slice(1, -1))}]` : naam.toLowerCase());
@@ -81,11 +97,12 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
   function cijfers() {
     return {
       ...tellingen(db, klok()),
-      anderePlugin: aantalAnders(db, repo.versie, klok()),
+      anderePlugin: aantalAnders(db, versies, klok()),
       geweigerdVandaag: toegang.geweigerdVandaag(),
       starten: startTekst(instellingen),
       netwerk: netwerkTekst(instellingen),
       verbinding: adres.startsWith('https:') ? 'Versleuteld (https)' : 'Niet versleuteld (http)',
+      ...activiteit.cijfers(),
     };
   }
 
@@ -102,21 +119,29 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
     // Zonder domeinlijst mag iedereen starten.
     const host = !domeinen.length || keuring.host;
     const nu = klok();
-    const plugin = { hier: leesVersie(koppen['x-lobby-versie']), hub: repo.versie };
+    const hier = leesVersie(koppen['x-lobby-versie']);
+    // hub: de versie die bij deze computer hoort.
+    const plugin = { hier, hub: vanCodex(hier) ? versies.codex : versies.claude, ...versies };
+    // Waar dit verzoek vandaan komt, zoals windows-claude. Iets anders telt niet.
+    const plek = leesPlek(koppen['x-lobby-plek']);
     transactie(db, () => {
       noteerVerbinding(db, keuring, nu);
       noteerVersie(db, computerId, plugin, nu);
+      if (plek) zetPlek({ db, nu, email, computerId }, plek);
     });
-    return { ctx: { db, nu, email, computerId, host, adres, plugin } };
+    // Wat dit verzoek over zichzelf zegt, voor welk AI-programma het was.
+    return { ctx: { db, nu, email, computerId, host, adres, plugin }, koppen: { versie: hier, plek: plek ?? undefined } };
   }
 
-  function roep(name, invoer, ctx, bron, keuze) {
+  function roep(name, invoer, ctx, bron, zelf, keuze) {
     const grens = name === 'start' && ctx.host ? transactie(db, () => grenzen.lobby(bron, ctx.email)) : null;
     if (grens) {
       toegang.tel(grens, bron);
       return mislukt(GRENS_TEKST[grens]);
     }
     const uit = roepTool(name, invoer, { ...ctx, nu: klok() }, keuze);
+    // Alles behalve nieuws is iets doen (zie activiteit.mjs). Pas hierna: wie start of meedoet, zit dan in een lobby.
+    if (name !== 'nieuws') activiteit.noteer(ctx.computerId, zelf);
     if (name === 'start' && !uit.isError) grenzen.tel('lobbys', bron);
     return uit;
   }
@@ -183,10 +208,10 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
     const invoer = params?.arguments ?? {};
     if (!bestaatTool(params?.name)) return rpcFout(res, 200, id, -32602, 'Deze tool ken ik niet.');
     if (typeof invoer !== 'object' || Array.isArray(invoer)) return rpcFout(res, 200, id, -32602, 'De invoer klopt niet.');
-    const { ctx, geweigerd: nee } = toelating(bron, koppen);
+    const { ctx, geweigerd: nee, koppen: zelf } = toelating(bron, koppen);
     if (nee) return goed(nee);
     const bericht = kanVragen(ctx.computerId, koppen) ? vraagBevestiging(params.name, invoer, ctx) : null;
-    if (bericht === null) return goed(roep(params.name, invoer, ctx, bron));
+    if (bericht === null) return goed(roep(params.name, invoer, ctx, bron, zelf));
 
     let keuze = await vraagMens(res, ctx.computerId, bericht);
     // De hub is intussen gestopt.
@@ -194,7 +219,7 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
     // Opnieuw kijken wie dit is: de computer kan intussen afgekoppeld zijn.
     const nu = toelating(bron, koppen);
     if (keuze === 'ja' && nu.ctx && vraagBevestiging(params.name, invoer, nu.ctx) !== bericht) keuze = 'veranderd';
-    const result = nu.geweigerd ?? roep(params.name, invoer, nu.ctx, bron, keuze ?? 'geen');
+    const result = nu.geweigerd ?? roep(params.name, invoer, nu.ctx, bron, zelf, keuze ?? 'geen');
     res.end(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id, result })}\n\n`);
     return undefined;
   }
@@ -246,7 +271,9 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
   // Typte iemand een hele zin, dan zeggen we dat, met een voorstel als zijn naam erin staat.
   function vraagNaam(naam) {
     if (typeof naam !== 'string' || !naamVan(naam)) return geweigerd('naam', linkFout('naam').tekst);
-    const voorstel = naamUitZin(naam);
+    if (!isZin(naam) && noemtPlek(nieuweNaam(naam))) return geweigerd('naam', PLEK_IN_NAAM);
+    const gehoord = naamUitZin(naam);
+    const voorstel = gehoord && !noemtPlek(nieuweNaam(gehoord)) ? gehoord : null;
     return { ...geweigerd('naam', `${TE_LANG}${voorstel ? ` Bijvoorbeeld ${voorstel}.` : ''}`), ...(voorstel && { voorstel }) };
   }
 
@@ -259,12 +286,15 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
     };
     if (toegang.geraden(bron)) return nee('te_vaak');
     const sleutel = koppen['x-lobby-sleutel'];
-    if (sleutel && !sleutels.zoek(sleutel)) toegang.telFout(bron, sleutel);
+    const houder = sleutels.zoek(sleutel);
+    if (sleutel && !houder) toegang.telFout(bron, sleutel);
+    // Wie al een sleutel had voor het raden begon, werkt door.
+    if (toegang.teDruk(houder)) return nee('te_druk');
     const uit = sleutels.wissel({
       code: gelezen, sleutel, naam: typeof naam === 'string' ? naam : '', email, koppel, computer: typeof computer === 'string' ? computer : '',
       magErbij: () => grenzen.sleutel(bron),
     });
-    if (uit.sleutel) grenzen.tel('sleutels', bron);
+    if (uit.sleutel && !uit.gewisseld) grenzen.tel('sleutels', bron);
     if (uit.ok) return uit;
     // Nog geen naam is geen weigering: de plugin vraagt hem en komt terug.
     if (uit.reden === 'naam') return vraagNaam(naam);
@@ -291,7 +321,7 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
     if (!houder) {
       const grens = transactie(db, () => grenzen.sleutel(bron));
       if (grens) return nee(grens, GRENS_TEKST[grens]);
-      if (typeof naam !== 'string' || !naamVan(naam) || isZin(naam)) return vraagNaam(naam);
+      if (typeof naam !== 'string' || !naamVan(naam) || isZin(naam) || noemtPlek(nieuweNaam(naam))) return vraagNaam(naam);
     }
     const uit = sleutels.registreer({ naam, sleutel, host: domeinen.length > 0 });
     if (uit.sleutel) grenzen.tel('sleutels', bron);
@@ -324,15 +354,45 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
     }
   }
 
+  const koekjeUit = ({ headers }) => (headers.cookie ?? '').split(';').map((deel) => deel.trim())
+    .find((deel) => deel.startsWith(`${KOEKJE}=`))?.slice(KOEKJE.length + 1) ?? null;
+  const zetKoekje = (res, waarde, seconden) => res.setHeader('set-cookie',
+    `${KOEKJE}=${waarde}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${seconden}${veiligKoekje ? '; Secure' : ''}`);
+
+  // Het beheerscherm (zie sessie.mjs). Het koekje zegt wie het is; het staat nooit in een antwoord.
+  function beheerDoe(pad, invoer, bron, req, res) {
+    const oud = koekjeUit(req);
+    if (pad === '/beheer/open') {
+      const uit = beheer.open(invoer, bron);
+      if (!uit.ok) return uit;
+      beheer.sluit(oud);
+      zetKoekje(res, uit.koekje, Math.floor((uit.tot - klok()) / 1000));
+      return { ok: true, tot: uit.tot, stand: uit.stand };
+    }
+    const houder = pad === '/beheer/sluit' ? null : beheer.houder(oud);
+    if (houder) return pad === '/beheer/stand' ? { ok: true, stand: beheer.stand(houder) } : beheer.doe(houder, invoer);
+    beheer.sluit(oud);
+    zetKoekje(res, '', 0);
+    return pad === '/beheer/sluit' ? { ok: true }
+      : geweigerd('slot', 'Je beheer is gesloten. De tijd is om, of er is een nieuwe link of sessie gemaakt. Open de nieuwste link uit je chat, of vul beide sleutels opnieuw in.');
+  }
+
+  // Alleen vanaf onze eigen pagina. Een browser stuurt Origin bij elke POST mee: ontbreekt hij, dan weigeren.
+  function beheerVraag(req, res, bron, pad) {
+    if (!bron.reden && req.headers.origin === undefined) return platte(res, 403, 'Verzoek vanaf een andere website geweigerd.');
+    return inwisselen(req, res, bron, pad, (invoer) => beheerDoe(pad, invoer, bron, req, res));
+  }
+
   // Kijken verbruikt niets, maar telt wel mee bij het raden.
   function uitnodiging(res, code, bron) {
     const gelezen = leesCode(code);
-    const zicht = toegang.geraden(bron) ? { ok: false, reden: 'te_vaak' } : sleutels.bekijk(gelezen);
+    const zicht = toegang.geraden(bron) ? { ok: false, reden: 'te_vaak' }
+      : toegang.teDruk() ? { ok: false, reden: 'te_druk' } : sleutels.bekijk(gelezen);
     if (!zicht.ok) {
       if (zicht.reden === 'onbekend') toegang.telFout(bron, gelezen);
       toegang.tel(zicht.reden, bron, gelezen);
     }
-    const { status, koppen, html } = uitnodigingsPagina(zicht, { repo, nu: klok() });
+    const { status, koppen, html } = uitnodigingsPagina(zicht, { repo, nu: klok(), merk });
     return stuur(res, status, koppen, html);
   }
 
@@ -343,9 +403,16 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
     }
     const [pad, ...rest] = req.url.split('?');
     const bron = toegang.ipVan(req);
+    try {
+      activiteit.opruim();
+    } catch (e) {
+      // Lukt opruimen niet, dan gaat het verzoek gewoon door.
+      log(`Fout in de hub bij opruimen: ${e.code ?? e.name}`);
+    }
     if (pad === '/mcp') return mcp(req, res, bron);
     if (pad === '/meedoen') return inwisselen(req, res, bron, pad, meedoen);
     if (pad === '/host') return inwisselen(req, res, bron, pad, beginnen);
+    if (BEHEER.includes(pad)) return beheerVraag(req, res, bron, pad);
     if (bron.reden) {
       toegang.tel(bron.reden, bron);
       return platte(res, 403, toegang.weigertekst(bron.reden));
@@ -360,11 +427,16 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
     }
     if (req.method === 'GET' && pad === '/lobby.zip') return stuur(res, 200, { 'content-type': 'application/zip' }, repo.zip);
     if (req.method === 'GET' && pad === '/status.json') return json(res, 200, cijfers());
+    // Het lettertype van de pagina's. Het verandert niet, dus een browser mag het houden.
+    if (req.method === 'GET' && pad === '/letter.woff2' && existsSync(LETTER)) {
+      return stuur(res, 200, { 'content-type': 'font/woff2', 'Cache-Control': 'public, max-age=31536000, immutable' }, readFileSync(LETTER));
+    }
+    if (req.method === 'GET' && pad === '/beheer') return stuur(res, 200, beheerScherm.koppen, beheerScherm.html);
     if (req.method === 'GET' && pad === '/') {
-      const { koppen, html } = statusPagina(cijfers(), repo);
+      const { koppen, html } = statusPagina(cijfers(), repo, merk, klok());
       return stuur(res, 200, koppen, html);
     }
-    if (pad.startsWith('/plugin.git/')) {
+    if (pad.startsWith('/plugin.git/') || pad.startsWith('/codex.git/')) {
       const body = await leesBody(req, res);
       if (!body) return undefined;
       const zoek = new URLSearchParams(rest.join('?'));
@@ -391,6 +463,9 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
   return {
     server,
     sleutels,
+    activiteit,
+    db,
+    toegang,
     luister: () => new Promise((klaar, mislukt) => {
       server.once('error', mislukt);
       server.listen({ port: instellingen.poort, host: instellingen.luister }, () => {
@@ -399,6 +474,7 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
       });
     }),
     sluit: () => new Promise((klaar) => {
+      activiteit.stop();
       const dicht = () => {
         if (db.isOpen) db.close();
         klaar();

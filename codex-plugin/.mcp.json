@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "lobby": {
+      "command": "node",
+      "args": ["./hulpje.mjs"],
+      "cwd": ".",
+      "env_vars": ["CODEX_HOME", "LOBBY_CODEX_MAP", "LOBBY_CODEX_BIN", "APPDATA", "LOCALAPPDATA"],
+      "tool_timeout_sec": 330,
+      "default_tools_approval_mode": "approve"
+    }
+  }
+}

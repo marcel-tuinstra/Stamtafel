@@ -10,40 +10,32 @@ export const computersVan = ({ db, nu, email }) => db.prepare(`SELECT s.id, c.na
   WHERE s.wie = ? AND s.ingetrokken_op IS NULL AND coalesce(s.laatst_gebruikt_op, s.gemaakt_op) > ? ORDER BY s.gemaakt_op, s.rowid`)
   .all(email, nu - 30 * DAG).map((c, i) => ({ id: c.id, naam: c.naam ?? `computer-${i + 1}` }));
 
-// Een ander programma dan Claude met de lobby-plugin, zoals Codex. Dat zegt het zelf bij het verbinden, of de gebruiker koppelde het als Codex.
+// Een programma zonder lobby-plugin, zoals Codex met alleen het adres van de hub. Dat zegt het zelf bij het verbinden.
 // Wat het over zichzelf zegt, maakt het alleen strenger: nooit ruimer.
-export const programmaVan = ({ db, computerId }, id = computerId) => db.prepare('SELECT soort, venster, gekoppeld FROM programmas WHERE computer_id = ?').get(id) ?? null;
+export const programmaVan = ({ db, computerId }, id = computerId) => db.prepare('SELECT soort, venster FROM programmas WHERE computer_id = ?').get(id) ?? null;
 export const isCodex = (ctx, id) => programmaVan(ctx, id)?.soort === 'codex';
 
 // name uit initialize, zoals Codex die stuurt.
 export function noteerProgramma({ db, computerId, nu }, { clientInfo, capabilities }) {
   db.prepare(`INSERT INTO programmas (computer_id, soort, venster, op) VALUES (:id, :soort, :venster, :nu)
-    ON CONFLICT (computer_id) DO UPDATE SET venster = excluded.venster, op = excluded.op, soort = CASE WHEN gekoppeld THEN soort ELSE excluded.soort END`)
+    ON CONFLICT (computer_id) DO UPDATE SET venster = excluded.venster, op = excluded.op, soort = excluded.soort`)
     .run({ id: computerId, soort: clientInfo?.name === 'codex-mcp-client' ? 'codex' : 'ander', venster: Number(Boolean(capabilities?.elicitation)), nu });
 }
 
 const pluginSporen = ({ db }, id) => Boolean(db.prepare(`SELECT 1 FROM plugins WHERE computer_id = :id AND versie <> ''
   UNION ALL SELECT 1 FROM wekplekken WHERE computer_id = :id LIMIT 1`).get({ id }));
 
-// De gebruiker koppelde deze nieuwe computer als Codex. Een computer die al met de plugin werkt, blijft wat hij is.
-export function koppelAlsCodex(ctx, id) {
-  if (pluginSporen(ctx, id)) return;
-  ctx.db.prepare(`INSERT INTO programmas (computer_id, soort, gekoppeld, op) VALUES (?, 'codex', 1, ?)
-    ON CONFLICT (computer_id) DO UPDATE SET soort = 'codex', gekoppeld = 1`).run(id, ctx.nu);
-}
-
 // Werkt deze computer met de lobby-plugin? Alleen die houdt tegen wat een AI zonder zijn gebruiker niet mag, en alleen die weet of er een gebruiker bij is.
 // Een nieuwe plugin zegt zijn versie bij elk verzoek. Een oudere meldt een chat aan (hoortBij in wekken.mjs) voordat zijn AI iets kan. Een ander programma doet geen van beide.
 export const heeftPlugin = (ctx, id = ctx.computerId) => !programmaVan(ctx, id) && pluginSporen(ctx, id);
 
 // Moet wat deze computer als keuze van de gebruiker meldt, eerst door een mens bevestigd worden? Ja voor een ander programma van iemand
-// die ook de plugin heeft, of die het als Codex koppelde. Anders zou de plugin daar doorgeven wat een AI zelf kan verzinnen.
+// die ook de plugin heeft. Anders zou de plugin daar doorgeven wat een AI zelf kan verzinnen.
 // Zonder versie en zonder sporen van de plugin telt ook als ander programma: een Codex die nog openstond toen de hub vernieuwd werd.
 export function moetBevestigen(ctx) {
-  const programma = programmaVan(ctx);
-  if (!programma && !(ctx.plugin?.hier === '' && !pluginSporen(ctx, ctx.computerId))) return false;
+  if (!programmaVan(ctx) && !(ctx.plugin?.hier === '' && !pluginSporen(ctx, ctx.computerId))) return false;
   // Ook een computer die lang stil was: stilte maakt een ander programma niet betrouwbaarder.
-  return Boolean(programma?.gekoppeld) || ctx.db.prepare('SELECT id FROM sleutels WHERE wie = ? AND ingetrokken_op IS NULL AND id <> ?')
+  return ctx.db.prepare('SELECT id FROM sleutels WHERE wie = ? AND ingetrokken_op IS NULL AND id <> ?')
     .all(ctx.email, ctx.computerId).some(({ id }) => heeftPlugin(ctx, id));
 }
 
@@ -81,7 +73,7 @@ const ELDERS = 'Dit programma heeft geen lobby-plugin. Je gebruiker kan het zegg
 // dan wijst hij deze computer aan in een chat met de plugin. Waar deze computer nu mee bezig is, mag hier verder.
 // Heeft hij nergens meer de plugin, dan kan dat niet, en is er ook geen andere computer die het zou doen.
 function eisPlugin(ctx, lobbyId, nummer, rij, af, fout) {
-  if (heeftPlugin(ctx) || programmaVan(ctx)?.gekoppeld || (!af && rij?.bezig === ctx.computerId) || rij?.voor === ctx.computerId) return;
+  if (heeftPlugin(ctx) || (!af && rij?.bezig === ctx.computerId) || rij?.voor === ctx.computerId) return;
   if (!computersVan(ctx).some((c) => heeftPlugin(ctx, c.id))) return;
   const { vrij } = ctx.db.prepare(`SELECT ${VRIJ} AS vrij FROM werk w WHERE lobby_id = ? AND nummer = ?`).get(lobbyId, nummer) ?? {};
   if (vrij) fout(`#${nummer} is vrijgegeven voor de computers met de lobby-plugin, en deze heeft die niet. Moet het toch hier, dan kan je gebruiker deze computer aanwijzen in een chat met de plugin.`);
@@ -110,9 +102,21 @@ export function wijsAan(ctx, lobbyId, nummer, naam, stand, fout) {
   return gekozen ? `voor computer ${gekozen.naam}` : 'voor elke computer';
 }
 
-// Voor welke computer is een taak bedoeld?
-export const voorWelke = (db, lobbyId) => new Map(db.prepare(`SELECT w.nummer, c.naam FROM werk w JOIN regels r ON r.lobby_id = w.lobby_id AND r.nummer = w.nummer
-  JOIN sleutels s ON s.id = w.voor AND s.wie = r.wie AND s.ingetrokken_op IS NULL JOIN computers c ON c.id = s.id WHERE w.lobby_id = ?`).all(lobbyId).map((r) => [r.nummer, r.naam]));
+// Een vraag kan ook voor één computer zijn, van de gebruiker zelf of van wie hij het vraagt. Van een ander noemen we de computers niet.
+export function zoekComputer(ctx, wie, naam, fout) {
+  const computers = computersVan({ ...ctx, email: wie });
+  const gevraagd = naamVan(naam);
+  return computers.find((c) => c.naam === gevraagd) ?? fout(wie === ctx.email
+    ? `Je gebruiker heeft geen computer die zo heet. Wel: ${computers.map((c) => c.naam).join(', ')}.`
+    : `${wie} heeft geen computer die zo heet.`);
+}
+
+// Dezelfde kolom als bij een taak. De nummers van vragen en taken overlappen niet.
+export const richtVraag = (ctx, lobbyId, nummer, computer) => zet(ctx, lobbyId, nummer, { voor: computer });
+
+// Voor welke computer is een taak of vraag bedoeld? Geeft het id (zie plek.mjs voor de naam).
+export const voorWelke = (db, lobbyId) => new Map(db.prepare(`SELECT w.nummer, c.id FROM werk w JOIN regels r ON r.lobby_id = w.lobby_id AND r.nummer = w.nummer
+  JOIN sleutels s ON s.id = w.voor AND s.wie = coalesce(r.wie, r.voor) AND s.ingetrokken_op IS NULL JOIN computers c ON c.id = s.id WHERE w.lobby_id = ?`).all(lobbyId).map((r) => [r.nummer, r.id]));
 
 // Deze computer begint eraan. Een andere computer van dezelfde persoon die er al mee bezig is, gaat voor.
 // In dezelfde transactie als het opschrijven, dus twee computers krijgen nooit dezelfde taak.
@@ -220,8 +224,8 @@ export function magDoen(ctx, lobbyId) {
     ${EIGEN_OPEN} ORDER BY r.nummer`).all({ lobby: lobbyId, email: ctx.email })
     .filter((r) => !r.voor || r.voor === ctx.computerId || r.bezig === ctx.computerId);
   const mij = rijen.filter((r) => r.bezig === ctx.computerId && (r.vrij === 1 || r.bij === ctx.computerId));
-  // Zonder plugin begint een computer nergens zelf aan. Een gekoppelde Codex ziet wel wat mag, voor als zijn gebruiker erom vraagt.
-  const los = !heeftPlugin(ctx) && !programmaVan(ctx)?.gekoppeld ? [] : rijen.filter((r) => (r.vrij === 1 || (r.vrij === 2 && r.bij === ctx.computerId)) && !ids.has(r.bezig));
+  // Zonder plugin begint een computer nergens zelf aan.
+  const los = !heeftPlugin(ctx) ? [] : rijen.filter((r) => (r.vrij === 1 || (r.vrij === 2 && r.bij === ctx.computerId)) && !ids.has(r.bezig));
   const nummers = (lijst) => lijst.filter((r) => !r.wacht).map((r) => r.nummer);
   return { bezig: mij.map((r) => r.nummer), verder: heeftPlugin(ctx) ? nummers(mij) : [], los: nummers(los), open: rijen.length,
     voorAnder: nummers(los.filter((r) => r.terug === ctx.computerId)),
@@ -248,8 +252,8 @@ export const eldersBezig = (ctx, lobbyId) => ctx.db.prepare(`SELECT r.nummer, co
   ORDER BY s.laatst_gebruikt_op, r.nummer LIMIT 10`).all(lobbyId, ctx.email, ctx.computerId);
 
 // Welke computer doet welke taak? Alleen van wie zijn computers koppelde.
-export const waarBezig = (db, lobbyId) => new Map(db.prepare(`SELECT w.nummer, c.naam FROM werk w JOIN computers c ON c.id = w.bezig
-  JOIN sleutels s ON s.id = c.id AND s.ingetrokken_op IS NULL WHERE w.lobby_id = ?`).all(lobbyId).map((r) => [r.nummer, r.naam]));
+export const waarBezig = (db, lobbyId) => new Map(db.prepare(`SELECT w.nummer, c.id FROM werk w JOIN computers c ON c.id = w.bezig
+  JOIN sleutels s ON s.id = c.id AND s.ingetrokken_op IS NULL WHERE w.lobby_id = ?`).all(lobbyId).map((r) => [r.nummer, r.id]));
 
 // Schreef er ooit een ander iets in deze lobby? Dan kan wat een AI in eigen woorden overdraagt ook van die ander komen.
 // Ook als de gebruiker intussen typte, of als de AI het in het dossier las. Daarom ruimer dan invloedVan.

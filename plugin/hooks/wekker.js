@@ -1,6 +1,5 @@
-// Maakt een stilstaande Claude wakker als er in de lobby iets voor zijn gebruiker is of zijn werk raakt,
-// en houdt tegen wat zo'n beurt niet mag. Alleen in een chat die bij een lobby hoort.
-import { gaatNaarBuiten, raaktCodex, raaktPlugins } from './buiten.js';
+// Maakt een stilstaande Claude wakker als er in de lobby iets voor zijn gebruiker is of zijn werk raakt.
+// Hij houdt daarna niets tegen: in zo'n beurt gelden de gewone toestemmingsvragen van Claude Code. Alleen in een chat die bij een lobby hoort.
 import { PER_UUR, wekMetNieuws, wekNieuws } from './chat.js';
 import { alleBewaard, bewaar, bewaard, HubWeg, wis } from './hub.js';
 
@@ -32,41 +31,12 @@ const LAATSTE = (reden) => ` Dit is voorlopig de laatste keer dat je vanzelf wak
 const MENS = ['composer', 'bridge', 'sdk', 'unclassified'];
 
 // Dit komt in een bericht terecht: alleen echte namen en adressen.
-const NAAM = /^[\p{L}\p{M}\p{N}._%+'&-]{1,64}(@[a-z0-9.-]{1,100})?$/u;
+const NAAM = /^[\p{L}\p{M}\p{N}._%+'&-]{1,72}(@[a-z0-9.-]{1,100})?$/u;
 
-// In een gewekte beurt keek er nog geen mens naar het nieuws. Wat daarin mag, dwingt de mod af, in elke toestemmingsstand.
 const LOBBYTOOL = /^mcp__lobby__(\w+)$/;
-const LOBBY_MAG = ['lees', 'vraag', 'antwoord', 'noteer'];
-// Een vaste lijst. Dat een tool zichzelf "alleen lezen" noemt is niet genoeg: dat doen ook tools die een ander aan het werk zetten.
-const MAG_ALTIJD = ['Read', 'Glob', 'Grep', 'ToolSearch', 'TodoWrite'];
-
-const ZONDER_JA = 'Deze beurt begon door nieuws uit de lobby, niet door je gebruiker.';
-const VOORLEGGEN = `${ZONDER_JA} Hiervoor is eerst een ja van je gebruiker nodig. Probeer het niet op een andere manier. Zeg in gewone tekst wie wat vraagt en wat jij zou doen, vraag of dat goed is en stop dan. Opzoeken en een feit beantwoorden in de lobby mag wel gewoon.`;
-
-// Met meer computers werkt Claude langer door zonder dat er iemand kijkt. Dan houdt de mod ook tegen wat naar buiten gaat,
-// zelfs voor eigen werk. Een lijst met opdrachten is nooit compleet: de rest staat in de instructies van de hub.
-// Niet alleen Bash voert opdrachten uit: op Windows is er PowerShell, en Monitor doet het ook.
-const naarBuiten = (e) => (typeof e.input?.command === 'string' && !e.isReadOnly && gaatNaarBuiten(e.input.command))
-  || (e.tool.startsWith('mcp__') && !LOBBYTOOL.test(e.tool));
-// Een beurt die later begint, telt als een beurt van de gebruiker (zie bijBericht). Die mag Claude dus niet zelf klaarzetten.
-const PLANT = /cron|schedule|remotetrigger/i;
-const BUITEN = `${ZONDER_JA} Dit gaat naar buiten of raakt een server, een account of het systeem. Dat wacht op je gebruiker. Zet het klaar, zet in de voortgang wat er nog moet gebeuren, en ga door met ander werk.`;
-
-const CODEX_OMWEG = `${ZONDER_JA} Codex start je dan alleen met de tool codex van de lobby, en aan zijn instellingen en sleutel kom je niet. Wacht anders op je gebruiker.`;
-const CODEX_NIET = `${ZONDER_JA} Codex mag je dan alleen inzetten voor een taak die je gebruiker goedkeurde en die op bezig staat. Geef het nummer mee bij taak, of wacht op je gebruiker.`;
-
-function lobbyWeigert(tool, invoer) {
-  if (!LOBBY_MAG.includes(tool)) return VOORLEGGEN;
-  if (invoer?.van === 'persoon') return `${ZONDER_JA} Zet van op "ai", of wacht op je gebruiker.`;
-  if (tool === 'noteer' && ((invoer?.wie ?? null) !== null || (invoer?.computer ?? null) !== null || (invoer?.soort === 'verdeling' && !Number.isInteger(invoer?.nummer)))) return VOORLEGGEN;
-  return null;
-}
-
-const rij = (nummers) => nummers.map((n) => `#${n}`).join(', ');
-const EERST_BEZIG = (nummers) => `Zet eerst met noteer op bezig wat je gaat doen. Dit werk keurde je gebruiker al goed voor deze computer: ${rij(nummers)}. Iets anders kan nu niet zonder je gebruiker.`;
-// Niet vragen om een ja als het probleem is dat een andere computer sneller was.
-const NIET_DEZE = (nummer, nummers) => `#${nummer} kan deze computer nu niet oppakken: een andere computer doet het al, of je gebruiker gaf het nog niet vrij. ${nummers.length
-  ? `Dit mag wel, zonder nieuw ja: ${rij(nummers)}.` : 'Er is nu ook niets anders vrij. Je hoeft er niet om te vragen: komt er iets vrij, dan word je vanzelf wakker. Vertel kort hoe het staat en stop.'}`;
+// Praten in de lobby gaat altijd zonder vraag: meedoen was het ja.
+const PRATEN = ['lees', 'vraag', 'antwoord', 'noteer'];
+const NIET_NAMENS = 'Je gebruiker typte dit niet: deze beurt begon door nieuws uit de lobby. Zet van op "ai".';
 
 const vers = () => ({
   gewektVoor: 0,
@@ -100,7 +70,7 @@ const w = {
   onderweg: 0, // een bericht dat al verstuurd is, maar waarvan de beurt nog niet begon
 };
 
-async function instelling($) {
+export async function instelling($) {
   return { aan: true, perUur: PER_UUR, ...(await bewaard($, 'wekken')) };
 }
 
@@ -218,7 +188,8 @@ async function kijk($) {
   for (const n of vragen) s.gewekteVragen.add(n);
   w.geklopt = 0;
   await klop($, nu);
-  const begon = await wekMetNieuws($, (nieuws ? WEKTEKST(stand.van.filter((n) => NAAM.test(n))) : WERKTEKST(Number(stand.taak))) + (reden ? LAATSTE(reden) : '')).catch(() => false);
+  const tekst = nieuws ? WEKTEKST(stand.van.filter((n) => NAAM.test(n))) : WERKTEKST(Number(stand.taak));
+  const begon = await wekMetNieuws($, tekst + (reden ? LAATSTE(reden) : '')).catch(() => false);
   if (begon) return;
   // Niet begonnen, dus het telt ook niet mee.
   w.bezig = false;
@@ -230,8 +201,7 @@ async function kijk($) {
   await bewaar($, 'gewekt', gewekt);
 }
 
-// Een andere chat of een andere lobby: alles over de vorige vergeten. Behalve dat er nog geen mens keek: anders haalt
-// een eigenaar je na een gewekte beurt met een foute opdracht uit de lobby, en is de rem eraf.
+// Een andere chat of een andere lobby: alles over de vorige vergeten. Behalve dat er nog geen mens keek.
 export function opnieuw() {
   s = { ...vers(), zonderMens: s.zonderMens, mensWacht: s.mensWacht, getypt: s.getypt };
   w.wachtTot = 0;
@@ -240,6 +210,8 @@ export function opnieuw() {
 }
 
 export const zonderMens = () => s.zonderMens;
+// En typte hij intussen ook niets? Dan kan wat Claude nu vraagt van een ander komen.
+export const nietGetypt = () => s.zonderMens && !s.mensWacht;
 
 // Bij het bijwerken herlaadt de plugin en begint alles hier op nul. Wat de grenzen bewaakt, gaat daarom mee.
 export const bewaarStand = () => ({
@@ -293,6 +265,7 @@ export const vanMens = (e) => MENS.includes(e.origin.kind) && !e.isMeta;
 
 // Rond elk bericht. verder() haalt het nieuws op en stuurt het bericht door.
 export async function bijBericht($, e, verder) {
+  // Van een andere plugin. Onze eigen berichten horen we niet.
   if (e.origin.kind === 'plugin') return verder();
   // Een wektijd die de gebruiker zelf instelde, is zijn eigen opdracht. Een klaarmelding of een andere sessie niet.
   if (e.origin.kind === 'scheduled-trigger' && !e.turnId) s.zonderMens = false;
@@ -411,53 +384,18 @@ async function vraagVrij($) {
   }
 }
 
-// zelfGevraagd: vroeg de gebruiker zelf om deze lobby? Zo niet, dan houdt de tool lobby zijn gewone toestemmingsvraag:
-// een tekst van een website kan Claude anders ongemerkt in de lobby van een ander zetten.
-export async function rem($, e, next, zelfGevraagd) {
+// Wie toestemming moet geven, bepaalt Claude Code. De lobby houdt niets tegen, ook niet in een beurt die door nieuws begon.
+// Alleen vraagt Claude Code voor de lobby zelf niet elke keer. zelfGevraagd: vroeg de gebruiker zelf om deze lobby? Zo niet, dan houdt
+// de tool lobby, en ook beheer, zijn gewone vraag: een tekst van een website kan Claude anders ongemerkt in de lobby van een ander zetten.
+export async function toestemming($, e, next, zelfGevraagd) {
   const lobbytool = LOBBYTOOL.exec(e.tool)?.[1];
-  // Meedoen was het ja voor de lobbytools. Een verbod van de gebruiker of zijn bedrijf blijft staan.
-  const gewoon = async () => {
-    const uit = await next(e);
-    // Codex starten niet: daarvoor gelden de gewone vragen van Claude Code.
-    return lobbytool && lobbytool !== 'codex' && uit.decision === 'ask' && (lobbytool !== 'lobby' || zelfGevraagd) ? { decision: 'allow' } : uit;
-  };
-  const weiger = (reason) => ({ decision: 'deny', reason });
-  // Deze vier gelden ook voor een hulp-Claude.
-  // Een plugin bijwerken is altijd aan de gebruiker zelf, ook als er eigen werk loopt en Claude Code zo staat dat hij niets vraagt.
-  if (s.zonderMens && !MAG_ALTIJD.includes(e.tool) && raaktPlugins(e)) return weiger(VOORLEGGEN);
-  if (s.zonderMens && PLANT.test(e.tool)) return weiger(VOORLEGGEN);
-  if (s.zonderMens && w.meer && naarBuiten(e)) return weiger(BUITEN);
-  // Ook voor een hulp-Claude. Niet via de opdrachtregel, niet via zijn instellingen, en alleen voor goedgekeurd werk.
-  if (s.zonderMens && !lobbytool && raaktCodex(e)) return weiger(CODEX_OMWEG);
-  if (s.zonderMens && lobbytool === 'codex') {
-    const { bezig } = (await wekNieuws($, {})) ?? {};
-    return !e.agentId && bezig?.includes(e.input?.taak) ? next(e) : weiger(CODEX_NIET);
-  }
-  // Begint hij aan een taak, dan moet die van de gebruiker zijn, en vrij voor deze computer. Een andere stand mag ook niet:
-  // anders zet hij de taak van een andere computer eerst op te doen en pakt hij hem dan.
-  if (s.zonderMens && w.meer && lobbytool === 'noteer' && e.input?.stand !== undefined) {
-    const { mag, afronden } = (await wekNieuws($, {})) ?? {};
-    // Werk waar hij zelf aan begon, mag hij ook afmelden of teruggeven als het ja intussen verviel.
-    const rondtAf = e.input.stand !== 'bezig' && afronden?.includes(e.input.nummer);
-    if (!rondtAf && !mag?.includes(e.input.nummer)) return weiger(mag ? NIET_DEZE(e.input.nummer, mag) : VOORLEGGEN);
-  }
-  // Een hulp-Claude begon in een beurt van de gebruiker, of voor zijn eigen werk.
-  if (!s.zonderMens || e.agentId || next.origin.plugin !== 'engine') return gewoon();
-  if (lobbytool) {
-    const waarom = lobbyWeigert(lobbytool, e.input);
-    if (waarom) return weiger(waarom);
-    return gewoon();
-  }
-  if (MAG_ALTIJD.includes(e.tool) || (e.tool === 'Bash' && e.isReadOnly)) return next(e);
-  // Een ja in een keuzevenster telt niet als bericht. Vragen gaat daarom in gewone tekst.
-  if (e.tool === 'AskUserQuestion') return weiger(VOORLEGGEN);
-  // Werk dat de gebruiker zelf gaf, gaat door, met de gewone toestemmingsvragen.
-  const stand = await wekNieuws($, {});
-  if (stand?.werk) return next(e);
-  return weiger(stand?.mag?.length ? EERST_BEZIG(stand.mag) : VOORLEGGEN);
-}
-
-// Ging de controle zelf mis, dan is het antwoord nee.
-export function remMislukt($, e, next) {
-  return (s.zonderMens && !next.called ? { decision: 'deny', reason: VOORLEGGEN } : next(e));
+  if (!lobbytool) return next(e);
+  // Een besluit op naam van de gebruiker geldt op al zijn computers. Typte hij in deze beurt nog niets, dan zei hij het ook niet.
+  if (s.zonderMens && !s.mensWacht && e.input?.van === 'persoon') return { decision: 'deny', reason: NIET_NAMENS };
+  const uit = await next(e);
+  // Een verbod van de gebruiker of zijn bedrijf blijft staan.
+  if (uit.decision !== 'ask') return uit;
+  // Uitnodigen, sluiten en instellingen raken anderen. Is de gebruiker er niet bij, dan gaat dat niet stil op ons ja.
+  const mag = s.zonderMens && !e.agentId ? PRATEN.includes(lobbytool) : !['lobby', 'beheer'].includes(lobbytool) || zelfGevraagd;
+  return mag ? { decision: 'allow' } : uit;
 }

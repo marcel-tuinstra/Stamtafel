@@ -2,6 +2,8 @@
 import { aantalKlaar, computersVan, INHOUD, magAfronden, magDoen, neemAan, nogVrijTeGeven, programmaVan } from './computers.mjs';
 import { bevestigPost, onthoudPost, post, postGezien } from './dicht.mjs';
 import { bevestig, sessieId, volgnummer } from './nieuws.mjs';
+import { HUB, kijker, ZICHTBAAR } from './opslag.mjs';
+import { maakNamen } from './plek.mjs';
 
 const gelezenTot = `coalesce((SELECT laatste_id FROM gelezen
   WHERE email = :email AND computer_id = :computer AND sessie = :sessie AND lobby_id = :lobby), 0)`;
@@ -159,6 +161,7 @@ const REDENEN_EIGEN = `CASE
 
 // --- Meer computers van één persoon. Een vraag of een nieuwtje komt op één daarvan.
 
+const gerichtAan = (db, lobby, nummer) => db.prepare('SELECT voor FROM werk WHERE lobby_id = ? AND nummer = ?').get(lobby.id, nummer)?.voor;
 // Welke computers kunnen nu wakker worden? Net na een herstart van de hub weten we dat nog niet: dan telt ook wie zich nog niet meldde.
 function actieve(ctx, lobby, wie, doet = (c) => c.kan) {
   const { db, nu, email } = ctx;
@@ -197,7 +200,8 @@ const uitProgramma = (ctx, g) => g.door === ctx.email && ['besluit', 'afspraak',
 // Las een andere computer het nieuws al, dan is het daar afgehandeld. Voor een vraag geldt dat niet: die staat open tot het antwoord.
 function computerVoor(ctx, lobby, wie, g, actief) {
   const { db, email } = ctx;
-  const niet = g.door === email ? g.computer_id : null;
+  // Wat de hub zelf zegt, staat op naam van de eigenaar, maar komt niet van een van zijn computers.
+  const niet = g.door === email && g.computer_id !== HUB ? g.computer_id : null;
   let beste = null;
   // Eén plek, en niet waar het werk gedaan is: daar staat het al. Staat die computer uit, dan wacht het tot hij weer aan gaat.
   // Typt de gebruiker intussen ergens anders, dan leest hij het daar bij zijn bericht.
@@ -206,8 +210,8 @@ function computerVoor(ctx, lobby, wie, g, actief) {
     return plek === niet ? null : plek;
   }
   // Daar is geen chat die het vertelt. Dus naar waar de gebruiker het laatst typte, ook als die computer niet bezig is.
-  if (uitProgramma(ctx, g)) beste = laatstGetypt(ctx, lobby, niet);
-  else if (g.soort === 'vraag') beste = g.taak && bezigMet(db, lobby, g.taak);
+  if (uitProgramma(ctx, g) || g.computer_id === HUB) beste = laatstGetypt(ctx, lobby, niet);
+  else if (g.soort === 'vraag') beste = gerichtAan(db, lobby, g.nummer) ?? (g.taak && bezigMet(db, lobby, g.taak));
   else if (g.soort === 'verdeling') beste = bezigMet(db, lobby, g.nummer);
   else if (g.soort === 'antwoord') {
     beste = db.prepare("SELECT computer_id FROM gebeurtenissen WHERE lobby_id = ? AND nummer = ? AND soort = 'vraag' AND door = ? ORDER BY id LIMIT 1")
@@ -314,10 +318,13 @@ const NIEUW = `SELECT ${KAN_MEEPRATEN(':email')} AND EXISTS (
 
 // Wie er na bericht "sinds" bij kwam. Een bericht is hier genummerd zoals bij lees met vanaf.
 function sindsdien({ db, email }, lobby, sinds) {
-  const { laatste } = db.prepare('SELECT count(*) AS laatste FROM gebeurtenissen WHERE lobby_id = ?').get(lobby.id);
+  const { laatste } = db.prepare(`SELECT count(*) AS laatste FROM gebeurtenissen g WHERE lobby_id = :lobby AND ${ZICHTBAAR('g')}`)
+    .get({ lobby: lobby.id, kijker: kijker(lobby) });
   if (sinds === undefined) return { laatste, binnen: [] };
-  const nieuwe = db.prepare('SELECT soort, door FROM gebeurtenissen WHERE lobby_id = ? ORDER BY id LIMIT -1 OFFSET ?').all(lobby.id, sinds);
-  const binnen = new Set(nieuwe.filter((g) => g.soort === 'meedoen' && g.door !== email).map((g) => g.door));
+  const nieuwe = db.prepare(`SELECT soort, door, computer_id FROM gebeurtenissen g WHERE lobby_id = :lobby AND ${ZICHTBAAR('g')}
+    ORDER BY id LIMIT -1 OFFSET :sinds`).all({ lobby: lobby.id, kijker: kijker(lobby), sinds });
+  const namen = maakNamen(db);
+  const binnen = new Set(nieuwe.filter((g) => g.soort === 'meedoen' && g.door !== email).map((g) => namen.wie(g.door, g.computer_id)));
   return { laatste, binnen: [...binnen].slice(0, 5) };
 }
 
@@ -342,7 +349,6 @@ export function wek(ctx, sessie, lobby, sinds, kan, lijst) {
   const taken = post(ctx, lobby, true);
   const stil = meer ? taken.stil.has(ctx.computerId) : Boolean(stand.nieuw && stand.veranderd);
   const werk = Boolean(stand.eigen && !stil && (!meer || mag.bezig.length));
-  const bezig = stil || !stand.eigen ? [] : (mag ?? magDoen(ctx, lobby.id)).verder;
   let redenen = db.prepare(`SELECT g.id, g.door, g.soort, g.nummer, g.computer_id, g.voor_email, r.voor,
       EXISTS (SELECT 1 FROM via v WHERE v.gebeurtenis_id = g.id) AS via FROM wekplekken w
     JOIN lobbys l ON l.id = w.lobby_id
@@ -352,6 +358,11 @@ export function wek(ctx, sessie, lobby, sinds, kan, lijst) {
     WHERE w.email = :email AND w.lobby_id = :lobby AND w.computer_id = :computer AND w.sessie = :sessie
       AND ${KAN_MEEPRATEN('w.email')} AND CASE WHEN g.door <> w.email THEN ${REDENEN}
         ELSE :meer = 1 AND g.computer_id <> w.computer_id AND ${REDENEN_EIGEN} END ORDER BY g.id DESC LIMIT 200`).all({ ...wie, meer: Number(meer) });
+  // Iemand kwam binnen terwijl er veel geraden werd. Dat wekt alleen de host. Er hoort geen regel bij, dus staat het niet hierboven.
+  redenen = [...redenen, ...db.prepare(`SELECT g.id, g.door, g.soort, g.nummer, g.computer_id, g.voor_email, NULL AS voor, 0 AS via FROM wekplekken w
+    JOIN gebeurtenissen g ON g.lobby_id = w.lobby_id AND g.soort = 'verdacht' AND g.voor_email = w.email
+      AND g.id > w.vanaf_id AND g.id > ${gelezenTot} AND g.id > w.verwerkt_id
+    WHERE w.email = :email AND w.lobby_id = :lobby AND w.computer_id = :computer AND w.sessie = :sessie`).all(wie)].sort((a, b) => b.id - a.id);
   let open = [];
   const taak = !meer || stil || lobby.rol === 'meekijken' ? null : volgendeTaak(ctx, lobby, wie);
   if (meer) {
@@ -365,17 +376,17 @@ export function wek(ctx, sessie, lobby, sinds, kan, lijst) {
     if (taak) redenen = redenen.filter((g) => !eigenKlaar(ctx, g));
     redenen = [...redenen, ...vragen.map((g) => ({ ...g, via: db.prepare('SELECT 1 FROM via WHERE gebeurtenis_id = ?').get(g.id) }))].sort((a, b) => b.id - a.id);
   }
+  const namen = maakNamen(db);
   return {
-    hoort: true, tot: redenen.length ? volgnummer(db, lobby, redenen[0].id) : 0, van: [...new Set(redenen.map((g) => g.door))].slice(0, 3), werk,
-    // Waar deze computer nu aan mag werken. Alleen daarvoor mag de plugin zonder gebruiker Codex starten.
-    ...(bezig.length && { bezig }),
+    hoort: true, tot: redenen.length ? volgnummer(db, lobby, redenen[0].id) : 0,
+    van: [...new Set(redenen.filter((g) => g.computer_id !== HUB).map((g) => namen.wie(g.door, g.computer_id)))].slice(0, 3), werk,
     ...(meer && {
       computers: computersVan(ctx).length,
       // Een vraag kan hierheen verhuizen als de andere computer uitgaat. Aan tot is dat niet te zien.
       vragen: open,
       // Komt het van een ander, of kan het via een andere eigen computer van een ander komen? Dan gelden de gewone grenzen.
       // Werk dat af is, telt daar niet bij: daar zit altijd echt werk tussen, dus het gaat nooit eindeloos heen en weer.
-      vreemd: redenen.some((g) => !eigenKlaar(ctx, g) && (g.door !== ctx.email || g.via)),
+      vreemd: redenen.some((g) => !eigenKlaar(ctx, g) && (g.door !== ctx.email || g.via || g.computer_id === HUB)),
       // Alleen eigen werk dat af is. Dat telt ook niet als een beurt waarin niets af kwam.
       af: redenen.length > 0 && redenen.every((g) => eigenKlaar(ctx, g) || uitProgramma(ctx, g)),
       taak,

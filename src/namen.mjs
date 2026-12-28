@@ -20,12 +20,25 @@ export const domeinToegestaan = (domeinen, email) => !domeinen.length || domeine
 // Die gebruikt de hub zelf. Niemand heet zo zonder nummer erachter.
 export const BEZETTE_NAMEN = new Set(['hub', 'lobby', 'claude', 'ai', 'persoon', 'iedereen', 'eigenaar', 'beheerder', 'niemand']);
 
+// Zo ziet een naam eruit waar het systeem en de AI al achter staan. Die komen er vanzelf achter (zie plek.mjs).
+const SYSTEEM = '(?:apple|mac|windows|linux)';
+const AI = '(?:claude|codex|gpt|chatgpt)';
+const PLEK_ACHTER = new RegExp(`(?:-${SYSTEEM}-${AI}(?:-\\d+)?)+$`, 'i');
+export const zonderPlek = (naam) => naam.replace(PLEK_ACHTER, '');
+export const lijktHandle = (naam) => PLEK_ACHTER.test(naam);
+// Staat er dan nog een computer of AI in, dan mag je niet nieuw zo heten: je leek op de plek van een ander.
+const PLEK_ERIN = new RegExp(`-${SYSTEEM}(?:-\\d+)?$|-${SYSTEEM}-${AI}(?=-|$)`, 'i');
+export const noemtPlek = (naam) => PLEK_ERIN.test(naam);
+export const PLEK_IN_NAAM = 'Zet geen computer of AI in je naam, die komen er vanzelf achter. Kies alleen je eigen naam.';
+// De naam die iemand krijgt als hij nieuw zo wil heten: eerst de plek eraf, dan pas afkappen.
+export const nieuweNaam = (gevraagd) => naamVan(zonderPlek(naamVan(gevraagd, 200)));
+
 // Een naam zoals de hub hem schrijft: klein, met streepjes. Leeg als er geen letter of cijfer in zit.
-export function naamVan(tekst) {
+export function naamVan(tekst, lang = 40) {
   const kaal = String(tekst ?? '').normalize('NFKD').toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '');
   // Staan er Latijnse letters in, dan vallen andere schriften weg: een Cyrillische а is niet van een a te onderscheiden.
   const weg = /[\p{L}&&\p{Script=Latin}]/v.test(kaal) ? /[^[\p{L}&&\p{Script=Latin}]0-9]+/gv : /[^\p{L}\p{N}]+/gu;
-  return [...kaal.replace(weg, '-').replace(/^-/, '').normalize('NFC')].slice(0, 40).join('').replace(/-$/, '');
+  return [...kaal.replace(weg, '-').replace(/^-/, '').normalize('NFC')].slice(0, lang).join('').replace(/-$/, '');
 }
 
 // Bij de vraag naar een naam typt iemand soms een uitleg. Daar maken we geen naam van.
@@ -33,6 +46,8 @@ export const TE_LANG = 'Dit lijkt een zin en geen naam. Kies iets korts, zoals e
 const ZINWOORD = /(?<!\p{L})(?:ik|mijn|dit|deze|heet|noem|naam|want|omdat|computers?|laptops?)(?!\p{L})/iu;
 export function isZin(tekst) {
   const woorden = String(tekst ?? '').trim().split(/\s+/);
+  // Een naam met de plek erachter is geen zin: die plek gaat er toch af.
+  if (woorden.length === 1) woorden[0] = woorden[0].replace(PLEK_ACHTER, '');
   return woorden.length > 5 || [...woorden.join(' ')].length > 30 || (woorden.length > 1 && ZINWOORD.test(tekst));
 }
 

@@ -1,0 +1,12 @@
+{
+  "name": "lobby",
+  "version": "0.0.0",
+  "description": "Samen werken in een lobby, met mensen en hun AI-programma's",
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Lobby",
+    "shortDescription": "Een lobby starten of meedoen",
+    "category": "Productivity"
+  }
+}

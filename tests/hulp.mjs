@@ -17,7 +17,7 @@ export const GEEN_SLEUTEL = 'Deze computer heeft geen toegang meer. Vraag om een
 
 export function tijdelijk(t) {
   const map = mkdtempSync(join(tmpdir(), 'lobby-test-'));
-  t.after(() => rmSync(map, { recursive: true, force: true }));
+  t.after(() => rmSync(map, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   return map;
 }
 
@@ -90,6 +90,7 @@ export async function startHub(t, env = {}, { klok = maakKlok(), tls, grenzen, w
     // Een plugin uit een map. Met versie: null stuurt hij niets mee, zoals een oude plugin.
     if (wie.versie !== null) koppen['x-lobby-versie'] = wie.versie ?? 'los';
     if (wie.xff !== undefined) koppen['x-forwarded-for'] = wie.xff;
+    if (wie.plek !== undefined) koppen['x-lobby-plek'] = wie.plek;
     return koppen;
   }
 

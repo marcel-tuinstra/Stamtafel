@@ -3,7 +3,8 @@
 // Het venster heeft een verplichte keuze. Daardoor zegt Codex er nooit vanzelf ja op: niet met volledige toegang en niet via zijn AI-beoordelaar.
 import { heet } from './adresboek.mjs';
 import { eenRegel } from './nieuws.mjs';
-import { fout, kiesLobby, overdrachtVan } from './opslag.mjs';
+import { fout, kiesLobby, overdrachtVan, vindLobby } from './opslag.mjs';
+import { maakNamen } from './plek.mjs';
 
 // Wat niet in het venster past, legt de hub niet vast: anders zegt iemand ja op tekst die hij niet zag.
 const MAX_VENSTER = 1500;
@@ -26,8 +27,8 @@ export const isVoorgelegd = (tekst) => /^Uit [^.]*, niet bevestigd\. /.test(teks
 
 // Is dit iets waar een mens ja op moet zeggen? Voortgang en lezen niet: dat blijft van de AI.
 export function vraagtMens(ctx, naam, velden) {
-  // Ook een link zonder naam: daarmee komt iemand binnen.
-  if (naam === 'sluit' || naam === 'nodig_uit') return true;
+  // Ook een link zonder naam: daarmee komt iemand binnen. Beheer: het beheerscherm, iedereen eruit, of weer open.
+  if (naam === 'sluit' || naam === 'nodig_uit' || naam === 'beheer') return true;
   if (naam === 'start') return Boolean(velden.mensen?.length);
   if (naam === 'besluit' || naam === 'antwoord') return velden.van === 'persoon';
   if (naam !== 'noteer') return false;
@@ -61,9 +62,16 @@ export function vensterTekst(ctx, naam, velden) {
     zet('Uitnodigen', velden.mensen?.join(', '));
     return passend(delen);
   }
+  if (naam === 'beheer' && velden.doe === 'heropen') {
+    // Een gesloten lobby: daar kiest kiesLobby niet uit.
+    const dicht = velden.lobby ? vindLobby(ctx, velden.lobby).naam
+      : ctx.db.prepare("SELECT naam FROM lobbys WHERE eigenaar = ? AND status = 'gesloten'").get(ctx.email)?.naam;
+    delen.push(`Lobby "${dicht}" weer openzetten.`);
+    return passend(delen);
+  }
   const lobby = kiesLobby(ctx, velden.lobby);
   const oud = (nummer) => regelVan(ctx, lobby, nummer)?.tekst;
-  delen.push(`Lobby "${lobby.naam}". Codex wil dit vastleggen als jouw eigen keuze.`);
+  delen.push(naam === 'beheer' ? `Lobby "${lobby.naam}". Codex wil dit namens jou doen.` : `Lobby "${lobby.naam}". Codex wil dit vastleggen als jouw eigen keuze.`);
   if (naam === 'besluit') {
     zet('Besluit', velden.tekst);
     zet('Reden', velden.reden);
@@ -80,7 +88,7 @@ export function vensterTekst(ctx, naam, velden) {
     zet('Overdracht', velden.overdracht);
     // Wat er al bij de taak staat, gaat met een ja mee. Dus staat het erbij, met van wie het is.
     const erbij = velden.overdracht === undefined && regel ? overdrachtVan(ctx.db, lobby.id, regel.nummer) : undefined;
-    if (erbij) zet(`Overdracht die erbij staat (van ${erbij.door}${erbij.van === 'ai' ? ', geschreven door de AI' : ''})`, erbij.tekst);
+    if (erbij) zet(`Overdracht die erbij staat (van ${maakNamen(ctx.db).wie(erbij.door, erbij.computer_id)}${erbij.van === 'ai' ? ', geschreven door de AI' : ''})`, erbij.tekst);
     zet('Stand', velden.stand);
     zet('Voortgang', velden.voortgang);
     zet('Alleen op computer', velden.computer);
@@ -92,6 +100,11 @@ export function vensterTekst(ctx, naam, velden) {
     zet('Die persoon is', velden.is);
   } else if (naam === 'sluit') {
     delen.push('De lobby sluiten. Daarna kan niemand er nog iets in zetten.');
+  } else if (naam === 'beheer' && velden.doe === 'open') {
+    delen.push('Een link naar het beheerscherm maken. Wie die link heeft, beheert de lobby. Hij komt in de chat te staan.');
+  } else if (naam === 'beheer') {
+    delen.push('Een nieuwe sessie starten: iedereen behalve jij gaat eruit, en de oude links werken niet meer.');
+    delen.push(velden.mee?.length ? `Weer mee: ${velden.mee.join(', ')}` : 'Niemand mag vanzelf weer mee.');
   }
   return passend(delen);
 }

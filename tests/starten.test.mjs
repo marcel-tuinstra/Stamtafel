@@ -21,7 +21,7 @@ const mens = (sleutel, xff) => persoon('x', { sleutel, xff });
 
 test('openbaar adres zonder instellingen: een naam is genoeg voor een lobby met een deelbare link', async (t) => {
   const h = await startHub(t, OPENBAAR);
-  assert.deepEqual(await begin(h, {}, FOUT_IP), { ok: false, reden: 'naam', tekst: 'Onder welke naam doe je mee?' });
+  assert.deepEqual(await begin(h, {}, FOUT_IP), { ok: false, reden: 'naam', tekst: 'Onder welke naam doe je mee? Alleen je eigen naam, zonder computer of AI.' });
   const ben = await begin(h, { naam: 'Ben' }, FOUT_IP);
   assert.deepEqual([ben.ok, ben.wie, ben.lobby], [true, 'ben', null]);
   assert.equal((await h.toegelaten(mens(ben.sleutel))).host, true);

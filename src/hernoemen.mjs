@@ -1,7 +1,8 @@
 // Iemand kiest een andere naam. Zijn naam staat in veel tabellen, dus die gaan in één keer allemaal mee:
 // lobby's, taken, vragen en rechten blijven van dezelfde persoon.
-import { BEZETTE_NAMEN, isZin, naamVan, TE_LANG } from './namen.mjs';
+import { BEZETTE_NAMEN, isZin, naamVan, noemtPlek, PLEK_IN_NAAM, TE_LANG, zonderPlek } from './namen.mjs';
 import { fout, gebeurtenis, openLobbys } from './opslag.mjs';
+import { isHandleVanAnder } from './plek.mjs';
 
 const DAG = 24 * 60 * 60 * 1000;
 const PER_DAG = 5;
@@ -11,6 +12,7 @@ export const PLEKKEN = [
   ['regels', 'door'], ['regels', 'gemaakt_door'], ['regels', 'wie'], ['regels', 'voor'], ['voortgang', 'door'], ['overdrachten', 'door'], ['antwoorden', 'door'],
   ['gebeurtenissen', 'door'], ['gebeurtenissen', 'voor_email'], ['gelezen', 'email'], ['wekkers', 'email'], ['wekplekken', 'email'], ['via', 'wie'], ['getoond', 'email'], ['taakpost', 'email'], ['eigen_werk', 'email'],
   ['lijst', 'wie'], ['adresboek', 'eigenaar'], ['adresboek', 'wie'], ['hernoemd', 'nu'],
+  ['verdacht', 'wie'], ['eruit', 'wie'], ['terug', 'wie'],
 ];
 
 // Ook een ingetrokken sleutel houdt zijn naam bezet: een naam komt nooit terug bij een ander.
@@ -35,13 +37,18 @@ export function hernoemOok(db, oud, naam) {
 // De aanroeper zorgt voor de transactie.
 export function hernoem(ctx, gevraagd) {
   const { db, nu, email: oud } = ctx;
+  // Wie de plek erbij noemt, bedoelt de naam ervoor. Heet hij nu al zo, dan is het geen nieuwe keuze en blijft het.
+  const heel = naamVan(gevraagd, 200);
+  const kaal = naamVan(heel) === oud ? heel : zonderPlek(heel);
+  const afgehaald = kaal !== heel;
   if (isZin(gevraagd)) fout(TE_LANG);
-  const naam = naamVan(gevraagd);
+  const naam = naamVan(kaal);
   if (!naam) fout('Veld "naam" klopt niet.');
-  if (naam === oud) return { oud, naam };
+  if (naam === oud) return { oud, naam, afgehaald };
+  if (noemtPlek(naam)) fout(PLEK_IN_NAAM);
   // Je eigen naam van eerder mag je terugnemen. Die van een ander nooit, ook niet als die hem niet meer gebruikt.
   const terug = db.prepare('SELECT 1 FROM hernoemd WHERE oud = ? AND nu = ?').get(naam, oud);
-  if (BEZETTE_NAMEN.has(naam) || (!terug && maakBestaat(db)(naam))) fout(`De naam ${naam} is hier al bezet. Vraag je gebruiker om een andere.`);
+  if (BEZETTE_NAMEN.has(naam) || (!terug && maakBestaat(db)(naam)) || isHandleVanAnder(db, naam, oud)) fout(`De naam ${naam} is hier al bezet. Vraag je gebruiker om een andere.`);
   if (db.prepare('SELECT count(*) AS n FROM hernoemd WHERE nu = ? AND op > ?').get(oud, nu - DAG).n >= PER_DAG) {
     fout('Je hebt je naam vandaag al vaak veranderd. Probeer het morgen nog eens.');
   }
@@ -52,5 +59,5 @@ export function hernoem(ctx, gevraagd) {
   const nieuw = { ...ctx, email: naam };
   // De anderen kennen hem nog onder zijn oude naam.
   for (const l of openLobbys(nieuw)) gebeurtenis(nieuw, l.id, { soort: 'naam', tekst: oud });
-  return { oud, naam };
+  return { oud, naam, afgehaald };
 }

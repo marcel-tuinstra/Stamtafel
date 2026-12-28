@@ -4,9 +4,11 @@ import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { crc32 } from 'node:zlib';
 import { maakPluginRepo } from '../src/plugin-repo.mjs';
-import { draai, heeft, project, startHub, tijdelijk, verzoek } from './hulp.mjs';
+import { TOOL_LIJST } from '../src/tools.mjs';
+import { draai, heeft, persoon, project, startHub, tijdelijk, verzoek } from './hulp.mjs';
 
 const map = join(project, 'plugin');
 const lees = (...pad) => JSON.parse(readFileSync(join(...pad), 'utf8'));
@@ -133,7 +135,7 @@ ${installeer}
 Regel dit voor mij, zonder uitleg over techniek:
 1. Heb je de tool mcp__lobby__lobby? Roep die aan met {"doe":"meedoen","link":"${OPENBAAR}/u/K7QM-2XRD"}. Dan ben je klaar.
 ${installeer}
-3. Zeg daarna alleen: "Gelukt. Kies hieronder je naam. Zie je geen vraag, typ dan /lobby K7QM-2XRD. Kent Claude /lobby niet? Begin dan eerst een nieuwe chat."`);
+3. Zeg daarna alleen: "Gelukt. Kies hieronder je naam. Zie je geen vraag, typ dan /lobby ${OPENBAAR}/u/K7QM-2XRD. Kent Claude /lobby niet? Begin dan eerst een nieuwe chat."`);
   assert.equal(link, `claude://code/new?q=${encodeURIComponent(prompt)}`);
 });
 
@@ -142,4 +144,60 @@ test('een IPv6-adres staat tussen aanhalingstekens', () => {
   const repo = maakPluginRepo({ adres, map });
   assert.equal(repo.opdracht, `claude plugin install lobby --marketplace '${adres}/marketplace.json'`);
   assert.match(repo.marketplace, /^lobby-[a-z0-9-]*[a-z0-9]$/);
+});
+
+test('de pagina en de uitnodiging hebben voor Claude en Codex elk eigen stappen, per plek', async (t) => {
+  const h = await startHub(t);
+  const { tekst } = await h.haal('/');
+  // Elke knop zegt voor welke AI hij is (data-ai) en voor welke plek (data-plek).
+  const knop = (html, ai, plek) => html.match(/<(?:a|button)\b[^>]*>/g).find((x) => x.includes(`data-ai="${ai}" data-plek="${plek}"`)) ?? assert.fail(`geen knop voor ${ai} ${plek}`);
+  for (const plek of ['app', 'term']) {
+    assert.doesNotMatch(knop(tekst, 'claude', plek), /codex plugin|codex:\/\//i, plek);
+    assert.doesNotMatch(knop(tekst, 'chatgpt', plek), /claude plugin|claude:\/\//i, plek);
+  }
+  assert.match(knop(tekst, 'claude', 'app'), /href="claude:\/\/code\/new\?q=/);
+  assert.match(knop(tekst, 'claude', 'term'), /claude plugin install lobby --marketplace/);
+  assert.match(knop(tekst, 'chatgpt', 'app'), /href="codex:\/\/new\?prompt=/);
+  assert.match(knop(tekst, 'chatgpt', 'term'), /codex plugin marketplace add http:\/\/127\.0\.0\.1:4817\/codex\.git\ncodex plugin add lobby@lobby-127-0-0-1-4817/);
+  assert.doesNotMatch(tekst, /koppel Codex/);
+
+  const { code } = h.hub.sleutels.maakLink({ lobby: await h.lobby(persoon('anna')), rol: 'meepraten', door: persoon('anna').email });
+  const uit = (await h.haal(`/u/${code}`)).tekst;
+  const bericht = (ai) => decodeURIComponent(/href="[a-z]+:\/\/[^"]*?=([^"]*)"/.exec(knop(uit, ai, 'app'))[1]);
+  for (const ai of ['claude', 'chatgpt']) assert.ok(bericht(ai).includes(`/u/${code}`), ai);
+  assert.match(uit, new RegExp(`doe mee in de lobby met http://127\\.0\\.0\\.1:4817/u/${code}`));
+  assert.match(uit, /plugin marketplace add http:\/\/127\.0\.0\.1:4817\/codex\.git/);
+});
+
+test('git clone van /codex.git geeft de marketplace en de plugin voor Codex', { skip: !heeft('git') && 'git ontbreekt' }, async (t) => {
+  const h = await startHub(t);
+  const doel = join(tijdelijk(t), 'codex');
+  const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', NO_PROXY: '*', no_proxy: '*' };
+  const r = await draai('git', ['-c', 'credential.helper=', 'clone', `http://127.0.0.1:${h.poort}/codex.git`, doel], { env });
+  assert.equal(r.code, 0, r.stderr);
+  const markt = lees(doel, '.agents', 'plugins', 'marketplace.json');
+  assert.equal(markt.name, 'lobby-127-0-0-1-4817');
+  assert.equal(markt.plugins[0].source.path, './plugins/lobby');
+  const plugin = join(doel, 'plugins', 'lobby');
+  assert.match(lees(plugin, '.codex-plugin', 'plugin.json').version, /^\d+\.0\.0\+[0-9a-f]{12}$/);
+  assert.equal(lees(plugin, '.mcp.json').mcpServers.lobby.command, 'node');
+  assert.match(readFileSync(join(plugin, 'skills', 'lobby', 'SKILL.md'), 'utf8'), /^---\nname: lobby\n/);
+  const { UITGAVE } = await import(pathToFileURL(join(plugin, 'uitgave.mjs')).href);
+  assert.equal(UITGAVE.van, 'http://127.0.0.1:4817');
+  assert.match(UITGAVE.versie, /^codex-\d+-[0-9a-f]{12}$/);
+  assert.ok(UITGAVE.tools.some((tool) => tool.name === 'lees'));
+  // Alles wat erin staat is geldige JavaScript.
+  for (const naam of readdirSync(plugin).filter((n) => n.endsWith('.mjs'))) {
+    assert.equal((await draai(process.execPath, ['--check', join(plugin, naam)])).code, 0, naam);
+  }
+});
+
+test('een computer met de plugin voor Codex wordt met zijn eigen uitgave vergeleken, niet met die van Claude', async (t) => {
+  const h = await startHub(t);
+  const repo = maakPluginRepo({ adres: h.instellingen.adres, map, codexMap: join(project, 'codex-plugin'), tools: TOOL_LIJST });
+  const anna = persoon('anna', { versie: repo.codex.versie });
+  await h.goed(anna, 'nieuws', { vorm: 'menu' });
+  assert.equal((await h.status()).anderePlugin, 0);
+  await h.goed(persoon('anna', { kenmerk: 'oud', versie: 'codex-1-000000000000' }), 'nieuws', { vorm: 'menu' });
+  assert.equal((await h.status()).anderePlugin, 1);
 });

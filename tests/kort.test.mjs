@@ -261,7 +261,8 @@ test('een database van versie 2 houdt elke regel en laat daarna een besluit zond
   oud.close();
   for (let i = 0; i < 2; i++) {
     const db = openOpslag(map);
-    assert.deepEqual(alles(db).slice(0, 3), eerst);
+    // De kolom voor de computer komt erbij, leeg.
+    assert.deepEqual(alles(db).slice(0, 3), eerst.map((r) => Object.assign(Object.create(null), r, { computer_id: null })));
     if (!i) db.exec(zet(5, 'NULL'));
     assert.equal(alles(db).length, 4);
     assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'regels_oud'").get().n, 0);
