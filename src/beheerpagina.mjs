@@ -400,7 +400,7 @@ function scherm(kopieer, S) {
   function personen(open) {
     return stand.mensen.map((m) => {
       const wie = m.verdacht ? namenVan(m) || m.naam : m.naam;
-      const [sub, nadruk] = m.host ? ['jij, host']
+      const [sub, nadruk] = m.host ? [`jij, host${namenVan(m) && `: ${namenVan(m)}`}`]
         : m.plek === 'eruit' ? ['eruit, leest niets meer', true]
           : m.plek === 'wacht op terug' ? ['link nog niet gebruikt']
             : m.terugOp ? [`terug om ${S.tijd(m.terugOp)}`, true]

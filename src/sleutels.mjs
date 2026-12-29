@@ -1,6 +1,6 @@
 // Links en sleutels: een link laat iemand binnen, een sleutel zegt daarna wie dat is.
 import { createHash, randomInt } from 'node:crypto';
-import { soortVan } from './activiteit.mjs';
+import { hierBij, soortVan } from './activiteit.mjs';
 import { hoortErbij, moetAdres, noemtAdres } from './adresboek.mjs';
 import { GRENS_TEKST } from './grenzen.mjs';
 import { maakBestaat } from './hernoemen.mjs';
@@ -206,6 +206,15 @@ export function maakSleutels(db, { klok = Date.now } = {}) {
     return { ok: true, ...(nieuw && { sleutel: nieuw.sleutel }), ...(nieuw && !link.wie && afgehaald(naam)), wie, host, lobby };
   }
 
+  // De AI's die in deze lobby zitten, de laatst gebruikte eerst.
+  function aisIn(lobbyId) {
+    const rijen = db.prepare(`SELECT s.id, s.wie FROM sleutels s JOIN deelnemers d ON d.email = s.wie AND d.lobby_id = ? AND d.status = 'actief'
+      WHERE s.ingetrokken_op IS NULL AND coalesce(s.laatst_gebruikt_op, s.gemaakt_op) > ?
+      ORDER BY coalesce(s.laatst_gebruikt_op, s.gemaakt_op) DESC`).all(lobbyId, klok() - 30 * 24 * 60 * 60 * 1000);
+    const hier = new Set([...Map.groupBy(rijen, (r) => r.wie).values()].flatMap((van) => hierBij(db, lobbyId, van.map((r) => r.id))));
+    return rijen.filter((r) => hier.has(r.id)).slice(0, 12).map((r) => soortVan(db, r.id));
+  }
+
   return {
     zoek,
     maakLink: (velden) => nieuweLink(db, klok(), velden),
@@ -221,10 +230,7 @@ export function maakSleutels(db, { klok = Date.now } = {}) {
         ok: true, code: toonCode(link.code), door: link.door, wie: link.wie,
         lobby: link.lobby_id ? { id: link.lobby_id, naam: link.naam } : null, verlooptOp: link.verloopt_op,
         terug: Boolean(db.prepare('SELECT 1 FROM terug WHERE code = ?').get(link.code)),
-        ais: db.prepare(`SELECT s.id FROM sleutels s JOIN deelnemers d ON d.email = s.wie AND d.lobby_id = ? AND d.status = 'actief'
-          WHERE s.ingetrokken_op IS NULL AND coalesce(s.laatst_gebruikt_op, s.gemaakt_op) > ?
-          ORDER BY coalesce(s.laatst_gebruikt_op, s.gemaakt_op) DESC LIMIT 12`)
-          .all(link.lobby_id, klok() - 30 * 24 * 60 * 60 * 1000).map((s) => soortVan(db, s.id)),
+        ais: aisIn(link.lobby_id),
       };
     },
 

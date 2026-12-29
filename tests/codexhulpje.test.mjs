@@ -198,6 +198,8 @@ test('een vraag van een ander maakt het stilstaande gesprek wakker, eigen nieuws
 
 test('in een gewekte beurt gebeurt er niets namens de gebruiker', async (t) => {
   const o = await samen(t);
+  // Het venster met de beheerlink hoort nog bij het starten.
+  const eerder = o.a.vensters.length;
   o.anna.beurt('queue');
   assert.match(await o.anna.doe('lobby', { doe: 'stoppen' }), /^Niet gedaan\. Je gebruiker typte dit niet/);
   assert.match(await o.anna.doe('lobby', { doe: 'computer_erbij' }), /^Niet gedaan/);
@@ -206,7 +208,7 @@ test('in een gewekte beurt gebeurt er niets namens de gebruiker', async (t) => {
   assert.match(await o.anna.doe('noteer', { soort: 'besluit', tekst: 'blauw', van: 'persoon' }), /Zet van op "ai"/);
   assert.match(await o.anna.doe('lees'), /de knop bouwen/);
   assert.match(await o.anna.doe('noteer', { soort: 'verdeling', tekst: 'kleur zoeken', van: 'ai' }), /Genoteerd/);
-  assert.equal(o.a.vensters.length, 0);
+  assert.equal(o.a.vensters.length, eerder);
   // Een geplande taak van de app is ook de gebruiker niet. Wat de gebruiker in de app in de wachtrij zet, wel.
   o.anna.beurt('automation_heartbeat_1');
   assert.match(await o.anna.doe('lobby', { doe: 'stoppen' }), /^Niet gedaan/);
@@ -371,6 +373,19 @@ test('beheren via het menu: alleen de host, en de link staat alleen in een venst
   assert.match(await o.anna.zeg('lobby', { doe: 'menu' }), /is gesloten\. Weer openen kan/);
   await slaap(300);
   assert.match(await o.anna.zeg('beheer', { doe: 'heropen' }), /"Knop" is weer open/);
+});
+
+test('wie een lobby start, krijgt meteen ook de beheerlink, in een venster als dat kan', async (t) => {
+  const o = await samen(t);
+  kiest(o.a, 'Gezien');
+  const uit = await o.a.gesprek().zeg('lobby', { doe: 'starten', doel: 'de tweede knop', naam: 'Twee', van: 'persoon' });
+  linkUit(uit);
+  assert.match(o.a.vensters.at(-1).message, /^Je lobby is gestart\. Beheerscherm van "Twee"[\s\S]*\/beheer#/);
+  assert.match(uit, /alleen je gebruiker zag/);
+  assert.doesNotMatch(uit, /beheer#|host-/);
+  // Zonder venster komt hij in de chat, met de waarschuwing erbij.
+  const chat = await o.a.gesprek().zeg('lobby', { doe: 'starten', doel: 'de derde knop', naam: 'Drie', van: 'persoon' });
+  assert.match(chat, /alleen voor je gebruiker[\s\S]*zet de link nergens anders neer[\s\S]*\/beheer#/);
 });
 
 test('nieuwe sessie via het menu, en terug met je link, ook als het eerste antwoord verloren ging', async (t) => {

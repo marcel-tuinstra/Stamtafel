@@ -69,6 +69,30 @@ test('wie van vroeger al met zijn plek heet, krijgt hem er niet dubbel achter', 
   assert.doesNotMatch(uit, /windows-claude-windows-claude/);
 });
 
+test('een oude naam met Windows erin staat op de Mac als apple, en is zo ook te bereiken', async (t) => {
+  const { h } = await samen(t);
+  const pc = mens('kim-windows-claude', 'pc', 'windows-claude');
+  const laptop = mens('kim-windows-claude', 'laptop', 'apple-claude');
+  const gpt = mens('kim-windows-gpt', 'gpt', 'windows-codex');
+  const lobby = await h.lobby(laptop, { naam: 'van kim', meepraten: [gpt, sanne] });
+  await h.goed(laptop, 'vraag', { lobby, tekst: 'vanaf de laptop', van: 'persoon' });
+  await h.goed(pc, 'vraag', { lobby, tekst: 'vanaf de pc', van: 'persoon' });
+  await h.goed(gpt, 'vraag', { lobby, tekst: 'vanaf gpt', van: 'persoon' });
+  const lees = () => h.goed(sanne, 'lees', { lobby, wat: 'alles' });
+  const eerst = await lees();
+  assert.match(regels(eerst, 'vanaf de laptop'), /\(persoon, kim-apple-claude\)/);
+  assert.match(regels(eerst, 'vanaf de pc'), /\(persoon, kim-windows-claude\)/);
+  // Klopt de naam bij de computer, dan blijft hij zoals de persoon hem koos.
+  assert.match(regels(eerst, 'vanaf gpt'), /\(persoon, kim-windows-gpt\)/);
+  await h.goed(sanne, 'vraag', { lobby, tekst: 'naar de laptop', voor: 'kim-apple-claude', van: 'persoon' });
+  assert.equal(h.hub.db.prepare('SELECT max(nummer) AS n, voor FROM werk WHERE lobby_id = ? AND voor IS NOT NULL').get(lobby).voor,
+    h.hub.sleutels.zoek(h.sleutel(laptop)).id);
+
+  // Is er een ander die echt kim heet, dan lijkt niemand op die ander.
+  await erbij(h, lobby, 'kim', 'linux-claude');
+  assert.match(regels(await lees(), 'vanaf de laptop'), /\(persoon, kim-windows-claude\b/);
+});
+
 test('een andere naam voor de persoon laat de plekken heel', async (t) => {
   const { h, doe, lees, namen } = await samen(t);
   await doe(mac, 'vraag', { tekst: 'wie doet wat?', van: 'persoon' });

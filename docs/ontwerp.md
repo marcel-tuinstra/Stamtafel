@@ -216,6 +216,7 @@ De eigenaar zet adressen op de lijst van zijn lobby (`start` met `mensen`, of `n
 - **Plek melden.** Beide plugins sturen bij elk verzoek de kop `X-Lobby-Plek`. De hub neemt alleen `apple-claude`, `windows-claude`, `linux-claude`, `apple-codex`, `windows-codex` en `linux-codex`, en negeert de rest. Meer over de computer gaat niet mee. Claude Code geeft het systeem met `$.session.info()`; WSL is `linux`, onbekend stuurt niets.
 - **Opslaan.** De plek wordt de naam in `computers`, met een nummer als deze persoon hem al heeft. `computers.plek` bewaart de kop: verandert die niet, dan schrijft de hub niets. Leeg betekent dat de gebruiker de naam met `noem` koos, dan blijft die. Niets betekent een naam van voor deze uitgave of uit een koppellink, die wordt vervangen.
 - **Handle** = persoon, streepje, computernaam: `ben-windows-claude`. Alleen om te tonen en aan te spreken. Hij wordt nooit als persoon opgeslagen en bewijst niets. Bij een e-mailadres komt er niets achter, daar staat de computer er los naast.
+- **Een oude naam met een plek erin** (`kim-windows-claude`, kan niet meer nieuw). Klopt die plek bij de computer, dan staat er alleen die naam. Zit de persoon op een andere computer, dan staat er de echte plek: `kim-apple-claude`. Niet als er al iemand `kim` heet. In het beheerscherm staat boven `Kim`, met de computers eronder. Zijn er zo twee anderen met dezelfde naam, dan houden die hun hele naam.
 - **Niet op een ander lijken.** De handle telt alleen als geen andere persoon zo heet en geen andere persoon plus computer dezelfde tekst oplevert. Anders staat er de persoon met de computer er los naast, ook als de botsing pas later ontstaat, en bereikt die tekst alleen wie er letterlijk zo heet.
 - **Tonen** gaat met de computernaam van nu. Is de computer weg of onbekend, dan staat alleen de persoon er. Regels, antwoorden en voortgang van voor deze uitgave hebben geen `computer_id`. Bewaarde tekst wordt niet herschreven. Een taak kan later naar een andere computer gaan, dus een taakbericht toont de persoon met de tekst van toen. Alleen een vraag toont in een bericht de computer als plek.
 - **Oudere hub ertussen.** Een oudere hub wijzigt `computer_id` niet mee. Ga je terug naar een oude hub en daarna weer vooruit, dan kan een regel die daar gewijzigd is de vorige computer tonen.
@@ -856,6 +857,7 @@ Alleen de pagina heeft de status uit de tabel; `/meedoen` antwoordt met 200. `/h
 - Na het kiezen: `Waar gaat het over? Typ het in één zin. Wil je mensen erbij, noem dan hun e-mailadres.`
 - Kent een oudere hub `mensen` niet, dan start de plugin de lobby zonder lijst en zegt dat iedereen de link nodig heeft.
 - Claude start de lobby en geeft de link en de code, elk op een eigen regel (§9). De woorden eromheen kiest Claude zelf.
+- De plugin vraagt daarna meteen `beheer` met `open`. De beheerlink komt apart in beeld, alleen voor de gebruiker (in Codex in een venster, of anders in de chat). Lukt dat niet, dan is de lobby er gewoon.
 - Komt er iemand bij, dan staat er een regel in de chat: `sanne doet nu mee in de lobby.`
 - In gewone taal: iemand weghalen, een nieuwe link maken, sluiten.
 - Een lobby komt op de hub van de plugin. **Mag je daar niet starten, maar op een andere hub wel**, dan komt eerst `Op welk adres mag deze lobby komen?` met die adressen en `Toch niet`. Naam en doel gaan nooit ongevraagd daarheen.
@@ -905,6 +907,7 @@ Alles geldt voor één lobby en alleen voor de eigenaar. Wat je in het scherm do
 ### Openen
 - Elke lobby heeft een sessie: een nummer, een begin, een lobbycode van 8 tekens (`ABCD-2345`) en de hash van de sleutel van de host.
 - `beheer` met `doe: "open"` maakt elke keer een nieuwe host-sleutel (`host-` en 20 tekens in groepjes van 5, 100 bits), een uur geldig. De vorige werkt dan niet meer, en een beheerscherm van deze lobby dat al openstaat, gaat dicht.
+- Iemand met meer computers zit niet met allemaal in elke lobby. Het scherm en de uitnodiging tonen alleen de computers die in deze lobby een chat hebben of er iets lazen of schreven. Is er niets te vinden, dan allemaal. `actief` geldt per lobby: werkt een AI met een andere chat ergens anders, dan staat hier `wacht`, en ging zijn chat hier weg, dan `weg`.
 - De link is `{adres}/beheer#{lobbycode}.{host-sleutel}`. Wat achter `#` staat, stuurt een browser nooit naar de server. De pagina haalt het meteen uit de adresbalk en vult de twee velden. De gebruiker klikt zelf op `Open beheer`.
 - Als sleutel van de lobby telt ook de code van een link uit deze sessie: die staat in wat de host deelt. Het geheim is de host-sleutel.
 - Drie foute pogingen per adres: een kwartier dicht. De goede twee sleutels werken altijd. Foute pogingen tellen mee bij het raden (§5).

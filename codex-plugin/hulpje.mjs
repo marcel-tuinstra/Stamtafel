@@ -191,7 +191,7 @@ async function zoekLobby(g, gezocht) {
 const nuHeet = (uit) => (uit.afgehaald ? ` Je gebruiker heet nu ${uit.wie}. De plek komt er vanzelf achter.` : '');
 
 // Starten gaat op de hub waar deze plugin vandaan komt. De eerste keer is een naam nodig.
-async function starten(g, { naam, doel, van, mensen, als }) {
+async function starten(g, { naam, doel, van, mensen, als }, mens) {
   if (!doel?.trim()) meld('Veld "doel" ontbreekt. Vraag je gebruiker in één zin waar de lobby over gaat.');
   const hub = UITGAVE.van || meld('Deze plugin weet niet van welke hub hij komt. Installeer hem opnieuw vanaf de pagina van de hub.');
   let zei = '';
@@ -216,7 +216,8 @@ async function starten(g, { naam, doel, van, mensen, als }) {
   const uit = await roep(hub, 'start', { ...wat, ...(mensen?.trim() && { mensen }) });
   if (uit.isFout) meld(uit.tekst);
   const id = /Id: ([a-z0-9]{8})\./.exec(uit.tekst)[1];
-  return `${uit.tekst}${zei && `\n${zei.trim()}`}\n\n${await koppel(g, hub, { id, naam: wat.naam })}`;
+  const gekoppeld = await koppel(g, hub, { id, naam: wat.naam });
+  return `${uit.tekst}${zei && `\n${zei.trim()}`}${mens ? await beheerErbij({ hub, lobby: id }) : ''}\n\n${gekoppeld}`;
 }
 
 async function stoppen(g) {
@@ -295,6 +296,17 @@ async function alleenVoorJou({ jij, ai }) {
   if (!jij?.includes('://')) return ai;
   if (await kies(jij, ['Gezien'])) return 'De tekst stond in een venster dat alleen je gebruiker zag. Vraag er niet naar.';
   return `Geef je gebruiker deze tekst letterlijk, en zet de link nergens anders neer (niet in de lobby, een bestand of een website):\n${jij}`;
+}
+
+// Wie een lobby start, krijgt de link van het beheerscherm er meteen bij. Lukt dat niet, of kent een oudere hub geen beheer,
+// dan is de lobby er gewoon: de link kan later nog.
+async function beheerErbij(k) {
+  try {
+    const { jij, ai } = await beheer(k, { doe: 'open' });
+    return `\n\nDe link om deze lobby te beheren is alleen voor je gebruiker, de link om te delen is voor de anderen. Later kan het in het menu, met Beheren.\n${await alleenVoorJou({ jij: `Je lobby is gestart. ${jij}`, ai })}`;
+  } catch {
+    return '';
+  }
 }
 
 // Een nieuwe sessie zet iedereen eruit. Het ja komt uit een venster. Kan dat niet, dan uit een volgende beurt die de gebruiker zelf typte.
@@ -405,7 +417,7 @@ async function lobbyTool(g, e, mens) {
   const kijkt = e.doe === 'kijken' || e.doe === 'computers';
   if (!mens && !kijkt) return NIET_GETYPT;
   if (e.doe === 'menu') return menu(g);
-  if (e.doe === 'starten') return starten(g, e);
+  if (e.doe === 'starten') return starten(g, e, mens);
   if (e.doe === 'meedoen') return meedoen(g, e);
   if (e.doe === 'verder') return verder(g, await zoekLobby(g, e.lobby));
   if (e.doe === 'stoppen') return stoppen(g);

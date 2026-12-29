@@ -543,13 +543,67 @@ test('van wie er niet in zit, ziet de host geen AI\'s die er later bij kwamen', 
 });
 
 test('met een e-mailadres houd je de computers van iemand uit elkaar', async (t) => {
-  const { h, open, beheer } = await proef(t);
-  await h.goed({ ...ben, plek: 'apple-claude' }, 'nieuws', { vorm: 'menu' });
-  await h.goed({ ...ben, plek: 'windows-codex', kenmerk: 'tweede' }, 'nieuws', { vorm: 'menu' });
+  const { h, lobby, open, beheer } = await proef(t);
+  await h.goed({ ...ben, plek: 'apple-claude' }, 'nieuws', { vorm: 'wek', koppel: true, sessie: 'a', lobby });
+  await h.goed({ ...ben, plek: 'windows-codex', kenmerk: 'tweede' }, 'nieuws', { vorm: 'wek', koppel: true, sessie: 'b', lobby });
   const namen = beheer.stand(open().houder).mensen.find((m) => m.wie === ben.email).ais.map((a) => a.naam);
   assert.equal(namen.length, 2);
   assert.equal(new Set(namen).size, 2, namen.join());
   for (const naam of namen) assert.match(naam, /^ben@voorbeeld\.nl \(.+\)$/);
+});
+
+test('een lobby toont alleen de AI\'s die erin zitten, en of ze hier bezig zijn', async (t) => {
+  const { h, lobby, open, beheer } = await proef(t);
+  const mac = { ...sanne, plek: 'apple-claude' };
+  const pc = { ...sanne, plek: 'windows-codex', kenmerk: 'pc' };
+  const oud = { ...sanne, plek: 'windows-claude', kenmerk: 'oud' };
+  const tweede = await h.lobby(mac, { naam: 'hek' });
+  const erin = (wie, waar, sessie) => h.goed(wie, 'nieuws', { vorm: 'wek', koppel: true, lobby: waar, sessie });
+  await erin(mac, lobby, 'm1');
+  await erin(pc, lobby, 'p1');
+  await erin(oud, tweede, 'o1');
+  await h.goed(oud, 'lees', { lobby: tweede });
+  const { houder } = open();
+  const hier = () => beheer.stand(houder).mensen[0].ais.map((a) => [a.naam.match(/\((.+)\)/)[1], a.stand]);
+  assert.deepEqual(hier().map(([naam]) => naam), ['apple-claude', 'windows-codex'], 'windows-claude zit alleen in de andere lobby');
+
+  // De chat op de pc gaat verder in de andere lobby, met iets doen. Hier is hij dan weg, ook al is hij druk.
+  await erin(pc, tweede, 'p1');
+  await h.goed(pc, 'lees', { lobby: tweede });
+  assert.deepEqual(hier(), [['apple-claude', 'actief'], ['windows-codex', 'weg']]);
+
+  // De mac werkt een half uur met een andere chat in de andere lobby. De chat hier staat nog open.
+  h.klok.verder(30 * MINUUT);
+  await erin(mac, tweede, 'm2');
+  await h.goed(mac, 'lees', { lobby: tweede });
+  assert.deepEqual(hier()[0], ['apple-claude', 'wacht']);
+
+  // Ook wie op de link kijkt, ziet alleen wie er in deze lobby zit: twee van Sanne, en Ben en Kim.
+  const { code } = h.hub.sleutels.maakLink({ lobby, rol: 'meepraten', door: sanne.email });
+  assert.equal(h.hub.sleutels.bekijk(code.replace('-', '')).ais.length, 4);
+});
+
+test('een oude naam met een computer erin: boven staat de persoon, eronder de computer van nu', async (t) => {
+  const { h, beheer } = await proef(t);
+  const oud = (naam, plek, kenmerk = plek) => persoon(naam, { email: naam, kenmerk, plek });
+  const laptop = oud('eva-windows-claude', 'apple-claude');
+  const gpt = oud('eva-windows-gpt', 'windows-codex');
+  const lobby = await h.lobby(laptop, { naam: 'van eva', meepraten: [gpt] });
+  await h.goed(gpt, 'lees', { lobby });
+  const mensen = () => {
+    const { id } = h.hub.sleutels.zoek(h.sleutel(laptop));
+    const nieuw = openBeheer({ db: h.hub.db, nu: h.klok(), email: laptop.email, computerId: id, adres: ADRES, host: true }, lobby);
+    const { koekje } = beheer.open({ lobby: nieuw.lobbysleutel, host: nieuw.hostsleutel }, BRON);
+    const stand = beheer.stand(beheer.houder(koekje));
+    assert.equal(stand.host.naam, 'Eva');
+    return stand.mensen.map((m) => [m.naam, ...m.ais.map((a) => a.naam)]);
+  };
+  assert.deepEqual(mensen(), [['Eva', 'eva-apple-claude'], ['Eva', 'eva-windows-gpt']]);
+  // Twee anderen die zo hetzelfde heten: dan de hele naam, zodat de host de goede eruit haalt.
+  const tweede = oud('eva-apple-gpt', 'apple-codex');
+  await h.meedoen(h.hub.sleutels.maakLink({ lobby, rol: 'meepraten', door: laptop.email }).code, undefined, { sleutel: h.sleutel(tweede) });
+  await h.goed(tweede, 'lees', { lobby });
+  assert.deepEqual(mensen().map(([naam]) => naam), ['Eva', 'Eva-apple-gpt', 'Eva-windows-gpt']);
 });
 
 // Dagen verder zonder dat er iets gebeurt. Het verzoek laat het opruimen meelopen.

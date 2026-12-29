@@ -51,6 +51,9 @@ export const WIJZIGINGEN = [
     'Een gesloten lobby kan weer open: vraag het je AI.',
     'Het menu is anders ingedeeld: stoppen, wisselen en bijwerken staan nu bij elkaar.',
   ] },
+  { nr: 12, wat: [
+    'Wie een lobby start, krijgt meteen twee links: een om te delen en een om te beheren. Die laatste is alleen voor de gebruiker zelf.',
+  ] },
 ];
 export const NR = WIJZIGINGEN.at(-1).nr;
 // Sinds deze uitgave houdt de plugin de beheerlink bij de AI weg en vraagt hij eerst om een ja.

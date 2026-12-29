@@ -1,7 +1,7 @@
 // Een plek is de computer van een persoon: welk systeem en welke AI. Met de persoon ervoor is dat de handle, zoals
 // ben-windows-claude. Die is alleen om te tonen en aan te spreken: wie iemand is en wat hij mag, hangt aan de sleutel.
 import { noemComputer } from './computers.mjs';
-import { lijktHandle } from './namen.mjs';
+import { lijktHandle, plekIn, zonderPlek } from './namen.mjs';
 
 const DAG = 24 * 60 * 60 * 1000;
 
@@ -18,6 +18,16 @@ export function zetPlek(ctx, plek) {
   ctx.db.prepare('UPDATE computers SET plek = ? WHERE id = ?').run(plek, ctx.computerId);
 }
 
+function handleVan({ wie, naam, plek }, personen) {
+  // Bij een e-mailadres komt er niets achter: ben@voorbeeld.nl-mac lijkt een ander adres.
+  if (wie.includes('@')) return null;
+  if (!lijktHandle(wie)) return `${wie}-${naam}`;
+  // Wie van vroeger al ben-windows-claude heet, krijgt het er niet nog eens achter. Maar zit hij nu op zijn Mac, dan klopt
+  // die naam daar niet: dan staat er ben-apple-claude. Niet als er al een ander ben heet, want dan leek hij die ander.
+  const kaal = zonderPlek(wie);
+  return plek && plek !== plekIn(wie) && kaal && !personen.has(kaal) ? `${kaal}-${naam}` : null;
+}
+
 // Wie er zijn en welke computers ze hebben, in één vraag, en pas als er een nodig is. Zo kost een lange lijst geen vraag
 // per regel.
 function alles(db) {
@@ -26,18 +36,17 @@ function alles(db) {
   // Elke tekst die uit een persoon en zijn computer komt, met wie het dan is.
   const handles = new Map();
   // Ook wie al wel meedoet maar nog geen sleutel heeft, heet zo.
-  for (const r of db.prepare(`SELECT s.id, s.wie, CASE WHEN s.ingetrokken_op IS NULL THEN c.naam END AS naam,
+  for (const r of db.prepare(`SELECT s.id, s.wie, CASE WHEN s.ingetrokken_op IS NULL THEN c.naam END AS naam, c.plek,
       coalesce(s.laatst_gebruikt_op, s.gemaakt_op) AS op, s.gemaakt_op AS gemaakt, s.rowid AS rij
     FROM sleutels s LEFT JOIN computers c ON c.id = s.id
-    UNION ALL SELECT NULL, email, NULL, NULL, NULL, NULL FROM deelnemers ORDER BY gemaakt, rij`).all()) {
+    UNION ALL SELECT NULL, email, NULL, NULL, NULL, NULL, NULL FROM deelnemers ORDER BY gemaakt, rij`).all()) {
     personen.add(r.wie);
     if (!r.naam) continue;
     computers.set(r.id, r);
-    // Bij een e-mailadres komt er niets achter: ben@voorbeeld.nl-mac lijkt een ander adres.
-    // En wie van vroeger al ben-windows-claude heet, krijgt het er niet nog eens achter.
-    if (r.wie.includes('@') || lijktHandle(r.wie)) continue;
-    const tekst = `${r.wie}-${r.naam}`;
-    handles.set(tekst, [...(handles.get(tekst) ?? []), { wie: r.wie, computer: r.naam }]);
+  }
+  for (const r of computers.values()) {
+    r.handle = handleVan(r, personen);
+    if (r.handle) handles.set(r.handle, [...(handles.get(r.handle) ?? []), { wie: r.wie, computer: r.naam }]);
   }
   return { computers, personen, handles };
 }
@@ -60,16 +69,19 @@ export function maakNamen(db) {
   };
   // Kan de handle niet, dan staat alleen de persoon er, met de computer er los naast.
   const handle = (wie, id) => {
-    const naam = plek(wie, id);
-    return naam && vanHandle(`${wie}-${naam}`)?.wie === wie ? `${wie}-${naam}` : wie;
+    const tekst = plek(wie, id) && lijst().computers.get(id).handle;
+    return tekst && vanHandle(tekst)?.wie === wie ? tekst : wie;
   };
   return {
     plek,
     mogelijk,
     vanHandle,
     wie: handle,
-    // De computer, alleen als de handle hem niet al noemt.
-    los: (wie, id) => (handle(wie, id) === wie ? plek(wie, id) : null),
+    // De computer, alleen als de handle of de naam zelf hem niet al noemt.
+    los: (wie, id) => {
+      const naam = handle(wie, id) === wie ? plek(wie, id) : null;
+      return naam !== plekIn(wie) ? naam : null;
+    },
     // Voor de lijst van deelnemers. Een computer die een maand niets deed, telt niet meer mee.
     plekken: (wie, nu) => [...lijst().computers.values()].filter((c) => c.wie === wie && c.op > nu - 30 * DAG).map((c) => c.naam),
     // Voor welke computer is een vraag bedoeld?

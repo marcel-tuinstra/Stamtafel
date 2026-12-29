@@ -38,6 +38,7 @@ async function opzet($: any, on: any, { lobby = true, sleutel = true, noteer = '
     if (name === 'computers') return tekst(a.doe === 'erbij' ? JSON.stringify({ link: LINK, code: 'K7QM-2XRD', minuten: 15 }) : a.doe === 'lijst' ? s.computers : 'COMPUTERS')
     if (name === 'lees') return tekst('HET DOSSIER')
     if (name === 'sluit') return tekst('Lobby "Folder" is gesloten.')
+    if (name === 'beheer' && s.zonderBeheer) return tekst('Fout: Onbekende tool.', { isError: true })
     if (name === 'beheer') return tekst(JSON.stringify(a.doe === 'heropen' ? { ai: 'WEER OPEN' } : { jij: 'LINK http://127.0.0.1:4817/beheer#GEHEIM', ai: 'VOOR CLAUDE' }))
     if (name === 'pushen') return tekst(JSON.stringify(a.doe === 'wie' ? { lobby: 'Folder', computers: [{ id: 'c1', naam: 'mac' }] } : { aantal: 1 }))
     if (name === 'noteer') return tekst(noteer || 'Genoteerd als #1 (verdeling).')
@@ -1488,6 +1489,22 @@ test('een nieuwe sessie van Claude gaat pas door na een ja in een venster met de
   s.keuzes = ['Ja, nieuwe sessie']
   expect(await tool('beheer', { doe: 'nieuwe_sessie', mee: 'ben' })).toBe('VOOR CLAUDE')
   expect(beheerVragen(s)).toEqual([{ tool: 'beheer', doe: 'nieuwe_sessie', mee: 'ben', lobby: 'abcd2345', apart: true }])
+})
+
+test('wie een lobby start, ziet meteen ook de beheerlink, en Claude niet', async ($, on) => {
+  const { s, tool } = await opzet($, on, { lobby: false })
+  const uit = await tool('lobby', { doe: 'starten', doel: 'folder' })
+  expect(uit).toContain(LINK)
+  expect(uit).toContain('DE REGELS')
+  expect(uit).toContain('beheren staat ook in beeld')
+  expect(uit).not.toContain('GEHEIM')
+  expect(s.logs.at(-1)).toContain('beheer#GEHEIM')
+  expect(beheerVragen(s)).toEqual([{ tool: 'beheer', doe: 'open', lobby: 'abcd2345', apart: true }])
+  // Een hub zonder beheer: de lobby start gewoon.
+  s.zonderBeheer = true
+  const zonder = await tool('lobby', { doe: 'starten', doel: 'folder' })
+  expect(zonder).toContain(LINK)
+  expect(zonder).not.toContain('beheren')
 })
 
 test('in een gewekte beurt doet Claude niets aan het beheer', async ($, on) => {

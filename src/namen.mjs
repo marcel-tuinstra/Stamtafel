@@ -26,6 +26,11 @@ const AI = '(?:claude|codex|gpt|chatgpt)';
 const PLEK_ACHTER = new RegExp(`(?:-${SYSTEEM}-${AI}(?:-\\d+)?)+$`, 'i');
 export const zonderPlek = (naam) => naam.replace(PLEK_ACHTER, '');
 export const lijktHandle = (naam) => PLEK_ACHTER.test(naam);
+// Welke plek staat er al in deze naam? Zoals de plugin hem schrijft: ben-mac-gpt is apple-codex.
+export function plekIn(naam) {
+  const [, systeem, ai] = new RegExp(`-(${SYSTEEM})-(${AI})(?:-\\d+)?$`, 'i').exec(naam) ?? [];
+  return systeem ? `${systeem.toLowerCase().replace('mac', 'apple')}-${ai.toLowerCase().replace(/^(?:chat)?gpt$/, 'codex')}` : null;
+}
 // Staat er dan nog een computer of AI in, dan mag je niet nieuw zo heten: je leek op de plek van een ander.
 const PLEK_ERIN = new RegExp(`-${SYSTEEM}(?:-\\d+)?$|-${SYSTEEM}-${AI}(?=-|$)`, 'i');
 export const noemtPlek = (naam) => PLEK_ERIN.test(naam);

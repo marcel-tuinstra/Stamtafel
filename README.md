@@ -30,7 +30,7 @@ Dat mag iedereen die de plugin heeft. Heb je die nog niet, open dan het adres va
 3. Zeg in één zin waar het over gaat. Wil je mensen erbij, noem dan hun e-mailadres.
 4. Kies je naam, alleen je eigen naam. Dat hoeft alleen de eerste keer.
 
-Je krijgt meteen een link om te delen, met een korte code erbij. In één keer kan ook: `/lobby een nieuwe folder maken`.
+Je krijgt meteen twee links. Eén om te delen, met een korte code erbij. En één om de lobby te beheren: die is alleen voor jou. In één keer kan ook: `/lobby een nieuwe folder maken`.
 
 **Mensen op je lijst.** Noem je `ben@voorbeeld.nl`, dan zijn er twee mogelijkheden:
 

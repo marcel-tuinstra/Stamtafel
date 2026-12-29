@@ -2,10 +2,10 @@
 // beheerscherm in de browser. Alles daar geldt alleen voor die ene lobby, met dezelfde regels als in de chat.
 // Een nieuwe sessie zet iedereen eruit; wie terug mag, krijgt een eigen link (zie komTerug in sleutels.mjs).
 import { createHash } from 'node:crypto';
-import { KWARTIER, kwamNog, lobbyStand, standVan } from './activiteit.mjs';
+import { hierBij, KWARTIER, kwamNog, lobbyStand, standIn } from './activiteit.mjs';
 import { heet } from './adresboek.mjs';
 import { computersVan } from './computers.mjs';
-import { linkNaar, naamVan, willekeurig } from './namen.mjs';
+import { linkNaar, naamVan, willekeurig, zonderPlek } from './namen.mjs';
 import { ipSleutel } from './netwerk.mjs';
 import {
   eisRol, fout, foutSinds, gebeurtenis, geldigeLink, heropen, HUB, inTransactie, kiesLobby, LobbyFout, lobbyVol, nieuweLink,
@@ -61,6 +61,9 @@ export function openBeheer(ctx, verwijzing) {
 
 // Het deel voor de @, met een hoofdletter.
 const toonNaam = (wie) => wie.split('@')[0].replace(/^./u, (letter) => letter.toUpperCase());
+// Een oude naam met de computer erin, zoals kim-windows-claude, klopt maar voor één computer. Hier staan de computers er
+// los onder, dus boven staat alleen Kim.
+const toonPersoon = (wie) => toonNaam(zonderPlek(wie) || wie);
 
 // Vanuit het beheerscherm staat wat er gebeurt op naam van de hub: dan hoort ook de computer die om beheer vroeg het.
 function begin(ctx, verwijzing, mee, { behoud = null, computerId = ctx.computerId } = {}) {
@@ -131,14 +134,15 @@ export function maakBeheer({ db, klok, toegang, adres }) {
 
   // Van wie er niet in zit, ziet de host niet wat zijn AI elders doet: van een genodigde niets, en van wie eruit is
   // alleen de computers die er toen al waren.
-  function aisVan(wie, plek, toen, namen, nu) {
+  function aisVan(lobbyId, wie, plek, toen, namen, nu) {
     if (plek === 'uitgenodigd') return [];
     const bestond = db.prepare('SELECT 1 FROM sleutels WHERE id = ? AND gemaakt_op <= ?');
-    return computersVan({ db, nu, email: wie }).filter(({ id }) => plek === 'binnen' || bestond.get(id, toen)).map(({ id }) => {
+    const ids = computersVan({ db, nu, email: wie }).map(({ id }) => id).filter((id) => plek === 'binnen' || bestond.get(id, toen));
+    return hierBij(db, lobbyId, ids).map((id) => {
       // Bij een e-mailadres past de computer niet in de handle: zet hem erachter, anders staat er twee keer hetzelfde.
       const computer = namen.los(wie, id);
       const naam = computer ? `${wie} (${computer})` : namen.wie(wie, id);
-      return { naam, ...standVan(db, nu, id), ...(plek !== 'binnen' && { stand: 'weg', sinds: toen }) };
+      return { naam, ...standIn(db, nu, lobbyId, id), ...(plek !== 'binnen' && { stand: 'weg', sinds: toen }) };
     });
   }
 
@@ -150,18 +154,23 @@ export function maakBeheer({ db, klok, toegang, adres }) {
     const terug = perNaam(alle('SELECT t.*, k.ingetrokken_op, k.verloopt_op FROM terug t JOIN links k ON k.code = t.code WHERE t.lobby_id = ?'), 'wie');
     const vreemd = new Set(alle('SELECT wie FROM verdacht WHERE lobby_id = ? AND bekend = 0').map((v) => v.wie));
     const namen = maakNamen(db);
-    return [...new Set([...leden.keys(), ...eruit.keys(), ...terug.keys()])]
+    const wies = [...new Set([...leden.keys(), ...eruit.keys(), ...terug.keys()])];
+    // Heten er zo twee hetzelfde, dan houden ze hun hele naam: anders haalt de host de verkeerde eruit.
+    const anderen = wies.filter((wie) => wie !== lobby.eigenaar).map(toonPersoon);
+    const korter = (wie) => wie === lobby.eigenaar || anderen.filter((naam) => naam === toonPersoon(wie)).length === 1;
+    return wies
       .sort((a, b) => (b === lobby.eigenaar) - (a === lobby.eigenaar) || a.localeCompare(b))
       .map((wie) => {
         const [lid, oud, link] = [leden.get(wie), eruit.get(wie), terug.get(wie)];
         const wacht = !lid && link && link.gebruikt_op === null && link.ingetrokken_op === null && link.verloopt_op > nu;
         const plek = lid ? (lid.status === 'actief' ? 'binnen' : 'uitgenodigd') : wacht ? 'wacht op terug' : 'eruit';
+        const ais = aisVan(lobby.id, wie, plek, oud?.op ?? sessie.begonnen_op, namen, nu);
         return {
-          wie, naam: toonNaam(wie), host: wie === lobby.eigenaar, rol: (lid ?? oud ?? link).rol, plek,
+          wie, naam: ais.length && korter(wie) ? toonPersoon(wie) : toonNaam(wie), host: wie === lobby.eigenaar, rol: (lid ?? oud ?? link).rol, plek,
           terugOp: lid ? link?.gebruikt_op ?? null : null,
           link: wacht ? linkNaar(adres, toonCode(link.code)) : null,
           verdacht: vreemd.has(wie),
-          ais: aisVan(wie, plek, oud?.op ?? sessie.begonnen_op, namen, nu),
+          ais,
         };
       });
   }
@@ -179,7 +188,7 @@ export function maakBeheer({ db, klok, toegang, adres }) {
     const link = open ? geldigeLink(db, nu, lobbyId, 'meepraten') ?? geldigeLink(db, nu, lobbyId, 'meekijken') : null;
     return {
       lobby: { naam: lobby.naam, status: lobby.status, openSinds: heropend ?? lobby.gemaakt_op, activiteit, sluitOp: open ? sluitOp : null },
-      host: { naam: toonNaam(lobby.eigenaar) },
+      host: { naam: toonPersoon(lobby.eigenaar) },
       tot,
       sessieSinds: sessie.begonnen_op,
       nieuweSessie: sessie.nummer > 1 && nu - sessie.begonnen_op < DAG,

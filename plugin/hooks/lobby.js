@@ -259,7 +259,8 @@ async function starten($, { naam, doel, van, mensen, als }) {
   if (zonderLijst) uit = await roep($, hub, 'start', wat);
   if (uit.isFout) meld(uit.reden === 'sleutel' ? GEEN_TOEGANG : uit.tekst);
   const id = /Id: ([a-z0-9]{8})\./.exec(uit.tekst)[1];
-  return `${uit.tekst}${zei}${zonderLijst ? '\nMensen op een lijst zetten kan hier nog niet. Zeg tegen je gebruiker dat iedereen de link nodig heeft.' : ''}\n\n${await koppel($, hub, { id, naam: naam ?? doel })}`;
+  const gekoppeld = await koppel($, hub, { id, naam: naam ?? doel });
+  return `${uit.tekst}${zei}${zonderLijst ? '\nMensen op een lijst zetten kan hier nog niet. Zeg tegen je gebruiker dat iedereen de link nodig heeft.' : ''}${await beheerErbij($, { hub, lobby: id })}\n\n${gekoppeld}`;
 }
 
 // Een andere naam, op de hub van deze chat. Zonder lobby: op die van de plugin, of anders de eerste die deze computer kent.
@@ -358,6 +359,19 @@ async function beheer($, k, invoer) {
   const uit = await roep($, k.hub, 'beheer', { ...invoer, lobby: k.lobby, apart: true });
   if (uit.isFout) meld(uit.reden === 'sleutel' ? GEEN_TOEGANG : uit.tekst);
   return JSON.parse(uit.tekst);
+}
+
+// Wie een lobby start, krijgt de link van het beheerscherm er meteen bij. Lukt dat niet, of kent een oudere hub geen beheer,
+// dan is de lobby er gewoon: de link kan later nog.
+async function beheerErbij($, k) {
+  if (nietGetypt()) return '';
+  try {
+    const { jij } = await beheer($, k, { doe: 'open' });
+    $.ui.log(`${jij}\nLater weer nodig? Typ /lobby en kies Beheren.`);
+    return '\nDe link om deze lobby te beheren staat ook in beeld, alleen voor je gebruiker. Jij ziet hem niet: vraag er niet naar. Zeg erbij dat die link alleen voor je gebruiker is, en de link om te delen voor de anderen. Later kan het met /lobby, dan Beheren.';
+  } catch {
+    return '';
+  }
 }
 
 const metHoofdletter = (wie) => wie.split('@')[0].replace(/^./u, (letter) => letter.toUpperCase());

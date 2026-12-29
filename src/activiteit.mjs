@@ -45,6 +45,38 @@ export function standVan(db, nu, computerId) {
   return { soort, stand: 'weg', sinds: contact };
 }
 
+// Wanneer was elke computer voor het laatst met deze lobby bezig, en hoort er nu een chat bij? Wat de hub zelf schreef bij een naam of
+// computer erbij, komt in al iemands lobby's te staan en zegt dus niets.
+const sporenIn = (db, lobbyId) => new Map(db.prepare(`SELECT computer_id AS id, max(op) AS op, max(chat) AS chat FROM (
+    SELECT computer_id, mens_op AS op, trim(sessie) <> '' AS chat FROM wekplekken WHERE lobby_id = :lobby
+    UNION ALL SELECT computer_id, gezien_op, 0 FROM gelezen WHERE lobby_id = :lobby
+    UNION ALL SELECT computer_id, op, 0 FROM verdacht WHERE lobby_id = :lobby
+    UNION ALL SELECT computer_id, op, 0 FROM gebeurtenissen WHERE lobby_id = :lobby AND soort NOT IN ('stil', 'verdacht', 'naam', 'computer', 'sessie')
+  ) WHERE computer_id IS NOT NULL GROUP BY computer_id`).all({ lobby: lobbyId }).map((r) => [r.id, r]));
+
+// Iemand met meer computers zit niet met allemaal in elke lobby. ids: de computers van één persoon; dit geeft die van deze lobby.
+// Is er van geen enkele iets te vinden, dan allemaal: liever een te veel dan dat de host iemand mist.
+export function hierBij(db, lobbyId, ids) {
+  const sporen = sporenIn(db, lobbyId);
+  const hier = ids.filter((id) => sporen.has(id));
+  return hier.length ? hier : ids;
+}
+
+// De stand in één lobby. Werkt een AI nu in een andere lobby, dan wacht hij hier. Ging zijn chat hier weg, dan is hij hier weg.
+export function standIn(db, nu, lobbyId, computerId) {
+  const stand = standVan(db, nu, computerId);
+  const spoor = sporenIn(db, lobbyId).get(computerId);
+  // Zonder plugin is er geen chat om te volgen: dan telt wat de computer zelf doet.
+  if (!spoor || !db.prepare('SELECT 1 FROM wekplekken WHERE lobby_id = ? AND computer_id = ?').get(lobbyId, computerId)) return stand;
+  if (!spoor.chat) return { ...stand, stand: 'weg', sinds: spoor.op };
+  if (stand.stand !== 'actief' || nu - spoor.op < KWARTIER) return stand;
+  // Lang achter elkaar bezig zonder iets te melden: dan hoort het bij de lobby waar hij het laatst was.
+  const elders = db.prepare(`SELECT 1 FROM wekplekken w WHERE w.computer_id = :id AND w.lobby_id <> :lobby AND trim(w.sessie) <> ''
+    AND max(w.mens_op, coalesce((SELECT max(gezien_op) FROM gelezen g WHERE g.lobby_id = w.lobby_id AND g.computer_id = w.computer_id), 0)) > :op LIMIT 1`)
+    .get({ id: computerId, lobby: lobbyId, op: spoor.op });
+  return elders ? { ...stand, stand: 'wacht', sinds: spoor.op } : stand;
+}
+
 // Wanneer gebeurde er voor het laatst iets in deze lobby? Wat de hub zelf zei, en een naam of computer erbij, telt niet:
 // dat is niet praten. laatst: daar telt de stilte vanaf.
 export function lobbyStand(db, nu, lobby) {
