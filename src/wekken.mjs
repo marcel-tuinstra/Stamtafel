@@ -1,6 +1,7 @@
 // Welke sessie hoort bij een lobby, is er iets waarvoor die wakker moet worden, en wat mag die dan?
-import { aantalKlaar, computersVan, INHOUD, magAfronden, magDoen, neemAan, nogVrijTeGeven, programmaVan } from './computers.mjs';
+import { aantalKlaar, computersVan, INHOUD, IS_LID, magAfronden, magDoen, neemAan, nogVrijTeGeven, programmaVan, VAN_LID } from './computers.mjs';
 import { bevestigPost, onthoudPost, post, postGezien } from './dicht.mjs';
+import { systeemVan } from './kwijt.mjs';
 import { bevestig, sessieId, volgnummer } from './nieuws.mjs';
 import { HUB, kijker, ZICHTBAAR } from './opslag.mjs';
 import { maakNamen } from './plek.mjs';
@@ -151,7 +152,7 @@ const REDENEN = `CASE
       OR (r.voor IS NOT NULL AND l.eigenaar = :email AND NOT ${KAN_MEEPRATEN('r.voor')}))
     AND NOT EXISTS (SELECT 1 FROM antwoorden a WHERE a.lobby_id = g.lobby_id AND a.vraag_nummer = g.nummer AND a.door = :email)
   WHEN g.soort = 'antwoord' THEN g.voor_email = :email AND r.vervallen = 0
-  WHEN g.soort = 'verdeling' THEN (r.wie = :email AND (r.stand <> 'klaar' OR r.vervallen = 1))
+  WHEN g.soort = 'verdeling' THEN (r.wie = :email AND (r.vervallen = 1 OR (r.stand <> 'klaar' AND ${VAN_LID('r')})))
     OR (l.eigenaar = :email AND r.stand = 'klaar' AND r.vervallen = 0 AND ${WERD_KLAAR})
     OR (l.eigenaar = :email AND (r.stand = 'klaar' OR r.vervallen = 1) AND NOT EXISTS (
       SELECT 1 FROM regels x WHERE x.lobby_id = g.lobby_id AND x.soort = 'verdeling' AND x.vervallen = 0 AND x.stand <> 'klaar'))
@@ -245,6 +246,7 @@ export function vragenHier(ctx, sessie, lobby) {
       (SELECT group_concat(t.computer_id) FROM getoond t WHERE t.lobby_id = r.lobby_id AND t.nummer = r.nummer AND t.email = :email) AS getoond
     FROM regels r JOIN gebeurtenissen g ON g.lobby_id = r.lobby_id AND g.nummer = r.nummer AND g.soort = 'vraag'
     WHERE r.lobby_id = :lobby AND r.soort = 'vraag' AND r.voor = :email AND r.status = 'open' AND r.vervallen = 0 AND r.aanname = 0
+      AND ${IS_LID('r.lobby_id', 'r.gemaakt_door')}
       AND NOT EXISTS (SELECT 1 FROM antwoorden a WHERE a.lobby_id = r.lobby_id AND a.vraag_nummer = r.nummer AND a.door = :email AND a.tekst LIKE 'Aanname: %')
     GROUP BY g.nummer ORDER BY id`).all({ email: ctx.email, lobby: lobby.id })
     .filter((g) => !(g.door === ctx.email && g.computer_id === wie.computer))
@@ -311,7 +313,14 @@ function takenHier(ctx, lobby, { nieuw, stil, kreeg }, actief) {
     return stil.has(id) || !(bezig.length + los.length);
   });
   if (vrij !== ctx.computerId) return [];
-  return nieuw.filter((n) => wektNog(n) && !actief.some((id) => kreeg(id, n))).map((n) => ({ ...n, soort: 'verdeling' }));
+  // Van wie er niet meer in zit, maakt een taak niemand wakker.
+  return nieuw.filter((n) => (n.lid || n.vervallen) && wektNog(n) && !actief.some((id) => kreeg(id, n))).map((n) => ({ ...n, soort: 'verdeling' }));
+}
+
+function tekstVan(ctx, lobby, nummer) {
+  const g = ctx.db.prepare(`SELECT door, computer_id FROM gebeurtenissen g WHERE lobby_id = ? AND nummer = ? AND soort = 'verdeling' AND ${INHOUD('g')}
+    ORDER BY id DESC LIMIT 1`).get(lobby.id, nummer);
+  return g?.door === ctx.email ? systeemVan(ctx, g.computer_id) : null;
 }
 
 // Heeft de gebruiker hier eigen werk, is er nieuws dat hij nog niet zag, en veranderde een ander intussen zijn taken?
@@ -365,7 +374,7 @@ export function wek(ctx, sessie, lobby, sinds, kan, lijst) {
       AND (g.id > w.verwerkt_id OR g.soort = 'vraag')
     JOIN regels r ON r.lobby_id = g.lobby_id AND r.nummer = g.nummer
     WHERE w.email = :email AND w.lobby_id = :lobby AND w.computer_id = :computer AND w.sessie = :sessie
-      AND ${KAN_MEEPRATEN('w.email')} AND CASE WHEN g.door <> w.email THEN ${REDENEN}
+      AND ${KAN_MEEPRATEN('w.email')} AND (g.computer_id = '${HUB}' OR ${IS_LID('g.lobby_id', 'g.door')}) AND CASE WHEN g.door <> w.email THEN ${REDENEN}
         ELSE :meer = 1 AND g.computer_id <> w.computer_id AND ${REDENEN_EIGEN} END ORDER BY g.id DESC LIMIT 200`).all({ ...wie, meer: Number(meer) });
   // Iemand kwam binnen terwijl er veel geraden werd. Dat wekt alleen de host. Er hoort geen regel bij, dus staat het niet hierboven.
   redenen = [...redenen, ...db.prepare(`SELECT g.id, g.door, g.soort, g.nummer, g.computer_id, g.voor_email, NULL AS voor, 0 AS via FROM wekplekken w
@@ -399,6 +408,8 @@ export function wek(ctx, sessie, lobby, sinds, kan, lijst) {
       // Alleen eigen werk dat af is. Dat telt ook niet als een beurt waarin niets af kwam.
       af: redenen.length > 0 && redenen.every((g) => eigenKlaar(ctx, g) || uitProgramma(ctx, g)),
       taak,
+      // Op welk soort eigen computer de tekst van die taak het laatst vandaan kwam. Null: dat weten we niet.
+      taakVan: taak ? tekstVan(ctx, lobby, taak) : null,
       mag: stil ? [] : [...mag.bezig, ...mag.los],
       afronden: stil ? [] : magAfronden(ctx, lobby.id),
       klaar: aantalKlaar(ctx, lobby.id),

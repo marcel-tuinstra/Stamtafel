@@ -59,6 +59,11 @@ export const WIJZIGINGEN = [
     'Op een computer die al van de gebruiker is, vult die dat getal in. Pas dan zijn ze samen één persoon.',
     'Naar de hub gaat alleen een afdruk van het e-mailadres van het account, niet het adres zelf. Koppelen met een code werkt nog steeds.',
   ] },
+  { nr: 14, wat: [
+    'Een gestolen of kwijtgeraakte computer haal je weg met /lobby, "Mijn computers", "Kwijt of gestolen". Claude en ChatGPT op die computer gaan er samen uit.',
+    'Komt er een computer bij op jouw naam, dan hoor je dat op je andere computers en in het beheerscherm.',
+    'Een wachtwoord of sleutel komt niet meer in de lobby terecht: de hub weigert de tekst.',
+  ] },
 ];
 export const NR = WIJZIGINGEN.at(-1).nr;
 // Sinds deze uitgave houdt de plugin de beheerlink bij de AI weg en vraagt hij eerst om een ja.

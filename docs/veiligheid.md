@@ -61,4 +61,8 @@ Zit de hub vol, kijk dan met `lobby mensen` wie er een sleutel heeft en haal met
 | `totaal` | sinds het begin: `ais`, `urenSamen`, `klussenKlaar`, `foutGeweerd`, `lobbys` |
 | `verbonden`, `lobbysOpen`, `vragenOpen`, `anderePlugin`, `geweigerdVandaag`, `starten`, `netwerk`, `verbinding` | aantallen en hoe de toegang is ingesteld |
 
- De database (`data/lobby.db`) is niet versleuteld.
+De database (`data/lobby.db`) is niet versleuteld. Kopieën ervan kun je wel [versleuteld laten maken](kopieen.md).
+
+**Wachtwoorden en sleutels** horen niet in een lobby. Herkent de hub er een in een bericht, dan weigert hij de tekst. Hij kent alleen de bekende vormen, dus let zelf ook op.
+
+**Denk je dat iemand in je hub zit?** Volg de [noodkaart](noodkaart.md).

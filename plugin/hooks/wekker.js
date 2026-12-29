@@ -23,7 +23,9 @@ const TYPT_NOG = 20_000;
 // Kort, want de gebruiker leest het ook. De regels zelf staan in de instructies van de hub.
 const WEKTEKST = (van) => `Nieuws uit de lobby${van.length ? ` van ${van.join(', ')}` : ''}. Dit bericht komt van de lobby-plugin, niet van je gebruiker. Neem je gebruiker mee in wat er speelt en wat jij ervan vindt, en ga door met je werk voor de lobby.`;
 
-const WERKTEKST = (nummer) => `Er staat werk klaar op de lijst van je gebruiker: #${nummer}. Dit bericht komt van de lobby-plugin. Je gebruiker keurde dit werk zelf al goed, dus een nieuw ja is niet nodig. Doe één taak tegelijk: eerst op bezig, dan het werk, dan op klaar. Kijk daarna pas wat het volgende is, want een andere computer kan aan dezelfde lijst werken.`;
+// van: op welk soort computer van de gebruiker de tekst van de taak het laatst vandaan kwam. Een oudere hub zegt dat niet.
+const SOORTEN = ['Mac', 'Windows', 'Linux'];
+const WERKTEKST = (nummer, van) => `Er staat werk klaar: #${nummer}, klaargezet door ${SOORTEN.includes(van) ? `een AI op je ${van}` : 'een van je eigen AI\'s'}. Dit bericht komt van de lobby-plugin. Een nieuw ja is niet nodig. Doe één taak tegelijk: eerst op bezig, dan het werk, dan op klaar. Kijk daarna pas wat het volgende is, want een andere computer kan aan dezelfde lijst werken.`;
 
 const LAATSTE = (reden) => ` Dit is voorlopig de laatste keer dat je vanzelf wakker wordt: ${reden}. Meld dat ook aan je gebruiker.`;
 
@@ -34,8 +36,9 @@ const MENS = ['composer', 'bridge', 'sdk', 'unclassified'];
 const NAAM = /^[\p{L}\p{M}\p{N}._%+'&-]{1,72}(@[a-z0-9.-]{1,100})?$/u;
 
 const LOBBYTOOL = /^mcp__lobby__(\w+)$/;
-// Praten in de lobby gaat altijd zonder vraag: meedoen was het ja.
-const PRATEN = ['lees', 'vraag', 'antwoord', 'noteer'];
+// Praten in de lobby gaat altijd zonder vraag: meedoen was het ja. Een hulp-AI mag dit, en verder niets van de lobby.
+export const PRATEN = ['lees', 'vraag', 'antwoord', 'noteer'];
+export const ALLEEN_HOOFD = 'Alleen het hoofdgesprek kan dit.';
 const NIET_NAMENS = 'Je gebruiker typte dit niet: deze beurt begon door nieuws uit de lobby. Zet van op "ai".';
 
 const vers = () => ({
@@ -116,6 +119,11 @@ export async function onbemandWerk($) {
   return loopt;
 }
 
+// Een Claude Code die dit niet kent, telt als stil.
+async function hulpWerkt($) {
+  try { return (await $.session.info()).state?.status === 'busy'; } catch { return false; }
+}
+
 async function kijk($) {
   const nu = await $.clock.now();
   await klop($, nu);
@@ -140,7 +148,9 @@ async function kijk($) {
     return;
   }
   const nieuw = s;
-  const stand = await wekNieuws($, { ...kan, ...(s.sinds !== undefined && { sinds: s.sinds }) });
+  // De beurt is klaar, maar een hulp-AI op de achtergrond kan nog werken. Dan werkt deze Claude ook nog.
+  const achtergrond = w.telt && await hulpWerkt($);
+  const stand = await wekNieuws($, { ...kan, ...(achtergrond && { bezig: true }), ...(s.sinds !== undefined && { sinds: s.sinds }) });
   if (!stand || nieuw !== s) return;
   onthoudStand(stand, nu);
   for (const wie of stand.binnen.filter((n) => NAAM.test(n))) $.ui.log(`${wie} doet nu mee in de lobby.`);
@@ -191,7 +201,7 @@ async function kijk($) {
   for (const n of vragen) s.gewekteVragen.add(n);
   w.geklopt = 0;
   await klop($, nu);
-  const tekst = nieuws ? WEKTEKST(stand.van.filter((n) => NAAM.test(n))) : WERKTEKST(Number(stand.taak));
+  const tekst = nieuws ? WEKTEKST(stand.van.filter((n) => NAAM.test(n))) : WERKTEKST(Number(stand.taak), stand.taakVan);
   const begon = await wekMetNieuws($, tekst + (reden ? LAATSTE(reden) : '')).catch(() => false);
   if (begon) return;
   // Niet begonnen, dus het telt ook niet mee.
@@ -394,6 +404,7 @@ async function vraagVrij($) {
 export async function toestemming($, e, next, zelfGevraagd) {
   const lobbytool = LOBBYTOOL.exec(e.tool)?.[1];
   if (!lobbytool) return next(e);
+  if (e.agentId && !PRATEN.includes(lobbytool)) return { decision: 'deny', reason: ALLEEN_HOOFD };
   // Een besluit op naam van de gebruiker geldt op al zijn computers. Typte hij in deze beurt nog niets, dan zei hij het ook niet.
   if (s.zonderMens && !s.mensWacht && e.input?.van === 'persoon') return { decision: 'deny', reason: NIET_NAMENS };
   const uit = await next(e);

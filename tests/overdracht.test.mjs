@@ -59,7 +59,7 @@ test('een sleutel of wachtwoord komt er niet in, een verwijzing wel', async (t) 
   const { h, lobby, noteer } = await proef(t);
   const n = nummer(await noteer(ben, { tekst: 'het menu' }));
   for (const overdracht of ['-----BEGIN RSA PRIVATE KEY-----', `ghp_${'a1'.repeat(18)}`, 'AKIAABCDEFGHIJKLMNOP', 'wachtwoord: geheim123', 'API_KEY="abcd1234efgh"', 'postgres://ben:geheim@db/x', `sk-ant-${'a1'.repeat(12)}`]) {
-    assert.match(await h.mis(ben, 'noteer', { lobby, soort: 'verdeling', van: 'ai', nummer: n, overdracht }), /lijkt op een sleutel|sleutel of wachtwoord lijkt/, overdracht);
+    assert.match(await h.mis(ben, 'noteer', { lobby, soort: 'verdeling', van: 'ai', nummer: n, overdracht }), /^Fout: Niet geplaatst:/, overdracht);
   }
   for (const overdracht of ['Het wachtwoord staat in de kluis van het team.', 'token: zie .env op de mac', 'wachtwoord: /Users/ben/site2/.env', 'secret: op://Team/item2/veld', 'token: $GITHUB_TOKEN_V2',
     'api_key = process.env.STRIPE_KEY_V2', 'csrf_token: tests/token2.test.mjs', 'map packages/sk-translations-and-more-files2', 'commit 4a8f2129b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6', 'poort 4817 is bezet, zie http://localhost:4817/x']) await noteer(ben, { nummer: n, overdracht });

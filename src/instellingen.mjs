@@ -5,6 +5,7 @@ import { isIP, isIPv6 } from 'node:net';
 import { resolve } from 'node:path';
 import { createSecureContext } from 'node:tls';
 import { fileURLToPath } from 'node:url';
+import { isOpenbareSleutel } from './kopie.mjs';
 import { bereikVan, InstellingFout, maakIpLijst, normaalIp } from './netwerk.mjs';
 
 export { InstellingFout };
@@ -12,6 +13,7 @@ export { InstellingFout };
 const NAMEN = new Set([
   'LOBBY_ADRES', 'LOBBY_LUISTER', 'LOBBY_POORT', 'LOBBY_CERTIFICAAT', 'LOBBY_SLEUTEL', 'LOBBY_PROXIES',
   'LOBBY_HTTP_IN_EIGEN_NETWERK', 'LOBBY_DOMEINEN', 'LOBBY_IP_ADRESSEN', 'LOBBY_DATA', 'LOBBY_NAAM', 'LOBBY_KLEUR',
+  'LOBBY_KOPIE_SLEUTEL', 'LOBBY_KOPIE_MAP',
 ]);
 const ADRES = /^https?:\/\/(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(:\d{1,5})?\/?$/i;
 const DOMEIN = /^([a-z0-9-]+\.)+[a-z0-9-]{2,63}$/;
@@ -64,6 +66,14 @@ function leesMerk({ LOBBY_NAAM: naam = 'Stamtafel', LOBBY_KLEUR: kleur = '#12343
   return { naam, kleur };
 }
 
+// Versleutelde kopieën van de database (zie kopie.mjs). Allebei, of geen van beide.
+function leesKopie({ LOBBY_KOPIE_SLEUTEL: sleutel, LOBBY_KOPIE_MAP: map }) {
+  if (Boolean(sleutel) !== Boolean(map)) stop('Zet LOBBY_KOPIE_SLEUTEL en LOBBY_KOPIE_MAP allebei, of geen van beide.');
+  if (!sleutel) return null;
+  if (!isOpenbareSleutel(sleutel)) stop('LOBBY_KOPIE_SLEUTEL klopt niet. Neem de regel die lobby kopiesleutel printte.');
+  return { sleutel, map: resolve(map) };
+}
+
 function leesCertificaat(waarden, host) {
   const lees = (naam) => {
     try {
@@ -98,7 +108,9 @@ export function leesInstellingen(env) {
   const bewustHttp = w.LOBBY_HTTP_IN_EIGEN_NETWERK ?? 'nee';
   if (!['ja', 'nee'].includes(bewustHttp)) stop('LOBBY_HTTP_IN_EIGEN_NETWERK moet ja of nee zijn.');
 
-  const { url, host } = leesAdres(w.LOBBY_ADRES ?? 'http://127.0.0.1:4817');
+  // Zonder adres volgt het de gekozen poort. Poort 0 (kies zelf) en onzin houden de gewone 4817.
+  const gekozen = /^[1-9]\d{0,4}$/.test(w.LOBBY_POORT ?? '') && Number(w.LOBBY_POORT) <= 65535 ? w.LOBBY_POORT : 4817;
+  const { url, host } = leesAdres(w.LOBBY_ADRES ?? `http://127.0.0.1:${gekozen}`);
   if (w.LOBBY_LUISTER && !isIP(w.LOBBY_LUISTER)) stop('LOBBY_LUISTER moet een IP-adres zijn.');
   if (w.LOBBY_POORT && !(/^\d{1,5}$/.test(w.LOBBY_POORT) && Number(w.LOBBY_POORT) <= 65535)) {
     stop('LOBBY_POORT moet een getal van 0 tot en met 65535 zijn.');
@@ -152,6 +164,7 @@ export function leesInstellingen(env) {
     ipLijst,
     domeinen,
     merk: leesMerk(w),
+    kopie: leesKopie(w),
     data: data === ':memory:' ? data : resolve(data),
     waarschuwingen,
   };

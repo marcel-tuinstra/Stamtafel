@@ -64,10 +64,22 @@ export function beheerRekenaar(tijd) {
 
   const werkenNu = (mensen) => mensen.flatMap((m) => regels(m)).flatMap((r) => r.ais).filter((a) => a.aan).length;
 
+  // Alleen de soorten computer kun je aantikken: daar kan de hub iets over zeggen.
+  const isSysteem = (regel) => regel.rang < SYSTEMEN.length;
+
+  // De regel onderaan na een tik op de naam van een soort computer.
+  function kwijtTekst(regel) {
+    const hoe = 'Typ op een andere computer /lobby en kies Mijn computers.';
+    // Twee keer dezelfde AI: dat zijn meer computers, en die staan hier samen.
+    if (new Set(regel.ais.map((a) => a.soort)).size < regel.ais.length) return `Dit zijn meer computers samen. Eén kwijt? ${hoe}`;
+    return `${regel.naam} kwijt? ${regel.ais.length === 1 ? 'Dan stopt deze AI' : `Dan stoppen deze ${regel.ais.length} AI's`}. ${hoe}`;
+  }
+
   // De bovenste kaart: wat het belangrijkst is om nu te weten. Alleen wat de hub echt weet. doe: wat een knop doet.
-  function melding(s, { verbroken = false, gezienOp = 0, fout = '', weg = null, bekend = '' } = {}) {
+  function melding(s, { verbroken = false, gezienOp = 0, fout = '', weg = null, bekend = '', eruit = '' } = {}) {
     const open = s.lobby.status === 'open';
-    if (fout) return { klas: 'mis', kop: 'Dat lukte niet', tekst: fout, knoppen: [{ t: 'Oké', soort: 'wit', doe: 'oke' }] };
+    // Niet rood: rood is voor een onbekende AI en voor de laatste bevestiging.
+    if (fout) return { klas: 'rand', kop: 'Dat lukte niet', tekst: fout, knoppen: [{ t: 'Oké', soort: 'wit', doe: 'oke' }] };
     if (verbroken) return { klas: 'rand', kop: 'Geen verbinding.', tekst: `Dit is de stand van ${tijd(gezienOp)}.`, knoppen: [] };
     if (open && s.verdacht) {
       const { wie, ai } = s.verdacht;
@@ -76,6 +88,15 @@ export function beheerRekenaar(tijd) {
         knoppen: [{ t: 'Ja, die hoort erbij', soort: 'lijn', doe: 'ja' }, { t: 'Nee, haal eruit', soort: 'wit', doe: 'nee' }],
       };
     }
+    // Ook bij een dichte lobby: die computer kan overal bij waar de host bij kan.
+    const nieuw = s.nieuweComputer;
+    if (nieuw) {
+      return {
+        id: nieuw.id, klas: 'rand', kop: `Nieuwe computer: ${nieuw.naam}`, tekst: `Sinds ${vandaag(nieuw.sinds) ? tijd(nieuw.sinds) : datum(nieuw.sinds)} op jouw naam. Niet van jou? Haal hem weg.`,
+        knoppen: [{ t: 'Is van mij', soort: 'lijn', doe: 'mijn' }, { t: 'Haal weg', soort: 'rood', doe: 'haalWeg' }],
+      };
+    }
+    if (eruit) return { klas: 'rand', kop: `${eruit} is eruit.`, tekst: 'Oude uitnodigingslinks werken niet meer.', knoppen: [] };
     if (open && weg && s.mensen.some((m) => m.wie === weg.wie && m.plek === 'eruit')) {
       const knoppen = [];
       let tekst = 'Oude uitnodigingslinks werken niet meer.';
@@ -107,5 +128,5 @@ export function beheerRekenaar(tijd) {
     return { klas: 'wit', kop: n === 0 ? 'Niemand werkt nu.' : n === 1 ? '1 AI werkt nu.' : `${n} AI's werken nu.`, tekst: 'Verder niets bijzonders.', knoppen: [] };
   }
 
-  return { datum, zitErin, namenVan, regels, melding };
+  return { datum, zitErin, namenVan, regels, isSysteem, kwijtTekst, melding };
 }

@@ -76,9 +76,23 @@ function voegSamen(ctx, oud) {
   return zijn.filter((d) => d.status === 'actief').map((d) => d.lobby_id);
 }
 
+// Zo lang blijft de melding over een nieuwe computer staan (zie kwijt.mjs).
+export const NIEUW_DUURT = 14 * 24 * 60 * 60 * 1000;
+
+// Deze computers kwamen er op jouw naam bij. niet: wie het al weet. Ook elke nieuwe zelf.
+export function noteerNieuw(db, nu, ids, niet = []) {
+  db.prepare('DELETE FROM nieuwe_computers WHERE op <= ?').run(nu - NIEUW_DUURT);
+  const weet = [...new Set([...niet, ...ids])].filter(Boolean).join(' ');
+  for (const id of ids) db.prepare('INSERT OR REPLACE INTO nieuwe_computers (computer_id, niet, op) VALUES (?, ?, ?)').run(id, weet, nu);
+}
+
 // De nieuwe computer hoort er nu bij. was: de naam die hij hier al had, als die er was.
-export function rondAf({ db, nu, wie, id }, koppel, was, zelf, { houdNaam = false } = {}) {
+// bevestigd: de computer waar de gebruiker ja zei, als er geen koppelcode was.
+export function rondAf({ db, nu, wie, id }, koppel, was, zelf, { houdNaam = false, bevestigd } = {}) {
   const ctx = { db, nu, email: wie, computerId: id };
+  // Van die andere naam komen al zijn computers mee.
+  const mee = was ? geldige(db, was).map((c) => c.id) : [];
+  noteerNieuw(db, nu, [...new Set([id, ...mee])], [koppel.computer_id, bevestigd]);
   const samen = was ? voegSamen(ctx, was) : [];
   const naam = geefNaam(ctx, id, koppel.naam ?? zelf);
   // Alleen wat de gebruiker met noem koos, blijft. Deze naam mag nog plaatsmaken voor de plek.
@@ -105,7 +119,7 @@ export function neemAf(db, nu, id, alleLinks = false) {
     trekLinksIn(db, nu, l.lobby_id, alleLinks || l.rol === 'eigenaar' ? undefined : l.rol);
   }
   trekKoppelsIn(db, nu, wie);
-  for (const tabel of ['wekplekken', 'wekkers', 'getoond', 'taakpost', 'wissels', 'koekjes', 'kenmerken', 'afgewezen', 'herken_gemeld']) db.prepare(`DELETE FROM ${tabel} WHERE computer_id = ?`).run(id);
+  for (const tabel of ['wekplekken', 'wekkers', 'getoond', 'taakpost', 'wissels', 'koekjes', 'kenmerken', 'afgewezen', 'herken_gemeld', 'nieuwe_computers']) db.prepare(`DELETE FROM ${tabel} WHERE computer_id = ?`).run(id);
   // Niet wissen: een aanvraag telt mee in de grens per dag.
   db.prepare("UPDATE aanvragen SET uitslag = 'weg' WHERE computer_id = ? AND uitslag IS NULL").run(id);
   const open = db.prepare(`DELETE FROM eigen_werk WHERE email = :wie AND (EXISTS (SELECT 1 FROM werk w
@@ -134,7 +148,7 @@ function zoek(ctx, naam) {
 }
 
 const DAG = 24 * 60 * 60 * 1000;
-const laatst = (nu, op) => (!op ? 'nog niet gebruikt' : nu - op < DAG ? 'vandaag nog gebruikt' : `${Math.floor((nu - op) / DAG)} dagen niet gebruikt`);
+export const laatst = (nu, op) => (!op ? 'nog niet gebruikt' : nu - op < DAG ? 'vandaag nog gebruikt' : `${Math.floor((nu - op) / DAG)} dagen niet gebruikt`);
 
 export function computers(ctx, { doe, naam, nieuw, deze, lobby }) {
   if (doe === 'erbij') return maakKoppelLink(ctx, { naam, deze, lobby });

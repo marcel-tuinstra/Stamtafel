@@ -114,7 +114,7 @@ test('een ander wordt nooit dezelfde persoon door dat te zeggen', async (t) => {
   assert.match(await h.mis(sanne, 'computers', { doe: 'weg', naam: 'mac-9' }), /geen computer die zo heet/);
   // De code komt niet in een lobby terecht, en Claude ziet de tool niet.
   const geheim = (await koppelcode()).code;
-  assert.match(await h.mis(ben, 'vraag', { lobby, tekst: `typ ${geheim.toLowerCase()} op je laptop`, van: 'ai' }), /hoort niet in een lobby/);
+  assert.match(await h.mis(ben, 'vraag', { lobby, tekst: `typ ${geheim.toLowerCase()} op je laptop`, van: 'ai' }), /^Fout: Niet geplaatst:/);
   const tools = (await h.mcp('tools/list', {}, ben)).json.result.tools.map((x) => x.name);
   assert.ok(!tools.includes('computers'));
 });

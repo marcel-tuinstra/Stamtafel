@@ -1,5 +1,6 @@
 // Hoort deze chat bij een lobby? Zo ja: welke tools staan er, wat is het nieuws, en wat moet Claude weten.
 import { bewaardeTools, haalTools, HubWeg, roep } from './hub.js';
+import { onthoudNieuw } from './nieuw.js';
 
 const KOPPEL = { plugin: 'lobby', key: 'koppeling' };
 const MINUUT = 60_000;
@@ -165,8 +166,8 @@ export async function hubTool($, naam, e, vanMens) {
   const velden = Object.keys(lijst.find((t) => t.name === naam)?.inputSchema.properties ?? {});
   const invoer = Object.fromEntries(velden.filter((v) => e[v] !== undefined).map((v) => [v, e[v]]));
   const uit = await roep($, k.hub, naam, { ...invoer, lobby: k.lobby, ...(naam === 'lees' && !vanMens && { alleen: true }) });
-  // In een beurt van de gebruiker een taak op zijn naam gezet of bijgewerkt? Dan is dat zijn eigen werk.
-  const nummer = naam === 'noteer' && e.soort === 'verdeling' && vanMens && !uit.isFout
+  // In een beurt van de gebruiker een taak op zijn naam gezet of bijgewerkt? Dan is dat zijn eigen werk. Een hulp-Claude telt niet.
+  const nummer = naam === 'noteer' && e.soort === 'verdeling' && vanMens && !e.agentId && !uit.isFout
     && /(?:Genoteerd als|Bijgewerkt:|Niets veranderd:) #(\d+)/.exec(uit.tekst)?.[1];
   if (nummer) await nieuws($, k, { vorm: 'wek', opgepakt: Number(nummer) }).catch(() => {});
   return uit.tekst;
@@ -179,7 +180,9 @@ async function erbij($, k, tussendoor, alleen, mens = true) {
     if (instructiesNodig) delen.push((await bewaardeTools($, k.hub)).instructies);
     instructiesNodig = false;
     if ((await $.clock.now()) < weg) return delen;
-    const { tekst, uitleg, tot, uitgave: andere } = await ongelezen($, k, !tussendoor, alleen, mens);
+    const { tekst, uitleg, tot, uitgave: andere, nieuweComputer } = await ongelezen($, k, !tussendoor, alleen, mens);
+    // Alleen een antwoord op een bericht van de gebruiker zegt er iets over: staat er dan niets in, dan is het al afgehandeld.
+    if (!tussendoor && tot !== undefined) await onthoudNieuw($, k.hub, nieuweComputer, mens && !alleen).catch(() => {});
     // Eerst bevestigen, dan pas tonen: anders komt het bij het volgende bericht nog eens. Lukt dat niet, dan liever dubbel dan kwijt.
     if (tekst && await gezien($, k, tot, !tussendoor)) {
       delen.push(tussendoor ? `${tekst}\n${uitleg}` : tekst);

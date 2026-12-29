@@ -33,9 +33,9 @@ const STIJL = `
 .slotonder b{color:#17181A}
 .binnenkant{display:flex;flex-direction:column;gap:18px}
 .meld{min-height:92px;border-radius:20px;padding:16px 24px;display:flex;align-items:center;justify-content:space-between;gap:12px 24px;flex-wrap:wrap;background:#FFFFFF}
-.meld.rood,.meld.mis{background:#B3261E;color:#FFFFFF}
+.meld.rood{background:#B3261E;color:#FFFFFF}
 .meld.groen{background:#0B6B57;color:#FFFFFF}
-.meld.rand{box-shadow:inset 0 0 0 2px #17181A}
+.meld.rand{box-shadow:inset 0 0 0 3px #FFFFFF,inset 0 0 0 6px #17181A}
 .meldtekst{flex:1 1 420px;min-width:0;overflow-wrap:anywhere}
 .meldtekst h2{margin:0;font-size:19px;line-height:1.3;font-weight:750}
 .meldtekst p{margin:3px 0 0;font-size:16px;line-height:1.45}
@@ -44,7 +44,7 @@ const STIJL = `
 .knop.lijn{background:transparent;border-color:#FFFFFF;color:#FFFFFF}
 .knop.lijn:hover{filter:none;background:rgba(255,255,255,.14);color:#FFFFFF}
 .knop.wit{border-color:#FFFFFF}
-.meld.rood .knop.wit,.meld.mis .knop.wit{color:#B3261E}
+.meld.rood .knop.wit{color:#B3261E}
 .meld.rand .knop.wit{border-color:#17181A}
 .meld.rand .knop.lijn{border-color:#8D949C;color:#17181A}
 .meld.rand .knop.lijn:hover{background:#F1F3F5;color:#17181A}
@@ -70,7 +70,11 @@ const STIJL = `
 .sub.nadruk{color:#17181A;font-weight:700}
 .pcs{min-width:0;display:grid;grid-template-columns:fit-content(45%) minmax(0,1fr);align-items:center}
 .pc{display:contents}
-.pc>span:first-child{min-width:86px;color:#4A4E55;overflow-wrap:anywhere}
+.pc>:first-child{min-width:86px;color:#4A4E55;overflow-wrap:anywhere}
+/* 44 px om te raken. De negatieve marge houdt de regel even hoog als een AI: zo verschuift er niets. */
+.pc>.pcnaam{justify-self:stretch;display:flex;align-items:center;min-width:92px;min-height:44px;margin:-3px 0 -3px -6px;padding:0 6px;border:0;border-radius:10px;background:transparent;text-decoration:underline;text-underline-offset:4px}
+.pcnaam[aria-pressed=true]{color:#17181A;text-decoration-thickness:2px}
+.ai.vanpc:not(:focus-visible){box-shadow:inset 0 0 0 2px #17181A}
 .ais{display:flex;flex-wrap:wrap;gap:0 4px;min-width:0}
 .mens:not(.zelf)>.ais{margin-left:-10px}
 .ais>.sub{padding:0 10px}
@@ -90,7 +94,7 @@ const STIJL = `
 .doe .knop{width:100%;padding:0 6px;white-space:nowrap}
 .linkveld{grid-column:1/-1;display:flex;flex-direction:column;gap:6px;width:100%;font-size:15px;line-height:1.4}
 .linkveld input{font-size:15px}
-.legenda{margin:0;border-top:1px solid #E1E4E8;padding:4px 24px;min-height:52px;display:grid;align-items:center;font-size:15px;line-height:1.35;color:#4A4E55}
+.legenda{margin:0;border-top:1px solid #E1E4E8;padding:10px 24px;min-height:52px;display:grid;align-items:center;font-size:15px;line-height:1.35;color:#4A4E55}
 .legenda>*{grid-area:1/1;min-width:0;overflow-wrap:anywhere}
 .maat{display:grid;visibility:hidden}
 .maat>*{grid-area:1/1;min-width:0}
@@ -126,6 +130,7 @@ dialog::backdrop{background:rgba(5,16,19,.62)}
 @media(prefers-reduced-motion:no-preference){dialog[open]{animation:op .24s cubic-bezier(.2,.8,.2,1)}@keyframes op{from{transform:translateY(14px);opacity:0}}.knop[aria-busy=true]::after{animation:draai .8s linear infinite}@keyframes draai{to{transform:rotate(1turn)}}}
 @media(forced-colors:active){
 .ai .dot{forced-color-adjust:none;background:CanvasText}
+.ai.vanpc{outline:2px solid CanvasText;outline-offset:-2px}
 .knop[aria-busy=true]{forced-color-adjust:none;background:ButtonFace;border-color:ButtonText}
 .knop[aria-busy=true]::after{border-color:ButtonText;border-top-color:transparent}
 }
@@ -139,7 +144,9 @@ dialog::backdrop{background:rgba(5,16,19,.62)}
 .mens>.wie,.mens>.ais,.mens>.pcs{grid-column:1}
 .doe{grid-column:2;grid-row:1/3}
 .pcs{align-items:start}
-.pc>span:first-child{min-width:72px;padding-top:11px}
+.pc>:first-child{min-width:72px}
+.pc>span:first-child{padding-top:11px}
+.pc>.pcnaam{min-width:76px;margin:0 0 0 -4px;padding:0 4px}
 .ai{min-height:44px;padding:0 7px}
 .pc .ais{gap:0}
 .mens:not(.zelf)>.ais{margin-left:-7px}
@@ -155,7 +162,7 @@ dialog::backdrop{background:rgba(5,16,19,.62)}
 .lijstkop{flex-direction:column}
 .kaartje{padding-left:18px;padding-right:18px}
 .meld{min-height:268px;padding:18px;flex-direction:column;align-items:stretch;flex-wrap:nowrap}
-.meld.rood,.meld.mis,.meld.rand{min-height:0}
+.meld.rood,.meld.rand{min-height:0}
 .meldtekst{flex:1 1 auto}
 .meldknop{flex-direction:column}.meldknop .knop{width:100%;min-height:48px}
 .dlgvak{min-height:506px}
@@ -230,13 +237,15 @@ function scherm(kopieer, S, beheerRekenaar) {
   let fout = '';
   let weg = null;
   let bekend = '';
+  // De computer die je net weghaalde.
+  let eruit = '';
   let sluitvraag = false;
   let net = '';
   let loopt = false;
   let afgerond = false;
   const gekopieerd = new Set();
   const mislukt = new Set();
-  // De AI waar je op tikte.
+  // Waar je op tikte: een AI, of de naam van een soort computer.
   let gekozen = '';
 
   // f: zo vinden we de knop met de focus terug. k: zo herkennen we een stuk bij het verversen.
@@ -331,7 +340,7 @@ function scherm(kopieer, S, beheerRekenaar) {
   function opSlot(intro) {
     stand = null;
     volgnr += 1;
-    fout = ''; weg = null; bekend = ''; sluitvraag = false; verbroken = false; loopt = false; gekozen = '';
+    fout = ''; weg = null; bekend = ''; eruit = ''; sluitvraag = false; verbroken = false; loopt = false; gekozen = '';
     gekopieerd.clear();
     mislukt.clear();
     if (dlg.open) dlg.close();
@@ -429,7 +438,7 @@ function scherm(kopieer, S, beheerRekenaar) {
     knopje?.setAttribute('aria-busy', 'true');
     try {
       // De vorige melding pas weg als de hub antwoordt: anders verdwijnt de knop die nog bezig is.
-      const uit = await vraagDoe(inhoud).finally(() => { weg = null; bekend = ''; });
+      const uit = await vraagDoe(inhoud).finally(() => { weg = null; bekend = ''; eruit = ''; });
       if (uit.reden === 'slot') { naarSlot(uit.tekst); return; }
       if (!stand) return;
       fout = uit.ok ? '' : uit.tekst;
@@ -467,11 +476,19 @@ function scherm(kopieer, S, beheerRekenaar) {
 
   const kopieTekst = (link, al) => (mislukt.has(link) ? 'Lukt niet' : al ? 'Gekopieerd' : 'Kopieer link');
 
-  const chip = (a) => h('button', {
-    klas: `ai${a.aan ? ' aan' : ''}`, f: `ai:${a.sleutel}`, ariaPressed: String(a.sleutel === gekozen),
-    klik: () => { gekozen = a.sleutel === gekozen ? '' : a.sleutel; teken(); },
+  // Nog eens tikken zet het terug.
+  const tik = (sleutel) => { gekozen = sleutel === gekozen ? '' : sleutel; teken(); };
+  const pcSleutel = (m, r) => `pc:${m.wie}|${r.naam}`;
+
+  const chip = (a, vanpc) => h('button', {
+    klas: `ai${a.aan ? ' aan' : ''}${vanpc ? ' vanpc' : ''}`, f: `ai:${a.sleutel}`, ariaPressed: String(a.sleutel === gekozen),
+    klik: () => tik(a.sleutel),
   }, a.aan && h('span', { klas: `dot ${a.soort.toLowerCase()}`, k: 'stip', ariaHidden: 'true' }), h('span', { klas: 'woord', t: a.label }, a.label),
   !verbroken && h('span', { klas: 'sr' }, a.aan ? ', werkt nu' : ', werkt nu niet'));
+
+  const pcNaam = (m, r) => (L.isSysteem(r)
+    ? h('button', { klas: 'pcnaam', f: pcSleutel(m, r), ariaPressed: String(pcSleutel(m, r) === gekozen), klik: () => tik(pcSleutel(m, r)) }, r.naam)
+    : h('span', {}, r.naam));
 
   function rij(m, regels, open) {
     const naam = m.verdacht ? 'Onbekend' : m.naam;
@@ -503,37 +520,47 @@ function scherm(kopieer, S, beheerRekenaar) {
         zeg(`${wie} is ${actie.doe === 'verwijder' ? 'eruit' : 'terug'}.`);
       }, knopje);
     };
-    const ais = (r, label) => h('span', { klas: 'ais', ...(label && { role: 'group', ariaLabel: label }) }, ...r.ais.map(chip));
+    const ais = (r, label) => h('span', { klas: 'ais', ...(label && { role: 'group', ariaLabel: label }) },
+      ...r.ais.map((a) => chip(a, m.host && pcSleutel(m, r) === gekozen)));
     return h('li', { klas: `mens${m.host ? ' zelf' : ''}${m.verdacht && m.plek !== 'eruit' ? ' vreemd' : ''}`, k: m.wie },
       h('div', { klas: 'wie' }, h('b', {}, naam), m.host && ' ', m.host && h('small', {}, '(jij)'),
         m.verdacht && h('div', { klas: 'sub', k: 'naam' }, L.namenVan(m)),
         status && h('div', { klas: `sub${nadruk ? ' nadruk' : ''}`, k: 'stand' }, status),
         !m.host && m.plek !== 'eruit' && kijktMee(m) && h('div', { klas: 'sub', k: 'rol' }, kijktMee(m))),
-      m.host ? h('div', { klas: 'pcs' }, ...regels.map((r) => h('div', { klas: 'pc', k: r.naam }, h('span', {}, r.naam), ais(r, r.naam))))
+      m.host ? h('div', { klas: 'pcs' }, ...regels.map((r) => h('div', { klas: 'pc', k: r.naam }, pcNaam(m, r), ais(r, r.naam))))
         : regels.length ? ais(regels[0], wie) : h('span', { klas: 'ais' }, m.plek === 'binnen' && h('span', { klas: 'sub' }, 'nog geen AI')),
       !m.host && h('span', { klas: 'doe' }, actie && knop(actie.tekst, klik, { soort: actie.vol ? 'vol' : '', f: `mens:${m.wie}:${actie.doe}`, label: actie.label })),
       link && mislukt.has(link) && linkveld(link));
   }
 
-  // De AI's en onderaan de regel over de AI waar je op tikte. De onzichtbare regels houden die even hoog, wat je ook kiest.
+  // De AI's en onderaan de regel over waar je op tikte. De onzichtbare regels houden die even hoog, wat je ook kiest.
   function lijst(open) {
     const mensen = stand.mensen.map((m) => [m, L.regels(m, { verbroken, gezienOp })]);
     zet($('mensen'), mensen.map(([m, regels]) => rij(m, regels, open)));
     const ais = mensen.flatMap(([, regels]) => regels.flatMap((r) => r.ais));
+    const soorten = mensen.flatMap(([m, regels]) => (m.host ? regels.filter(L.isSysteem).map((r) => [pcSleutel(m, r), L.kwijtTekst(r)]) : []));
     const ai = ais.find((a) => a.sleutel === gekozen);
-    if (!ai) gekozen = '';
-    tekst($('uitleg'), ai ? `${ai.naam}: ${ai.stand}` : LEGENDA);
-    zet($('maat'), [LEGENDA, ...ais.map((a) => `${a.naam}: chat staat open, laatst bezig 28 september om 23:59`)].map((t) => h('span', {}, t)));
+    const pc = soorten.find(([sleutel]) => sleutel === gekozen);
+    if (!ai && !pc) gekozen = '';
+    tekst($('uitleg'), pc ? pc[1] : ai ? `${ai.naam}: ${ai.stand}` : LEGENDA);
+    zet($('maat'), [LEGENDA, ...soorten.map(([, t]) => t), ...ais.map((a) => `${a.naam}: chat staat open, laatst bezig 28 september om 23:59`)].map((t) => h('span', {}, t)));
   }
 
   function bovenaan() {
-    const m = L.melding(stand, { verbroken, gezienOp, fout, weg, bekend });
+    const m = L.melding(stand, { verbroken, gezienOp, fout, weg, bekend, eruit });
     const { wie, ai } = stand.verdacht ?? {};
+    const nieuw = stand.nieuweComputer;
     const acties = {
       oke: () => { fout = ''; teken(); $('meld-kop').focus(); },
       ja: (knopje) => doe({ doe: 'bekend', wie }, () => { bekend = ai; }, knopje),
       nee: (knopje) => doe({ doe: 'verwijder', wie }, () => { weg = { wie, naam: ai, verdacht: true }; }, knopje),
       trek: (knopje) => { const was = weg; doe({ doe: 'link_intrek' }, () => { weg = was; }, knopje); },
+      mijn: (knopje) => doe({ doe: 'computer_van_mij', id: nieuw.id }, () => zeg('Die is van jou. We vragen het niet meer.'), knopje),
+      haalWeg: (knopje) => doe({ doe: 'computer_weg', id: nieuw.id }, () => {
+        eruit = nieuw.naam;
+        // Staat er nog een nieuwe, dan zegt de bovenste kaart dit niet.
+        if (stand.nieuweComputer) zeg(`${nieuw.naam} is eruit.`);
+      }, knopje),
       kies,
     };
     if ($('meld').className !== `meld ${m.klas}`) $('meld').className = `meld ${m.klas}`;
@@ -553,7 +580,7 @@ function scherm(kopieer, S, beheerRekenaar) {
     const u = stand.uitnodiging;
     if (!open) kaart($('k-uit'), 'De lobby is dicht. Uitnodigen kan weer als je hem opent.', []);
     else if (u) {
-      const inhoud = `De link werkt ${S.tot(u.verlooptOp, Date.now())}. Er ${u.gebruikt === 1 ? 'is' : 'zijn'} ${u.gebruikt} van de ${u.max} plekken gebruikt.`;
+      const inhoud = `De link werkt ${S.tot(u.verlooptOp, Date.now())}. Er ${u.gebruikt === 1 ? 'is' : 'zijn'} ${u.gebruikt} van de ${u.max} plekken gebruikt. Verkeerd gestuurd? Trek hem in.`;
       const kopieerUit = async () => {
         if (await kopie(u.link)) {
           net = u.link;
@@ -569,7 +596,7 @@ function scherm(kopieer, S, beheerRekenaar) {
       kaart($('k-uit'), 'Er is geen open link. Niemand nieuw kan erbij.', [{ f: 'maak', t: 'Maak een link', soort: 'vol', doe: (knopje) => doe({ doe: 'link_maak' }, () => zeg('Er is een nieuwe link.'), knopje) }]);
     }
 
-    kaart($('k-nieuw'), open ? 'Hoort iemand er niet in, of is een link uitgelekt? Iedereen gaat eruit en jij kiest wie weer mee mag.'
+    kaart($('k-nieuw'), open ? 'Zit er iemand in die er niet hoort? Iedereen gaat eruit en jij kiest wie weer mee mag.'
       : 'Een nieuwe sessie kan als de lobby open is.', open ? [{ f: 'start', t: 'Nieuwe sessie starten', soort: 'rood', doe: kies }] : []);
 
     const eerste = () => $('k-dicht').querySelector('button');
@@ -612,7 +639,7 @@ function scherm(kopieer, S, beheerRekenaar) {
     dlgKop.textContent = 'Wie mag weer mee?';
     dlgIn.replaceChildren(...[
       h('p', { id: 'dlg-uitleg' }, 'Iedereen gaat eruit. Wie je aanvinkt, krijgt een eigen link die één keer werkt. Jouw eigen AI\'s gaan vanzelf mee.'),
-      h('p', { id: 'dlg-meer' }, 'Je krijgt nieuwe sleutels voor dit scherm. Afspraken en vragen blijven. Een gestolen computer haal je hiermee niet weg: dat doe je in de chat, vanaf een andere computer.'),
+      h('p', { id: 'dlg-meer' }, 'Je krijgt nieuwe sleutels voor dit scherm. Afspraken en vragen blijven. Computer kwijt? Typ op een andere computer /lobby en kies Mijn computers.'),
       h('div', {}, ...rest.map((m) => h('label', { klas: 'vink' },
         h('input', { type: 'checkbox', checked: !m.verdacht, value: m.wie }),
         h('span', {}, h('b', {}, m.verdacht ? 'Onbekend' : m.naam), ' ', h('span', { klas: 'grijs' }, m.verdacht ? L.namenVan(m) : kijktMee(m)))))),
@@ -654,7 +681,7 @@ function scherm(kopieer, S, beheerRekenaar) {
       teken();
       return;
     }
-    fout = ''; weg = null; bekend = '';
+    fout = ''; weg = null; bekend = ''; eruit = '';
     afgerond = true;
     for (const stap of stappen) {
       stap.classList.add('af');

@@ -4,7 +4,7 @@ import { hierBij, soortVan } from './activiteit.mjs';
 import { hoortErbij, moetAdres, noemtAdres } from './adresboek.mjs';
 import { GRENS_TEKST } from './grenzen.mjs';
 import { maakBestaat } from './hernoemen.mjs';
-import { koppelVan, lobbyVan, neemAf, rondAf, zitVol } from './koppelen.mjs';
+import { aantalComputers, koppelVan, lobbyVan, neemAf, noteerNieuw, rondAf, zitVol } from './koppelen.mjs';
 import { BEZETTE_NAMEN, isZin, naamVan, nieuweNaam, noemtPlek, normaalEmail, willekeurig, zonderPlek } from './namen.mjs';
 import { geldigeLink, inTransactie, komtBinnen, lobbyVol, nieuweLink, toonCode, transactie, trekLinksIn } from './opslag.mjs';
 import { isHandleVanAnder } from './plek.mjs';
@@ -192,6 +192,8 @@ export function maakSleutels(db, { klok = Date.now } = {}) {
 
     const nieuw = !houder || (link.wie && link.wie !== houder.wie) ? nieuweSleutel(link.wie ?? vrijeNaam(naam), false) : null;
     const { id, wie } = nieuw ?? houder;
+    // Ook een persoonlijke link van de beheerder kan een computer op een bestaande naam zetten. Dat hoort de gebruiker.
+    if (nieuw && link.wie && aantalComputers(db, wie) > 1) noteerNieuw(db, klok(), [id]);
     let lobby = null;
     if (link.lobby_id) {
       const opLijst = !reden && typeof email === 'string' ? noemtAdres(db, klok(), link, wie, normaalEmail(email)) : null;
@@ -261,5 +263,29 @@ export function maakSleutels(db, { klok = Date.now } = {}) {
 
     // Ook de links van zijn lobby's, anders is die computer met dezelfde link zo weer binnen.
     trekIn: (id) => transactie(db, () => Boolean(neemAf(db, klok(), String(id), true))),
+
+    // Bij een hack: niets van wat er nu rondgaat werkt daarna nog. Namen, lobby's en taken blijven.
+    allesIntrekken: () => transactie(db, () => {
+      const nu = klok();
+      const tel = (van, ...waarden) => db.prepare(`SELECT count(*) AS n FROM ${van}`).get(...waarden).n;
+      const link = (welke) => tel(`links WHERE ingetrokken_op IS NULL AND verloopt_op > ? AND gebruikt < max AND ${welke}`, nu);
+      // Eerst tellen: wat een computer meeneemt, gaat hieronder al weg.
+      const uit = {
+        computers: tel('sleutels WHERE ingetrokken_op IS NULL'),
+        uitnodigingen: link('wie IS NULL AND code NOT IN (SELECT code FROM terug)'),
+        koppelcodes: link('code IN (SELECT code FROM koppels)'),
+        terugkeerlinks: link('code IN (SELECT code FROM terug)'),
+        persoonlijk: link('wie IS NOT NULL AND code NOT IN (SELECT code FROM koppels)'),
+        beheer: tel('sessies WHERE host_hash IS NOT NULL AND tot > ?', nu),
+      };
+      for (const { id } of db.prepare('SELECT id FROM sleutels WHERE ingetrokken_op IS NULL').all()) neemAf(db, nu, id, true);
+      db.prepare('UPDATE links SET ingetrokken_op = ? WHERE ingetrokken_op IS NULL').run(nu);
+      db.prepare('UPDATE sessies SET host_hash = NULL, tot = 0').run();
+      for (const tabel of ['koekjes', 'wissels', 'nieuwe_computers']) db.prepare(`DELETE FROM ${tabel}`).run();
+      db.prepare("UPDATE aanvragen SET uitslag = 'weg' WHERE uitslag IS NULL").run();
+      // Wat vrijgegeven was, wacht weer op een ja: dat kan van de inbreker zijn.
+      db.prepare('UPDATE werk SET vrij = 0').run();
+      return uit;
+    }),
   };
 }

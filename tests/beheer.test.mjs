@@ -95,6 +95,15 @@ test('beheerlijst: een regel per soort computer met nummers, in vaste volgorde e
   assert.equal(chips(mens([{ ...ai('computer-2'), kenmerk: 'vast' }]))[0].sleutel, 'sanne|vast');
 });
 
+test('beheerlijst: de regel over een kwijte computer telt goed, en waarschuwt als het er meer zijn', () => {
+  const regels = (ais) => L.regels(mens(ais)).filter(L.isSysteem).map(L.kwijtTekst);
+  assert.match(regels([ai('apple-claude'), ai('apple-codex')])[0], /^Mac kwijt\? Dan stoppen deze 2 AI's\./);
+  assert.match(regels([ai('windows-claude')])[0], /^Windows kwijt\? Dan stopt deze AI\./);
+  assert.match(regels([ai('apple-claude'), ai('apple-claude-2')])[0], /^Dit zijn meer computers samen\./);
+  // Een eigen naam krijgt geen knop: daar weet de pagina niets over.
+  assert.deepEqual(regels([ai('werklaptop')]), []);
+});
+
 test('beheerlijst: het getal bovenaan is het aantal stippen, en de tik zegt naam en stand', () => {
   const host = mens([ai('apple-claude', 'Claude', 'actief'), { ...ai('apple-codex', 'ChatGPT', 'wacht'), sinds: om - 3_600_000 }, ai('windows-claude')]);
   const ben = mens([ai('windows-codex', 'ChatGPT', 'actief')], { wie: 'ben', host: false });
@@ -151,6 +160,12 @@ test('beheerkaart: wat voorgaat, en wie er meetelt', () => {
   assert.equal(L.zitErin(mens([])), false);
   const namen = ['ben@voorbeeld.nl (apple-claude)', 'ben@voorbeeld.nl (windows-codex)', 'ben@voorbeeld.nl'];
   assert.equal(L.namenVan({ wie: 'ben@voorbeeld.nl', ais: namen.map((naam) => ({ naam })) }), 'ben@voorbeeld.nl (apple-claude, windows-codex)');
+
+  // Een nieuwe computer gaat voor alles behalve een foute klik, geen verbinding en een onbekende AI.
+  const nieuw = { nieuweComputer: { id: 'x', naam: 'Windows', sinds: om } };
+  assert.equal(kop(nieuw, { weg }), 'Nieuwe computer: Windows');
+  assert.match(kop({ ...nieuw, verdacht: { wie: 'gast', ai: 'gast-linux', sinds: om } }), /^Ken jij/);
+  assert.equal(kop(nieuw, { fout: 'Mis.' }), 'Dat lukte niet');
 });
 
 test('beheerkaart: het alarm noemt geen getal, en zonder verbinding geen stippen', () => {
@@ -166,7 +181,7 @@ test('beheerkaart: het alarm noemt geen getal, en zonder verbinding geen stippen
   }
   assert.deepEqual(chips(host, los).map((a) => [a.aan, a.stand]), [[false, 'werkte om 00:10']]);
   // Ging er iets anders mis, dan staat dat er eerst. Weer verbinding: alles gewoon.
-  assert.equal(L.melding(alarm, { ...los, fout: 'Beheer is nog open.' }).klas, 'mis');
+  assert.equal(L.melding(alarm, { ...los, fout: 'Beheer is nog open.' }).klas, 'rand');
   assert.equal(chips(host)[0].aan, true);
 });
 

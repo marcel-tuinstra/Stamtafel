@@ -84,6 +84,12 @@ describe('de hub start niet', () => {
     }
   });
 
+  test('zonder adres volgt het adres de poort', () => {
+    assert.equal(leesInstellingen({ LOBBY_POORT: '47995' }).adres, 'http://127.0.0.1:47995');
+    assert.equal(leesInstellingen({ LOBBY_POORT: '0' }).adres, 'http://127.0.0.1:4817');
+    assert.equal(leesInstellingen({}).adres, 'http://127.0.0.1:4817');
+  });
+
   test('fout in een IP-lijst', () => {
     for (const naam of ['LOBBY_IP_ADRESSEN', 'LOBBY_PROXIES']) {
       for (const waarde of ['kantoor', '10.0.0.0/33', '2001:db8::/129', ',,']) {

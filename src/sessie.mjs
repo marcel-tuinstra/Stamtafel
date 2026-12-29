@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { hierBij, KWARTIER, kwamNog, lobbyStand, standIn } from './activiteit.mjs';
 import { heet } from './adresboek.mjs';
 import { computersVan } from './computers.mjs';
+import { gezien, kwijtWeg, nieuweComputer } from './kwijt.mjs';
 import { linkNaar, naamVan, willekeurig, zonderPlek } from './namen.mjs';
 import { ipSleutel } from './netwerk.mjs';
 import {
@@ -181,7 +182,7 @@ export function maakBeheer({ db, klok, toegang, adres }) {
       });
   }
 
-  function stand({ lobbyId, tot }) {
+  function stand({ lobbyId, tot, computerId }) {
     const nu = klok();
     const lobby = db.prepare('SELECT * FROM lobbys WHERE id = ?').get(lobbyId);
     const sessie = sessieVan(db, lobbyId);
@@ -200,12 +201,15 @@ export function maakBeheer({ db, klok, toegang, adres }) {
       nieuweSessie: sessie.nummer > 1 && nu - sessie.begonnen_op < DAG,
       mensen: mensen(lobby, sessie, nu),
       verdacht: vreemd ? { wie: vreemd.wie, ai: maakNamen(db).wie(vreemd.wie, vreemd.computer_id), sinds: vreemd.op } : null,
+      // Alleen van de host zelf: de computers van een ander gaan hem niet aan.
+      nieuweComputer: nieuweComputer({ db, nu, email: lobby.eigenaar, computerId }, { beheer: true }),
       foutVandaag,
       uitnodiging: link ? { link: linkNaar(adres, link.code), gebruikt: link.gebruikt, max: link.max, verlooptOp: link.verlooptOp } : null,
     };
   }
 
   const eisWie = (wie) => (typeof wie === 'string' && wie ? wie : fout('Veld "wie" ontbreekt.'));
+  const eisId = (id) => (typeof id === 'string' && id ? id : fout('Veld "id" ontbreekt.'));
 
   const DOE = {
     verwijder: (ctx, lobby, { wie }) => void nodigUit(ctx, { lobby, wie: eisWie(wie), rol: 'geen' }),
@@ -233,6 +237,9 @@ export function maakBeheer({ db, klok, toegang, adres }) {
     link_intrek: (ctx, lobby) => void trekLinksIn(db, ctx.nu, voorSchrijven(ctx, lobby, 'eigenaar').id),
     sluit: (ctx, lobby) => void sluit(ctx, { lobby }),
     heropen: (ctx, lobby) => void heropen(ctx, { lobby }),
+    // ctx is hier de hub. Welke computer koos, telt wel: die zelf nieuw is, drukt niets weg (zie kwijt.mjs).
+    computer_van_mij: (ctx, lobby, { id }, { computerId }) => gezien({ ...ctx, computerId }, eisId(id)),
+    computer_weg: (ctx, lobby, { id }, { computerId }) => void kwijtWeg({ ...ctx, computerId }, eisId(id)),
   };
 
   return {
@@ -269,7 +276,7 @@ export function maakBeheer({ db, klok, toegang, adres }) {
       const koekje = willekeurig(32);
       const tot = klok() + UUR;
       db.prepare('INSERT INTO koekjes (hash, lobby_id, computer_id, tot) VALUES (?, ?, ?, ?)').run(hashVan(koekje), goed.id, goed.computer_id, tot);
-      return { ok: true, koekje, tot, stand: stand({ lobbyId: goed.id, tot }) };
+      return { ok: true, koekje, tot, stand: stand({ lobbyId: goed.id, tot, computerId: goed.computer_id }) };
     },
 
     doe(wie, invoer = {}) {
@@ -281,7 +288,7 @@ export function maakBeheer({ db, klok, toegang, adres }) {
           if (doe === 'nieuwe_sessie') {
             if (!Array.isArray(mee) || mee.length > 50 || mee.some((m) => typeof m !== 'string')) fout('Veld "mee" klopt niet.');
             ({ links } = begin(ctx, wie.lobbyId, mee, { behoud: wie.hash ?? null, computerId: wie.computerId }));
-          } else if (Object.hasOwn(DOE, doe)) DOE[doe](ctx, wie.lobbyId, invoer);
+          } else if (Object.hasOwn(DOE, doe)) DOE[doe](ctx, wie.lobbyId, invoer, wie);
           else fout('Dat kan hier niet.');
         });
       } catch (e) {

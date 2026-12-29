@@ -6,14 +6,14 @@
 // Een computer zonder de plugin zegt nooit of er een gebruiker bij is. Daar blijft zo'n taak altijd dicht, tot de gebruiker hem zag op een computer
 // met de plugin, of hem aannam. Heeft hij er zo geen, dan kan dat niet, en leest hij hem gewoon: anders komt hij nooit bij zijn eigen taken.
 import { lobbyStand, stilTekst } from './activiteit.mjs';
-import { computersVan, heeftMeer, heeftPlugin, INHOUD, magDoen } from './computers.mjs';
+import { computersVan, heeftMeer, heeftPlugin, INHOUD, magDoen, VAN_LID } from './computers.mjs';
 
 // Tabel taakpost, per computer. stand 0: hij kreeg de tekst niet, alleen dat er iets is. 1: de tekst ging mee in een antwoord.
 // 2: die kwam ook aan. 3: daarna typte de gebruiker op die computer, dus die kon hem zien. Dan is de taak bekend, op al zijn computers.
 // inhoud: het laatste bericht met de hele tekst. In een bericht over voortgang staat alleen het begin.
 // Zonder rij, zoals bij nieuws van vóór deze tabel, telt wat er gelezen was toen de gebruiker typte.
 const NIEUWE_TAKEN = `WITH nieuw AS (
-    SELECT x.nummer, x.stand, x.vervallen, max(e.id) AS id, e.door FROM regels x JOIN gebeurtenissen e ON e.lobby_id = x.lobby_id AND e.nummer = x.nummer
+    SELECT x.nummer, x.stand, x.vervallen, max(e.id) AS id, e.door, ${VAN_LID('x')} AS lid FROM regels x JOIN gebeurtenissen e ON e.lobby_id = x.lobby_id AND e.nummer = x.nummer
       AND e.soort = 'verdeling' AND e.door <> :email
     WHERE x.lobby_id = :lobby AND x.wie = :email AND x.soort = 'verdeling'
       AND NOT EXISTS (SELECT 1 FROM eigen_werk o WHERE o.lobby_id = x.lobby_id AND o.nummer = x.nummer AND o.email = :email)

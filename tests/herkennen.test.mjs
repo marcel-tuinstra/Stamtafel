@@ -195,7 +195,9 @@ test('wie een adres als eerste opgaf, kan de echte eigenaar niet binnenhalen zon
   assert.equal(h.wieIs(ander), ander.email);
   assert.equal(h.wieIs(echt), echt.email);
   assert.deepEqual(await h.ja(echt, kim), {});
-  for (const tekst of antwoorden) assert.ok(!tekst.replaceAll(id, '').includes(String(getal)), tekst);
+  // Als los getal: in de versiecode van de plugin kunnen dezelfde drie cijfers toevallig staan.
+  const los = new RegExp(`(?<![\\w-])${getal}(?![\\w-])`);
+  for (const tekst of antwoorden) assert.doesNotMatch(tekst.replaceAll(id, ''), los);
 });
 
 test('nee op de nieuwe computer: die hoort het nooit meer, en zijn aanvraag vervalt', async (t) => {

@@ -120,7 +120,7 @@ test('de beheerlink en de sleutel van de host komen nooit in een lobby', async (
       ['noteer', { soort: 'afspraak', van: 'persoon', tekst: `beheer: ${link}` }],
       ['noteer', { soort: 'verdeling', van: 'ai', tekst: 'iets', voortgang: sleutel.toUpperCase() }],
       ['vraag', { van: 'ai', tekst: `klopt ${sleutel}?` }],
-    ]) assert.match(await h.mis(wie, tool, { lobby, ...args }), /hoort niet in een lobby/);
+    ]) assert.match(await h.mis(wie, tool, { lobby, ...args }), /^Fout: Niet geplaatst:/);
   }
   assert.doesNotMatch(await h.goed(sanne, 'lees', { lobby }), /host-|beheer#/);
   // Een gewone link met beheer erin mag gewoon.

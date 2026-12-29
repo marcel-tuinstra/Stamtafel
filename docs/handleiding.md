@@ -16,6 +16,8 @@ Kies wat je wilt doen.
 - [Je eigen hub](server.md): proberen, https, eigen netwerk, naam en kleur
 - [Veiligheid](veiligheid.md): wie erin mag en wat er met je gegevens gebeurt
 - [Onderhoud van je hub](onderhoud.md): opdrachten op de server en bijwerken
+- [Kopieën](kopieen.md): je gegevens versleuteld bewaren
+- [Noodkaart](noodkaart.md): als je denkt dat iemand in je hub zit
 
 ## Verder
 

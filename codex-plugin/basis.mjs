@@ -152,6 +152,23 @@ export async function roep(hub, name, args, timeoutMs) {
   return { tekst: reden === 'sleutel' ? GEEN_TOEGANG : tekst, isFout: uit.isError === true, reden };
 }
 
+// Over gewoon http gaat de sleutel leesbaar over de lijn. Op je eigen computer of thuisnetwerk mag dat, naar buiten niet.
+// We kijken naar de naam zoals URL hem leest: 0x7f000001 is dan al 127.0.0.1.
+export function onveilig(adres) {
+  const { protocol, hostname } = new URL(adres);
+  if (protocol !== 'http:') return false;
+  const naam = hostname.toLowerCase().replace(/\.$/, '');
+  if (naam.startsWith('[')) return !/^\[(::1|f[cd][0-9a-f]{2}:.*|fe[89ab][0-9a-f]:.*)\]$/.test(naam);
+  const ip = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(naam);
+  if (ip) {
+    const [a, b] = [Number(ip[1]), Number(ip[2])];
+    return !(a === 10 || a === 127 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127));
+  }
+  // Een naam zonder punt bestaat alleen op het eigen netwerk. Een los getal is geen naam.
+  if (!naam.includes('.')) return /^(0x[0-9a-f]*|\d+)$/.test(naam);
+  return !/\.(localhost|local|lan|home|internal|home\.arpa)$/.test(naam);
+}
+
 // Zonder clientInfo: zo geeft de hub de uitleg voor een computer met plugin.
 export const instructiesVan = async (hub) => (await rpc(hub, 'initialize', {})).instructions;
 export const toolsVan = async (hub) => (await rpc(hub, 'tools/list')).tools;

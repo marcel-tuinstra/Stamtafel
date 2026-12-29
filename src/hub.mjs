@@ -16,6 +16,7 @@ import { leesPlek, zetPlek } from './plek.mjs';
 import { lobbyBij, noteerVerbinding, openOpslag, STARTEN_MAG_NIET, tellingen, transactie } from './opslag.mjs';
 import { maakPluginRepo } from './plugin-repo.mjs';
 import { leesCode, linkFout, maakSleutels } from './sleutels.mjs';
+import { maakKopieKlok } from './kopie.mjs';
 import { maakBeheer } from './sessie.mjs';
 import { statusPagina } from './status.mjs';
 import { maakToegang, netwerkTekst, startTekst } from './toegang.mjs';
@@ -78,6 +79,10 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
   const grenzen = maakGrenzen({ db, klok, grenzen: eigenGrenzen });
   const activiteit = maakActiviteit({ db, klok });
   const beheer = maakBeheer({ db, klok, toegang, adres });
+  // De tussenstap van een kopie staat naast de database: daar staat al hetzelfde.
+  const kopieen = instellingen.kopie && maakKopieKlok(db, instellingen.kopie, {
+    klok, log, tussen: instellingen.data === ':memory:' ? undefined : instellingen.data,
+  });
   // Voor iedereen dezelfde pagina, zonder gegevens erin.
   const beheerScherm = beheerPagina({ merk });
   // Op https mag het koekje alleen van deze hub komen en alleen versleuteld mee.
@@ -469,16 +474,21 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
     activiteit,
     db,
     toegang,
+    kopieen,
     luister: () => new Promise((klaar, mislukt) => {
       server.once('error', mislukt);
       server.listen({ port: instellingen.poort, host: instellingen.luister }, () => {
         server.off('error', mislukt);
+        // Meteen kijken of er vandaag al een is. Het antwoord hierop wacht daar niet op.
+        kopieen?.kijk();
         klaar({ poort: server.address().port });
       });
     }),
     sluit: () => new Promise((klaar) => {
       activiteit.stop();
-      const dicht = () => {
+      // Eerst de kopie af, want die leest uit de database.
+      const dicht = async () => {
+        await kopieen?.stop();
         if (db.isOpen) db.close();
         klaar();
       };

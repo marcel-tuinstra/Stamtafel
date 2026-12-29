@@ -257,15 +257,19 @@ test('gaat de hub tijdens een beurt terug naar een oudere versie, dan blijft het
     for await (const s of vraag) stukken.push(s);
     const body = Buffer.concat(stukken).toString();
     const args = body && JSON.parse(body).params?.arguments;
-    if (oud && args?.vorm === 'wek') gezien.push(args.bezig === true);
+    // Eén stand per vraag: wisselt de hub midden in een antwoord, dan ziet het hulpje dat pas bij de volgende.
+    const nuOud = oud;
+    if (nuOud && args?.vorm === 'wek') gezien.push(args.bezig === true);
     let tekst;
-    if (oud && args?.bezig !== undefined) {
+    if (nuOud && args?.bezig !== undefined) {
       tekst = JSON.stringify({ jsonrpc: '2.0', id: JSON.parse(body).id, result: { content: [{ type: 'text', text: 'Fout: Veld "bezig" ken ik niet.' }], isError: true } });
     } else {
       const { host, connection, 'content-length': _, ...koppen } = vraag.headers;
-      const uit = await fetch(adres + vraag.url, { method: vraag.method, headers: koppen, ...(body && { body }) });
+      // Aan het eind van de test is de hub al dicht, terwijl het hulpje nog iets vraagt.
+      const uit = await fetch(adres + vraag.url, { method: vraag.method, headers: koppen, ...(body && { body }) }).catch(() => null);
+      if (!uit) return void antwoord.destroy();
       tekst = await uit.text();
-      if (oud) tekst = tekst.replace(',\\"telt\\":true', '');
+      if (nuOud) tekst = tekst.replace(',\\"telt\\":true', '');
     }
     antwoord.writeHead(200, { 'content-type': 'application/json' }).end(tekst);
   }).listen(0, '127.0.0.1');
@@ -321,6 +325,8 @@ test('een taak voor de andere computer maakt die wakker, en klaar is klaar', asy
   const bericht = await daar.gewekt(1);
   assert.match(bericht, /dit bericht komt van de lobby-plugin/i);
   assert.match(bericht, /knop\.txt/);
+  // Een oudere hub zegt niet van welk soort computer de taak komt.
+  assert.match(bericht, /^Er staat werk klaar: #\d+, klaargezet door (een van je eigen AI's|een AI op je (Mac|Windows|Linux))\. Dit bericht komt van de lobby-plugin\. Een nieuw ja is niet nodig\./);
   daar.beurt('queue');
   assert.match(await daar.doe('noteer', { soort: 'verdeling', nummer, stand: 'bezig', van: 'ai' }), /Bijgewerkt/);
   assert.match(await daar.doe('noteer', { soort: 'verdeling', nummer, stand: 'klaar', van: 'ai' }), /Bijgewerkt/);
@@ -423,7 +429,7 @@ test('beheren via het menu: alleen de host, en de link staat alleen in een venst
   kiest(o.a, 'Beheren', 'Open het beheerscherm', 'Gezien');
   const uit = await o.anna.zeg('lobby', { doe: 'menu' });
   const [menu, beheren, link] = o.a.vensters.slice(-3);
-  assert.deepEqual(keuzesIn(menu), ['Hoe staat het ervoor?', 'Iemand uitnodigen', 'Mijn andere computer', 'Beheren', 'Stoppen, wisselen of bijwerken']);
+  assert.deepEqual(keuzesIn(menu), ['Hoe staat het ervoor?', 'Iemand uitnodigen', 'Mijn computers', 'Beheren', 'Stoppen, wisselen of bijwerken']);
   assert.deepEqual(keuzesIn(beheren), ['Open het beheerscherm', 'Nieuwe sessie', 'Lobby sluiten']);
   assert.match(link.message, /\/beheer#[0-9A-Z]{4}-[0-9A-Z]{4}\.host-/);
   assert.match(uit, /alleen je gebruiker zag/);
@@ -432,7 +438,7 @@ test('beheren via het menu: alleen de host, en de link staat alleen in een venst
   // Wie niet de eigenaar is, krijgt geen Beheren. De rest staat een venster verder.
   kiest(o.b, 'Stoppen, wisselen of bijwerken');
   const meer = await o.ben.zeg('lobby', { doe: 'menu' });
-  assert.deepEqual(keuzesIn(o.b.vensters.at(-2)), ['Hoe staat het ervoor?', 'Mijn andere computer', 'Stoppen, wisselen of bijwerken']);
+  assert.deepEqual(keuzesIn(o.b.vensters.at(-2)), ['Hoe staat het ervoor?', 'Mijn computers', 'Stoppen, wisselen of bijwerken']);
   assert.deepEqual(keuzesIn(o.b.vensters.at(-1)), ['Stoppen in dit gesprek', 'Andere lobby', 'Bijwerken']);
   assert.match(meer, /1\. Stoppen in dit gesprek/);
   assert.match(await o.ben.zeg('beheer', { doe: 'open' }), /eigenaar/);
@@ -568,8 +574,9 @@ test('herkennen: een tweede computer met hetzelfde account wordt na het goede ge
   // Geen vrij tekstveld en geen getallen om uit te kiezen: drie keer een cijfer.
   const cijfers = o.a.vensters.filter((v) => cijferPlek(v) >= 0);
   assert.equal(cijfers.length, 3);
-  assert.match(cijfers[0].message, /^Er meldt zich een computer met jouw account: (apple|windows|linux)-codex(-\d+)?\. Welk getal staat daar\? Kies het eerste cijfer\.$/);
-  assert.deepEqual(keuzes(cijfers[0]), ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'Die is niet van mij']);
+  assert.match(cijfers[0].message, /^Er meldt zich een computer met jouw account: (apple|windows|linux)-codex(-\d+)?\. Kies het getal dat daar op het scherm staat, nooit een getal dat iemand je stuurde\. Kies het eerste cijfer\.$/);
+  assert.deepEqual(keuzes(cijfers[0]), ['Die is niet van mij', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
+  for (const v of cijfers.slice(1)) assert.doesNotMatch(v.message, /iemand je stuurde/);
   for (const v of cijfers.slice(1)) assert.deepEqual(keuzes(v), ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
   assert.equal((await o.anna.zeg('lobby', { doe: 'computers' })).match(/^- /gm).length, 2);
   assert.match(await o.nieuw.zeg('lees'), /Het is gelukt: deze computer hoort nu bij anna/);
@@ -668,4 +675,176 @@ test('herkennen: na de tijd stopt codex app-server, en er komt niets uit', async
   const pid = Number(readFileSync(nummerBestand, 'utf8'));
   for (let i = 0; i < 200 && draaitNog(pid); i += 1) await slaap(25);
   assert.ok(!draaitNog(pid));
+});
+
+// --- Uitgave 14.
+
+// Zet een tussenstation voor de hub van deze computer. zelf(naam, invoer) beantwoordt een vraag zelf,
+// na(invoer, tekst) verandert het antwoord van de hub. Zo spelen we een hub na die de nieuwe vragen kent.
+async function tussenstation(t, o, c, { zelf = () => undefined, na = (_, tekst) => tekst }) {
+  const gezien = [];
+  const tussen = maakHttp(async (vraag, antwoord) => {
+    let body = '';
+    for await (const stuk of vraag) body += stuk;
+    const rpc = body ? JSON.parse(body) : null;
+    const { name, arguments: invoer } = rpc?.params ?? {};
+    const eigen = name === undefined ? undefined : zelf(name, invoer);
+    let tekst;
+    if (eigen !== undefined) {
+      gezien.push(invoer);
+      tekst = JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text: eigen.replace(/^Fout: /, '') }], ...(eigen.startsWith('Fout: ') && { isError: true }) } });
+    } else {
+      const { host, connection, 'content-length': _, ...koppen } = vraag.headers;
+      tekst = await (await fetch(o.adres + vraag.url, { method: vraag.method, headers: koppen, ...(body && { body }) })).text();
+      if (name === 'nieuws') {
+        const uit = JSON.parse(tekst);
+        uit.result.content[0].text = na(invoer, uit.result.content[0].text);
+        tekst = JSON.stringify(uit);
+      }
+    }
+    antwoord.writeHead(200, { 'content-type': 'application/json' }).end(tekst);
+  }).listen(0, '127.0.0.1');
+  await once(tussen, 'listening');
+  t.after(() => tussen.close());
+  const bestand = join(c.sleutelMap, 'lobby.json');
+  writeFileSync(bestand, readFileSync(bestand, 'utf8').replaceAll(o.adres, `http://127.0.0.1:${tussen.address().port}`));
+  return gezien;
+}
+
+const GROEPEN = [
+  { id: 'g1', naam: 'Windows', ais: 'Claude en ChatGPT', laatst: 'vandaag nog gebruikt' },
+  { id: 'g2', naam: 'Mac: apple-claude-2', ais: 'Claude', laatst: 'gisteren gebruikt' },
+];
+const hubMetKwijt = { zelf: (naam, a) => (naam !== 'computers' ? undefined : a.doe === 'kwijt' ? JSON.stringify({ groepen: GROEPEN }) : a.doe === 'kwijt_weg' ? 'Windows is eruit.' : undefined) };
+
+test('mijn computers: kwijt of gestolen gaat in vensters, en wegklikken of nee doet niets', async (t) => {
+  const o = await samen(t);
+  const gezien = await tussenstation(t, o, o.a, hubMetKwijt);
+  const weg = () => gezien.filter((v) => v.doe === 'kwijt_weg');
+
+  kiest(o.a, 'Mijn computers', 'Kwijt of gestolen', 'Windows', 'Ja, haal weg');
+  const voor = o.a.vensters.length;
+  assert.match(await o.anna.zeg('lobby', { doe: 'menu' }), /^Windows is eruit\./);
+  const [, wat, welke, doen] = o.a.vensters.slice(voor);
+  assert.equal(wat.message, 'Wat is er met je computers?');
+  assert.deepEqual(keuzesIn(wat), ['Er een bij', 'Kwijt of gestolen', 'Toch niet']);
+  assert.equal(welke.message, 'Welke computer is weg?');
+  assert.deepEqual(keuzesIn(welke), ['Windows', 'Mac: apple-claude-2 (gisteren gebruikt)', 'Toch niet']);
+  assert.equal(doen.message, 'Windows gaat eruit, met Claude en ChatGPT daarop. Doen?');
+  assert.deepEqual(keuzesIn(doen), ['Ja, haal weg', 'Toch niet']);
+  assert.deepEqual(weg(), [{ doe: 'kwijt_weg', id: 'g1' }]);
+
+  // Nee bij de laatste vraag, of wegklikken daar: er gebeurt niets.
+  for (const keuzes of [['Windows', 'Toch niet'], ['Windows'], ['Toch niet']]) {
+    kiest(o.a, ...keuzes);
+    assert.match(await o.anna.zeg('lobby', { doe: 'computer_weg' }), /^Er is niets veranderd\./);
+  }
+  // Kan het venster niet, dan noemt de gebruiker de computer in de chat, zoals eerst.
+  kiest(o.a);
+  const inDeChat = await o.anna.zeg('lobby', { doe: 'computer_weg' });
+  assert.match(inDeChat, /roep lobby aan met doe "computer_weg" en die naam in "computer"\.\n[\s\S]*-codex \(deze\)/);
+  // Niet in een beurt zonder mens, en niet door een hulp-agent.
+  o.anna.beurt('queue');
+  kiest(o.a, 'Windows', 'Ja, haal weg');
+  assert.match(await o.anna.doe('lobby', { doe: 'computer_weg' }), /^Niet gedaan/);
+  assert.equal(weg().length, 1);
+});
+
+test('mijn computers met een oudere hub: een nette zin, en verder niets', async (t) => {
+  const o = await samen(t);
+  kiest(o.a, 'Windows', 'Ja, haal weg');
+  await tussenstation(t, o, o.a, { zelf: (naam, a) => (naam === 'computers' && a.doe === 'kwijt' ? 'Fout: Veld "doe" ken ik niet.' : undefined) });
+  assert.match(await o.anna.zeg('lobby', { doe: 'computer_weg' }), /^Dat kan deze hub nog niet\./);
+});
+
+const NIEUWE = { id: 'n1', naam: 'Windows', sinds: 1 };
+// De hub meldt de nieuwe computer bij een bericht van de gebruiker, en in het menu.
+const metNieuwe = {
+  zelf: (naam, a) => (naam !== 'computers' ? undefined : a.doe === 'gezien' ? 'ok' : a.doe === 'kwijt_weg' ? 'Windows is eruit.' : undefined),
+  na: (a, tekst) => (a.vorm === 'menu' || (a.vorm === 'tussendoor' && a.bericht && a.gezien === undefined) ? JSON.stringify({ ...JSON.parse(tekst), nieuweComputer: NIEUWE }) : tekst),
+};
+
+test('een nieuwe computer op jouw naam: een venster, en de AI hoort de keuze niet', async (t) => {
+  const o = await samen(t);
+  const gezien = await tussenstation(t, o, o.a, metNieuwe);
+  kiest(o.a, 'Die is niet van mij', 'Ja, haal weg', 'Gezien');
+  const voor = o.a.vensters.length;
+  const uit = await o.anna.zeg('lees');
+  assert.doesNotMatch(uit, /Windows|erbij op/);
+  const [melding, doen, klaar] = o.a.vensters.slice(voor);
+  assert.equal(melding.message, 'Er kwam een computer bij op jouw naam: Windows.');
+  assert.deepEqual(keuzesIn(melding), ['Die is niet van mij', 'Gezien']);
+  assert.equal(doen.message, 'Windows gaat eruit. Doen?');
+  assert.equal(klaar.message, 'Windows is eruit.');
+  assert.deepEqual(gezien, [{ doe: 'kwijt_weg', id: 'n1' }]);
+});
+
+test('een nieuwe computer: gezien zegt de hub het, en wegklikken zegt de AI hooguit een keer dat er een melding was', async (t) => {
+  const o = await samen(t);
+  const gezien = await tussenstation(t, o, o.a, metNieuwe);
+  o.a.mens = () => ({ action: 'cancel' });
+  assert.match(await o.anna.zeg('lees'), /Er kwam een computer bij op naam van je gebruiker: Windows\. Zeg dat tegen je gebruiker\./);
+  const vensters = o.a.vensters.length;
+  assert.doesNotMatch(await o.anna.zeg('lees'), /erbij op|computer bij/);
+  assert.equal(o.a.vensters.length, vensters);
+  assert.deepEqual(gezien, []);
+  // Zonder mens geen venster.
+  o.anna.beurt('queue');
+  await o.anna.doe('lees');
+  assert.equal(o.a.vensters.length, vensters);
+  // Wie zelf het menu opent, krijgt de vraag weer.
+  kiest(o.a, 'Gezien', 'Hoe staat het ervoor?');
+  await o.anna.zeg('lobby', { doe: 'menu' });
+  assert.equal(o.a.vensters[vensters].message, 'Er kwam een computer bij op jouw naam: Windows.');
+  assert.deepEqual(gezien, [{ doe: 'gezien', id: 'n1' }]);
+});
+
+test('een hulp-agent mag meepraten, en verder niets', async (t) => {
+  const o = await samen(t);
+  o.anna.beurt();
+  await o.anna.doe('lees');
+  const alsHulp = async (naam, args = {}) => {
+    const beurt = { thread_id: o.anna.thread, turn_id: randomUUID(), subagent_kind: 'thread_spawn' };
+    const uit = await o.a.vraag('tools/call', { name: naam, arguments: args, _meta: { threadId: o.anna.thread, 'x-codex-turn-metadata': beurt } });
+    return uit.result.content[0].text;
+  };
+  const voor = o.a.vensters.length;
+  for (const doe of ['starten', 'meedoen', 'stoppen', 'naam', 'computer_erbij', 'computer_weg', 'computer_naam', 'computer_herkennen', 'bijwerken', 'wekken', 'menu']) {
+    assert.match(await alsHulp('lobby', { doe }), /^Niet gedaan/, doe);
+  }
+  for (const naam of ['nodig_uit', 'sluit', 'besluit']) assert.match(await alsHulp(naam), /^Niet gedaan/, naam);
+  assert.match(await alsHulp('beheer', { doe: 'open' }), /^Niet gedaan/);
+  assert.match(await alsHulp('lees'), /de knop bouwen/);
+  assert.equal(o.a.vensters.length, voor);
+});
+
+test('een openbare link over http gaat de deur niet uit, en een code van zestien tekens telt', async (t) => {
+  const o = await opzet(t);
+  const a = o.computer();
+  await a.klaar;
+  const g = a.gesprek();
+  for (const adres of ['kwaad.test', '127.0.0.1.voorbeeld.nl', '0x08080808', '8.8.8.8']) {
+    assert.equal(await g.zeg('lobby', { doe: 'meedoen', link: `http://${adres}/u/K7QM-2XRD` }),
+      'Niet gelukt: Deze link is niet beveiligd (http). Vraag om een link die met https begint.', adres);
+  }
+  assert.equal(a.vensters.length, 0);
+  for (const link of ['K7QM-2XRD-9ABC-DEF2', 'k7qm2xrd9abcdef2', `${o.adres}/u/K7QM-2XRD-9ABC-DEF2`]) {
+    assert.doesNotMatch(await g.zeg('lobby', { doe: 'meedoen', link }), /geen link of code/, link);
+  }
+  for (const link of ['samenwerken', '3f9a2b7', '3f9a2b7c1d4e5f60718293a4b5c6d7e8f9012345', '123e4567-e89b-12d3-a456-426614174000', 'K7QM-2XRD-9ABC', `${o.adres}/u/123e4567-e89b-12d3-a456-426614174000`]) {
+    assert.match(await g.zeg('lobby', { doe: 'meedoen', link }), /geen link of code/, link);
+  }
+});
+
+// Beide plugins beslissen zelf wat onveilig is. Ze horen hetzelfde te zeggen.
+test('wat over http mag en wat niet, is in beide plugins gelijk', async () => {
+  const codex = await import('../codex-plugin/basis.mjs');
+  const claude = await import('../plugin/hooks/hub.js');
+  const thuis = ['localhost', 'app.localhost', '127.1', '0x7f000001', '10.0.0.5', '172.16.0.1', '172.31.255.1', '192.168.1.20', '169.254.3.4', '100.64.0.1', '[::1]', '[fd12::1]', '[fe80::1]', 'nas', 'nas.local', 'nas.lan', 'nas.home', 'nas.internal', 'nas.home.arpa'];
+  const buiten = ['kwaad.test', '127.0.0.1.voorbeeld.nl', '0x08080808', '134744072', '8.8.8.8', '172.32.0.1', '100.128.0.1', '11.0.0.1', '[2001:db8::1]', '[::ffff:8.8.8.8]', 'localhost.voorbeeld.nl', 'voorbeeld.nl.', 'fd.voorbeeld.nl', 'local.voorbeeld.nl'];
+  for (const { onveilig } of [codex, claude]) {
+    for (const adres of thuis) assert.equal(onveilig(`http://${adres}`), false, adres);
+    for (const adres of buiten) assert.equal(onveilig(`http://${adres}`), true, adres);
+    assert.equal(onveilig('https://kwaad.test'), false);
+  }
 });

@@ -186,6 +186,13 @@ export function neemBevestigd(ctx, lobbyId, nummer) {
 export const INHOUD = (g) => `(${g}.tekst LIKE 'gewijzigd: %' OR NOT EXISTS (SELECT 1 FROM gebeurtenissen e0
   WHERE e0.lobby_id = ${g}.lobby_id AND e0.nummer = ${g}.nummer AND e0.id < ${g}.id))`;
 
+// Wie uit een lobby is gehaald, geeft daar niemand meer werk. In het dossier blijft het staan.
+export const IS_LID = (lobby, wie) => `EXISTS (SELECT 1 FROM deelnemers lid WHERE lid.lobby_id = ${lobby} AND lid.email = ${wie} AND lid.status = 'actief')`;
+// Komen de tekst van de taak en de overdracht erbij van mensen die er nog in zitten? r: de naam van de tabel met de taak.
+export const VAN_LID = (r) => `(coalesce((SELECT ${IS_LID('v.lobby_id', 'v.door')} FROM gebeurtenissen v
+    WHERE v.lobby_id = ${r}.lobby_id AND v.nummer = ${r}.nummer AND v.soort = 'verdeling' AND ${INHOUD('v')} ORDER BY v.id DESC LIMIT 1), 1)
+  AND NOT EXISTS (SELECT 1 FROM overdrachten ov WHERE ov.lobby_id = ${r}.lobby_id AND ov.nummer = ${r}.nummer AND NOT ${IS_LID('ov.lobby_id', 'ov.door')}))`;
+
 const EIGEN_OPEN = `FROM regels r JOIN eigen_werk o ON o.lobby_id = r.lobby_id AND o.nummer = r.nummer AND o.email = r.wie
   JOIN werk w ON w.lobby_id = r.lobby_id AND w.nummer = r.nummer
   WHERE r.lobby_id = :lobby AND r.wie = :email AND r.soort = 'verdeling' AND r.vervallen = 0 AND r.stand <> 'klaar'`;
@@ -199,7 +206,7 @@ const BIJ = `CASE WHEN ${GELDIG} THEN w.bij END`;
 // of waar een taak nu bezig is zonder dat het daar mag. Weten we niet meer waar hij hem gaf, dan op allebei.
 export const nogVrijTeGeven = (ctx, lobbyId) => (heeftMeer(ctx) && heeftPlugin(ctx) ? ctx.db.prepare(`SELECT r.nummer, r.tekst, (SELECT tekst FROM overdrachten v WHERE v.lobby_id = r.lobby_id AND v.nummer = r.nummer) AS overdracht,
   (SELECT c.naam FROM computers c WHERE c.id = w.voor) AS voor ${EIGEN_OPEN}
-  AND ((${VRIJ} = 0 AND r.stand = 'te doen' AND coalesce(${BIJ}, :computer) = :computer) OR (${VRIJ} <> 1 AND w.bezig = :computer AND coalesce(${BIJ}, '') <> :computer)) ORDER BY r.nummer LIMIT 20`)
+  AND ${VAN_LID('r')} AND ((${VRIJ} = 0 AND r.stand = 'te doen' AND coalesce(${BIJ}, :computer) = :computer) OR (${VRIJ} <> 1 AND w.bezig = :computer AND coalesce(${BIJ}, '') <> :computer)) ORDER BY r.nummer LIMIT 20`)
   .all({ lobby: lobbyId, email: ctx.email, computer: ctx.computerId }) : []);
 
 // De gebruiker zei ja, in een venster van de plugin zelf. tot: het laatste bericht toen hij de tekst zag.
@@ -221,7 +228,7 @@ export function magDoen(ctx, lobbyId) {
   const rijen = ctx.db.prepare(`SELECT r.nummer, ${BIJ} AS bij, w.bezig, ${VRIJ} AS vrij, EXISTS (SELECT 1 FROM regels v WHERE v.lobby_id = r.lobby_id AND v.soort = 'vraag'
       AND v.vraag_nummer = r.nummer AND v.gemaakt_door = r.wie AND v.status = 'open' AND v.aanname = 0 AND v.vervallen = 0) AS wacht, w.terug, r.gewijzigd_op,
       (SELECT s.id FROM sleutels s WHERE s.id = w.voor AND s.ingetrokken_op IS NULL) AS voor
-    ${EIGEN_OPEN} ORDER BY r.nummer`).all({ lobby: lobbyId, email: ctx.email })
+    ${EIGEN_OPEN} AND ${VAN_LID('r')} ORDER BY r.nummer`).all({ lobby: lobbyId, email: ctx.email })
     .filter((r) => !r.voor || r.voor === ctx.computerId || r.bezig === ctx.computerId);
   const mij = rijen.filter((r) => r.bezig === ctx.computerId && (r.vrij === 1 || r.bij === ctx.computerId));
   // Zonder plugin begint een computer nergens zelf aan.

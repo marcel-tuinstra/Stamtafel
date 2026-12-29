@@ -116,7 +116,7 @@ Instellingen komen uit de omgeving, dus uit een bestand met `node --env-file=lob
 
 | Commando | Uitvoer op stdout |
 |---|---|
-| `start` | `Lobby-hub draait op {adres}`, `Luistert op {luister}:{poort}`, `Een lobby starten: {starten}` (tekst uit §12); waarschuwingen als `Let op: …` op stderr |
+| `start` | `Stamtafel draait op {adres}`, `Luistert op {luister}:{poort}`, `Een lobby starten: {starten}` (tekst uit §12); waarschuwingen als `Let op: …` op stderr |
 | `host <wie>` | `Persoonlijke link voor {wie} (24 uur geldig, werkt één keer):` en de link. Wie de link gebruikt, is die naam of dat adres. Voor een verloren of tweede computer. Daarna `Let op: {wie} is er al, laatst gebruikt {tijd}. …` of `Er is nog niemand die {wie} heet.`, want iedereen kiest zelf een naam |
 | `mensen` | per sleutel één regel: id, wie, laatst gebruikt (of `-`), `geldig`/`ingetrokken`. Leeg: `Nog niemand.` |
 | `weg <id>` | `Sleutel {id} is ingetrokken, en ook de links van de lobby's van die persoon. De host kan een nieuwe maken.` |
@@ -892,14 +892,14 @@ Alleen de pagina heeft de status uit de tabel; `/meedoen` antwoordt met 200. `/h
 Een keuzevenster, hooguit 4 keuzes, kop `Lobby`. Het telt de lobby's van elke hub waarvan de computer een sleutel heeft.
 - **Chat zonder lobby**, vraag `Wat wil je doen?`: eerst de uitnodigingen `Meedoen: {naam}`, dan de eigen lobby's `Verder in: {naam}`, dan `Lobby starten` en `Meedoen met een link`. Achter de naam staat `(van {eigenaar})` of `(van jou)`, en `al open in een andere chat` als een andere chat van jou er bij hoort en zich nog meldt. Die staan achteraan. Bij drie lobby's staan ze er alle drie, met `Lobby starten of een link plakken` als vierde keuze. Bij meer de eerste drie, met `Meer lobby's, starten of een link plakken`. Zo'n vierde keuze opent hetzelfde venster met de rest.
 - **Chat met een lobby**, vraag `Deze chat hoort bij "{naam}". Wat wil je doen?`.
-  - Eigenaar: `Hoe staat het ervoor?` (Claude vertelt het), `Iemand uitnodigen`, `Beheren`, `Computer, stoppen, wisselen of bijwerken`. Dat laatste opent `Mijn andere computer`, `Stoppen in deze chat`, `Andere lobby` en `Bijwerken` (§11).
-  - Ander: `Hoe staat het ervoor?`, `Mijn andere computer`, `Stoppen, wisselen of bijwerken` met de laatste drie.
+  - Eigenaar: `Hoe staat het ervoor?` (Claude vertelt het), `Iemand uitnodigen`, `Beheren`, `Computer, stoppen, wisselen of bijwerken`. Dat laatste opent `Mijn computers`, `Stoppen in deze chat`, `Andere lobby` en `Bijwerken` (§11).
+  - Ander: `Hoe staat het ervoor?`, `Mijn computers`, `Stoppen, wisselen of bijwerken` met de laatste drie.
   - `Andere lobby` is het venster hierboven, zonder de lobby van deze chat.
 - **`Beheren`** (§14): `Open het beheerscherm`, `Nieuwe sessie`, `Lobby sluiten`. Bij `Nieuwe sessie` de vraag `Iedereen gaat eruit. Wie mag weer mee?` met `{namen} allemaal weer mee` (één naam: `{naam} weer mee`, meer dan drie: `Allemaal weer mee ({n} mensen)`), `Alleen ik`, `Zelf kiezen in het beheerscherm`, `Toch niet`. In Claude mag je ook zelf namen typen. Een oudere hub stuurt geen `mensen` mee: dan is er geen `Beheren`.
-- **In Codex** (`@lobby` in de app, `$lobby` in de terminal) staan de keuzes in één venster: `Hoe staat het ervoor?`, `Iemand uitnodigen`, `Mijn andere computer`, `Beheren`, `Stoppen, wisselen of bijwerken`. Kan er geen venster komen, dan legt de AI ze genummerd voor.
+- **In Codex** (`@lobby` in de app, `$lobby` in de terminal) staan de keuzes in één venster: `Hoe staat het ervoor?`, `Iemand uitnodigen`, `Mijn computers`, `Beheren`, `Stoppen, wisselen of bijwerken`. Kan er geen venster komen, dan legt de AI ze genummerd voor.
 - `Bijwerken` staat ook in het venster zonder lobby. Bij twee lobby's zit het achter `Link plakken of bijwerken`, bij meer een venster verder. Weet de hub niet welke versie hij uitdeelt, dan staat het er alleen als vanzelf bijwerken aan staat.
 - `Iemand uitnodigen`: `Stuur deze link naar wie mee mag doen:`, de link, en `Of geef de code {CODE}. Allebei werken ze hooguit 24 uur. Een nieuwe maken kan altijd: vraag het je Claude.` En: `Wie je al kent, hoeft geen link. Noem je Claude dan de naam of het e-mailadres.`
-- `Mijn andere computer` (ook na `Iemand uitnodigen`): de code en de link voor een eigen computer (§5).
+- `Mijn computers`, `Er een bij` (ook na `Iemand uitnodigen`): de code en de link voor een eigen computer (§5).
 - `Meedoen met een link`: `Plak de link of code die je kreeg.`
 - Weggeklikt, of geen venster mogelijk: `Er is niets veranderd. Typ /lobby met de link of code die je kreeg, of /lobby start en waar het over gaat.`
 - Staat er iets achter `/lobby`: een link of code → meteen meedoen; `stop` of `stoppen` → stoppen; al het andere gaat naar Claude, die het met de tool `lobby` regelt. Is het alleen een onderwerp, dan start hij daar een lobby over. In beeld staan alleen de eigen woorden van de gebruiker. De aanwijzing voor Claude (welke tool, welke velden) gaat als `context` van `command.run` mee, en die is niet te zien.

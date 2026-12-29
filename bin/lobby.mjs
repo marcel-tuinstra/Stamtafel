@@ -1,6 +1,9 @@
 #!/usr/bin/env node
+import { join } from 'node:path';
+import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
 import { leesInstellingen } from '../src/instellingen.mjs';
+import { herstel, maakKopie, maakKopieSleutel } from '../src/kopie.mjs';
 import { linkNaar, persoonVan } from '../src/namen.mjs';
 import { openOpslag } from '../src/opslag.mjs';
 import { maakSleutels } from '../src/sleutels.mjs';
@@ -10,7 +13,14 @@ const GEBRUIK = `Gebruik:
   lobby start
   lobby host <wie>
   lobby mensen
-  lobby weg <id>`;
+  lobby weg <id>
+  lobby alles-intrekken [--ja]
+  lobby kopiesleutel <bestand>
+  lobby kopie
+  lobby herstel <kopie> <sleutelbestand> <nieuw bestand>`;
+
+// Hoeveel woorden er na het commando horen.
+const WOORDEN = { start: 0, mensen: 0, host: 1, weg: 1, 'alles-intrekken': 0, kopiesleutel: 1, kopie: 0, herstel: 3 };
 
 const datumTijd = (tijd) => {
   const d = new Date(tijd);
@@ -20,16 +30,15 @@ const datumTijd = (tijd) => {
 
 function leesCommando() {
   let positionals;
+  let values;
   try {
-    ({ positionals } = parseArgs({ allowPositionals: true, options: {} }));
+    ({ positionals, values } = parseArgs({ allowPositionals: true, options: { ja: { type: 'boolean' } } }));
   } catch {
     throw new Error(`Deze optie ken ik niet.\n${GEBRUIK}`);
   }
-  const [doe, wat, ...rest] = positionals;
-  if (!rest.length) {
-    const metWie = doe === 'host' || doe === 'weg';
-    if (metWie ? wat !== undefined : (doe === 'start' || doe === 'mensen') && wat === undefined) return { doe, wat };
-  }
+  const [doe, ...rest] = positionals;
+  if (values.ja && doe !== 'alles-intrekken') throw new Error(`Deze optie ken ik niet.\n${GEBRUIK}`);
+  if (Object.hasOwn(WOORDEN, doe ?? '') && rest.length === WOORDEN[doe]) return { doe, wat: rest[0], rest, ja: values.ja };
   throw new Error(`Dit commando ken ik niet.\n${GEBRUIK}`);
 }
 
@@ -46,10 +55,55 @@ async function start(instellingen) {
     throw e;
   }
   for (const signaal of ['SIGINT', 'SIGTERM']) process.once(signaal, () => hub.sluit().then(() => process.exit(0)));
-  console.log(`Lobby-hub draait op ${instellingen.adres}`);
+  console.log(`Stamtafel draait op ${instellingen.adres}`);
   console.log(`Luistert op ${instellingen.luister}:${poort}`);
   console.log(`Een lobby starten: ${startTekst(instellingen)}`);
   for (const waarschuwing of instellingen.waarschuwingen) console.error(`Let op: ${waarschuwing}`);
+}
+
+// Zonder terminal is er niemand om het te vragen: dan alleen met --ja.
+async function zeker(ja) {
+  if (ja) return true;
+  if (!process.stdin.isTTY) throw new Error('Dit trekt alles in. Draai het in een terminal en typ JA, of zet er --ja achter.');
+  const vraag = createInterface({ input: process.stdin, output: process.stdout });
+  const antwoord = await vraag.question('Dit trekt elke computer, uitnodiging en beheersleutel in. Niemand kan er daarna in.\nTyp JA om door te gaan: ');
+  vraag.close();
+  return antwoord === 'JA';
+}
+
+const aantal = (n, een, meer) => `${n} ${n === 1 ? een : meer}`;
+
+async function allesIntrekken(instellingen, { ja }) {
+  if (!(await zeker(ja))) {
+    console.log('Niets gedaan.');
+    return;
+  }
+  const db = openOpslag(instellingen.data);
+  try {
+    const uit = maakSleutels(db).allesIntrekken();
+    console.log([
+      `Ingetrokken in ${join(instellingen.data, 'lobby.db')}:`,
+      `- ${aantal(uit.computers, 'computersleutel', 'computersleutels')}`,
+      `- ${aantal(uit.uitnodigingen, 'uitnodiging', 'uitnodigingen')}`,
+      `- ${aantal(uit.koppelcodes, 'koppelcode', 'koppelcodes')}`,
+      `- ${aantal(uit.terugkeerlinks, 'terugkeerlink', 'terugkeerlinks')}`,
+      `- ${aantal(uit.persoonlijk, 'persoonlijke link', 'persoonlijke links')}`,
+      `- ${aantal(uit.beheer, 'beheersleutel', 'beheersleutels')}`,
+      'Geef daarna elke persoon een nieuwe link met: lobby host <wie>. Zie docs/noodkaart.md.',
+    ].join('\n'));
+  } finally {
+    db.close();
+  }
+}
+
+async function kopie(instellingen) {
+  if (!instellingen.kopie) throw new Error('Zet eerst LOBBY_KOPIE_SLEUTEL en LOBBY_KOPIE_MAP. Zie docs/kopieen.md.');
+  const db = openOpslag(instellingen.data);
+  try {
+    console.log(`Kopie gemaakt: ${await maakKopie(db, instellingen.kopie, { tussen: instellingen.data, inEen: true })}`);
+  } finally {
+    db.close();
+  }
 }
 
 function beheer(instellingen, { doe, wat }) {
@@ -86,10 +140,21 @@ function beheer(instellingen, { doe, wat }) {
 
 try {
   const commando = leesCommando();
-  const instellingen = leesInstellingen(process.env);
-  if (commando.doe === 'start') await start(instellingen);
-  else beheer(instellingen, commando);
+  const { doe, rest } = commando;
+  // Deze twee draaien op de computer van de beheerder, zonder instellingen van de hub.
+  if (doe === 'kopiesleutel') {
+    console.log(`LOBBY_KOPIE_SLEUTEL=${maakKopieSleutel(rest[0])}`);
+  } else if (doe === 'herstel') {
+    await herstel(...rest);
+    console.log(`Teruggezet naar ${rest[2]}. De database is heel.`);
+  } else {
+    const instellingen = leesInstellingen(process.env);
+    if (doe === 'start') await start(instellingen);
+    else if (doe === 'alles-intrekken') await allesIntrekken(instellingen, commando);
+    else if (doe === 'kopie') await kopie(instellingen);
+    else beheer(instellingen, commando);
+  }
 } catch (e) {
-  console.error(`Fout: ${e.message}`);
+  console.error(`Fout: ${e.code === 'EEXIST' ? 'Dat bestand bestaat al. Er wordt niets overschreven.' : e.message}`);
   process.exit(1);
 }

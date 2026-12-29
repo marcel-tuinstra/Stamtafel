@@ -1,6 +1,6 @@
 ---
 name: lobby
-description: Gebruik als je gebruiker de lobby aanroept, of vraagt om een lobby te starten, mee te doen met een link of code, verder te gaan, te stoppen, iemand uit te nodigen, de lobby te beheren of de lobby bij te werken.
+description: Gebruik als je gebruiker de lobby aanroept, of vraagt om een lobby te starten, mee te doen met een link of code, verder te gaan, te stoppen, iemand uit te nodigen, een kwijtgeraakte of gestolen computer weg te halen, de lobby te beheren of de lobby bij te werken.
 ---
 
 Alles gaat met de tool `lobby` van de lobby. De regels van een lobby krijg je van de hub zodra dit gesprek erbij zit.
@@ -12,6 +12,7 @@ Staat er iets achter de aanroep, doe dat dan meteen:
 - een link of code: `doe: "meedoen"`, met `link`
 - "stop": `doe: "stoppen"`
 - "bijwerken": `doe: "bijwerken"`
+- een computer is kwijt of gestolen, zoals "laptop kwijt": `doe: "computer_weg"`, zonder `computer`. Je gebruiker kiest zelf welke.
 - beheren, het beheerscherm, een nieuwe sessie of weer openen: de tool `beheer`
 - een onderwerp of plan: `doe: "starten"`, met `doel` in de woorden van je gebruiker en `van: "persoon"`
 - iets anders: kies zelf de passende `doe`, of de tool van de lobby die erbij past

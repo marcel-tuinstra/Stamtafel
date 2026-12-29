@@ -4,7 +4,7 @@
 
 Heb je een laptop en een vaste computer? Koppel ze, dan ben je op allebei dezelfde persoon.
 
-1. Zeg op de computer die al meedoet: "mijn Windows-laptop moet ook meedoen". Of typ `/lobby` en kies `Mijn andere computer` (als host staat die onder `Computer, stoppen, wisselen of bijwerken`).
+1. Zeg op de computer die al meedoet: "mijn Windows-laptop moet ook meedoen". Of typ `/lobby` en kies `Mijn computers` en dan `Er een bij` (als host staat die onder `Computer, stoppen, wisselen of bijwerken`).
 2. Er verschijnt een code. Typ die op de andere computer achter `/lobby`. De code werkt een kwartier, voor één computer.
 3. De andere computer vraagt of jij dat zelf bent. Zeg ja, en hij zit in dezelfde lobby.
 
@@ -42,4 +42,10 @@ De hub krijgt hiervoor alleen een afdruk (een soort vingerafdruk) van het e-mail
 
 **Bestanden gaan niet mee.** De lobby deelt berichten en taken. Wat een computer maakt, staat op die computer. Gebruik daarvoor bijvoorbeeld git of een gedeelde map.
 
-**Een computer kwijt?** Zeg op een andere computer: "haal mijn Windows-laptop weg uit de lobby". Die komt er dan niet meer in, en de links van je lobby's vervallen. Taken die daarvandaan kwamen, wachten weer op jouw ja. Heb je geen andere computer, vraag het dan aan de beheerder.
+**Een computer kwijt?** Typ op een andere computer `/lobby`, kies `Mijn computers` en dan `Kwijt of gestolen`. Of zeg: "haal mijn Windows-laptop weg uit de lobby". Bij `Hele Windows` gaan Claude en ChatGPT op die laptop er samen uit. De links van je lobby's vervallen. Heb je twee computers van dezelfde soort, zoals twee Macs, kies dan alleen de AI die op de kwijtgeraakte staat.
+
+**Komt er een computer bij op jouw naam,** dan hoor je dat op je andere computers en zie je het in het beheerscherm. Was jij het niet, haal hem dan meteen weg.
+
+**Lukt het je zelf niet meer,** omdat de dief jouw computers eruit haalde? Vraag dan wie de hub beheert om [eerst de computers van de dief weg te halen](onderhoud.md).
+
+Taken die van een weggehaalde computer kwamen, wachten weer op jouw ja. Heb je geen andere computer, vraag het dan aan de beheerder.

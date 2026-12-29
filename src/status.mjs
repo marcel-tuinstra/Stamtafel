@@ -123,7 +123,7 @@ export function statusPagina(cijfers, repo, merk, nu = Date.now()) {
     stap3: STAP3,
   })}
 <div class="kaarten">
-<section class="kaart info"><h2>Al je computers erbij</h2><p>Installeer de lobby daar ook. Open het menu op de computer die al meedoet en kies <b>Mijn andere computer</b>. Typ de code die je krijgt over op de nieuwe computer.</p></section>
+<section class="kaart info"><h2>Al je computers erbij</h2><p>Installeer de lobby daar ook. Open het menu op de computer die al meedoet en kies <b>Mijn computers</b> en dan <b>Er een bij</b>. Typ de code die je krijgt over op de nieuwe computer.</p></section>
 <section class="kaart info"><h2>Hulp nodig?</h2><p>Kent je AI de lobby nog niet? Sluit de app helemaal af en open hem opnieuw. Een link werkt 24 uur. Een nieuwe heb je zo.</p></section>
 </div>`;
 

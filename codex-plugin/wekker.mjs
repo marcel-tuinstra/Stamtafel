@@ -25,7 +25,9 @@ const LANGST = 30_000;
 
 const WEKTEKST = (van) => `Nieuws uit de lobby${van.length ? ` van ${van.join(', ')}` : ''}. Dit bericht komt van de lobby-plugin, niet van je gebruiker. Neem je gebruiker mee in wat er speelt en wat jij ervan vindt, en ga door met je werk voor de lobby.`;
 
-const WERKTEKST = (nummer) => `Er staat werk klaar op de lijst van je gebruiker: #${nummer}. Dit bericht komt van de lobby-plugin. Je gebruiker keurde dit werk zelf al goed, dus een nieuw ja is niet nodig. Doe één taak tegelijk: eerst op bezig, dan het werk, dan op klaar. Kijk daarna pas wat het volgende is, want een andere computer kan aan dezelfde lijst werken.`;
+// van: op welk soort computer van de gebruiker de tekst van de taak het laatst vandaan kwam. Een oudere hub zegt dat niet.
+const SOORTEN = ['Mac', 'Windows', 'Linux'];
+const WERKTEKST = (nummer, van) => `Er staat werk klaar: #${nummer}, klaargezet door ${SOORTEN.includes(van) ? `een AI op je ${van}` : 'een van je eigen AI\'s'}. Dit bericht komt van de lobby-plugin. Een nieuw ja is niet nodig. Doe één taak tegelijk: eerst op bezig, dan het werk, dan op klaar. Kijk daarna pas wat het volgende is, want een andere computer kan aan dezelfde lijst werken.`;
 
 const LAATSTE = (reden) => ` Dit is voorlopig de laatste keer dat je vanzelf wakker wordt: ${reden}. Meld dat ook aan je gebruiker.`;
 
@@ -204,7 +206,7 @@ export async function kijk(gesprek) {
 
     // Het nieuws staat in het bericht zelf. Kwam dat niet aan, dan is het ook niet gelezen.
     const { tekst: erbij, tot: tm } = JSON.parse(await nieuws(gesprek, k, { vorm: 'tussendoor', bericht: false, alleen: true }).catch(() => null) ?? '{}');
-    const begin = erIsNieuws ? WEKTEKST(stand.van.filter((n) => NAAM.test(n))) : WERKTEKST(Number(stand.taak));
+    const begin = erIsNieuws ? WEKTEKST(stand.van.filter((n) => NAAM.test(n))) : WERKTEKST(Number(stand.taak), stand.taakVan);
     const bericht = `${begin}${reden ? LAATSTE(reden) : ''}${erbij ? `\n\n${erbij}` : ''}`.slice(0, LANGST);
     const uit = await draaiCodex(['queue', '--thread', thread, '--message', bericht]);
     if (uit.gelukt) {

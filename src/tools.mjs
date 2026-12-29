@@ -5,7 +5,9 @@ import { computersVan, eldersBezig, ELKE, geefVrij, heeftMeer, heeftPlugin, isCo
 import { dichtDossier, leesTot, onthoudPost, post, stilUitleg } from './dicht.mjs';
 import { hernoem } from './hernoemen.mjs';
 import { bevestigHerken, herkennen, meldHerken, wachtOpJa } from './herkennen.mjs';
+import { isGeheim, NIET_GEPLAATST } from './geheim.mjs';
 import { computers } from './koppelen.mjs';
+import { gezien, kwijtLijst, kwijtWeg, nieuweComputer } from './kwijt.mjs';
 import { lijktHandle, linkNaar, naamVan, persoonVan, urenOver } from './namen.mjs';
 import {
   afbakenen, berichtenVanaf, bevestig, idVan, jijBent, kort, nieuws, nieuwsTussendoor, schoneNaam, schoneTekst, sessieId, standRegels, teLang,
@@ -13,7 +15,6 @@ import {
 import * as opslag from './opslag.mjs';
 import { maakNamen } from './plek.mjs';
 import { nieuweSessie, openBeheer } from './sessie.mjs';
-import { leesCode } from './sleutels.mjs';
 import { bevestigUitgave, meldUitgave, oudVoorBeheer } from './uitgave.mjs';
 import { andereChat, gaatWeg, hoortBij, losHier, mensTypte, pakOp, toonde, vragenHier, wek, werkt } from './wekken.mjs';
 
@@ -661,10 +662,22 @@ const TOOLS = [
     verborgen: true,
     description: 'Voor de plugin: de computers van één persoon.',
     velden: {
-      doe: nodig({ soort: 'keuze', keuzes: ['lijst', 'erbij', 'weg', 'noem'] }),
-      naam: { soort: 'ruw' }, nieuw: { soort: 'ruw' }, deze: { soort: 'ruw' }, lobby: { soort: 'ruw' },
+      doe: nodig({ soort: 'keuze', keuzes: ['lijst', 'erbij', 'weg', 'noem', 'kwijt', 'kwijt_weg', 'gezien'] }),
+      naam: { soort: 'ruw' }, nieuw: { soort: 'ruw' }, deze: { soort: 'ruw' }, lobby: { soort: 'ruw' }, id: { soort: 'ruw' },
     },
     doe(ctx, a) {
+      if (a.doe === 'kwijt') return JSON.stringify({ groepen: kwijtLijst(ctx) });
+      if (a.doe === 'kwijt_weg') {
+        const { naam, open } = kwijtWeg(ctx, a.id ?? opslag.fout('Veld "id" ontbreekt.'));
+        return [
+          `${naam} is eruit. De oude links van je lobby's werken ook niet meer.`,
+          open.length && `Je computers gaan niet vanzelf verder met ${open.join(', ')}, want dat kwam daarvandaan. Klopt het nog, zeg dan tegen Claude dat hij ermee door mag.`,
+        ].filter(Boolean).join(' ');
+      }
+      if (a.doe === 'gezien') {
+        gezien(ctx, a.id ?? opslag.fout('Veld "id" ontbreekt.'));
+        return 'Goed.';
+      }
       const { link, minuten, tekst: zin } = computers(ctx, a);
       return link ? JSON.stringify({ link: linkNaar(ctx.adres, link.code), code: link.code, minuten }) : zin;
     },
@@ -692,7 +705,8 @@ const TOOLS = [
       if (gezien !== undefined && vorm !== 'tussendoor') throw new LobbyFout('Veld "gezien" klopt niet.');
       if (vorm === 'menu') {
         const { lobbys, ...ik } = opslag.menu(ctx);
-        return JSON.stringify({ ...ik, plugin: ctx.plugin?.hub, ...(wachtOpJa(ctx) && { herken: true }), lobbys: lobbys.map((l) => ({
+        const erbij = nieuweComputer(ctx);
+        return JSON.stringify({ ...ik, plugin: ctx.plugin?.hub, ...(wachtOpJa(ctx) && { herken: true }), ...(erbij && { nieuweComputer: erbij }), lobbys: lobbys.map((l) => ({
           ...l, andereChat: andereChat(ctx, sessie, l.id), ...(l.rol === 'eigenaar' && !l.uitgenodigd && { mensen: meeDoeners(ctx, l.id) }),
         })) });
       }
@@ -730,7 +744,8 @@ const TOOLS = [
         const melding = meldUitgave(ctx, sessie, erbij);
         const herken = meldHerken(ctx, sessieId(sessie), erbij);
         const tekst = [uit.tekst, herken, melding].filter(Boolean).join('\n\n');
-        return JSON.stringify({ ...uit, ...((herken || melding) && { tekst }), ...(melding && { uitgave: ctx.plugin.hub }) });
+        const computer = bericht && nieuweComputer(ctx);
+        return JSON.stringify({ ...uit, ...((herken || melding) && { tekst }), ...(melding && { uitgave: ctx.plugin.hub }), ...(computer && { nieuweComputer: computer }) });
       }
       const uit = nieuws(ctx, l, sessie, hier);
       toonde(ctx, sessie, l, Number.MAX_SAFE_INTEGER);
@@ -770,6 +785,8 @@ function mensenUit(tekst, hooguit = 20) {
   return [...new Set(mensen)];
 }
 
+const MAX_VELD = 16_000;
+
 // Geeft de schone waarde, of undefined als het veld leeg is.
 function keurVeld(naam, veld, waarde) {
   // Sommige programma's sturen een leeg veld als null.
@@ -784,6 +801,8 @@ function keurVeld(naam, veld, waarde) {
     return waarde;
   }
   klopt(typeof waarde === 'string', naam);
+  // Ook een veld dat we niet schoonmaken heeft een grens: alles gaat hierna door het filter van geheim.mjs.
+  if (waarde.length > MAX_VELD) throw new LobbyFout(`Veld "${naam}" is te lang.`);
   if (veld.soort === 'ruw') return waarde;
   const schoon = veld.soort === 'tekst' ? schoneTekst(waarde)
     : veld.soort === 'naam' || veld.soort === 'verwijzing' ? schoneNaam(waarde)
@@ -822,18 +841,10 @@ function lengteTip({ tekst: t, doel, reden }) {
     ? `\nDit zijn ${woorden} woorden, en alles is bewaard. Houd je volgende bericht op hoogstens ${MAX_WOORDEN} woorden.` : '';
 }
 
-// Zo ziet de sleutel van de host eruit, ook achter /beheer#.
-const HOSTSLEUTEL = /host(-[2-7a-z]{5}){4}/i;
-
-// Met een koppelcode wordt een computer dezelfde persoon, met de host-sleutel beheer je de lobby. Die komen nooit in een
-// lobby, ook niet per ongeluk en niet als een ander erom vraagt.
-function eisGeenGeheim(db, velden) {
-  for (const waarde of Object.values(velden)) {
-    if (typeof waarde !== 'string') continue;
-    if (HOSTSLEUTEL.test(waarde)) opslag.fout('Hier staat de link of sleutel van het beheerscherm in. Die hoort niet in een lobby.');
-    for (const [code] of waarde.matchAll(/(?<![0-9a-z])[0-9a-z]{4}[-\s]?[0-9a-z]{4}(?![0-9a-z])/gi)) {
-      if (db.prepare('SELECT 1 FROM koppels WHERE code = ?').get(leesCode(code))) opslag.fout('Hier staat een code in om een computer te koppelen. Die hoort niet in een lobby.');
-    }
+// Eén plek voor alles wat een AI of mens instuurt: zo krijgt een nieuw veld de controle vanzelf (zie geheim.mjs).
+function eisGeenGeheim(ctx, velden) {
+  for (const waarde of Object.values(velden).flat()) {
+    if (typeof waarde === 'string' && isGeheim(ctx, waarde)) opslag.fout(NIET_GEPLAATST);
   }
 }
 
@@ -886,7 +897,7 @@ export function vraagBevestiging(naam, invoer, ctx) {
   const tool = TOOLS.find((t) => t.name === naam);
   try {
     const gekeurd = keur(tool.velden, invoer);
-    eisGeenGeheim(ctx.db, gekeurd);
+    eisGeenGeheim(ctx, gekeurd);
     if (tool.verborgen || !moetBevestigen(ctx)) return null;
     const velden = splitsHandle(ctx, naam, gekeurd);
     if (!vraagtMens(ctx, naam, velden)) return null;
@@ -927,7 +938,7 @@ export function roepTool(naam, invoer, ctx, keuze) {
   const tool = TOOLS.find((t) => t.name === naam);
   try {
     const gekeurd = keur(tool.velden, invoer);
-    eisGeenGeheim(ctx.db, gekeurd);
+    eisGeenGeheim(ctx, gekeurd);
     const velden = splitsHandle(ctx, naam, gekeurd);
     // Wat alleen de plugin hoort te doen, zoals een computer koppelen of werk vrijgeven, kan een ander programma niet.
     if (tool.verborgen && programmaVan(ctx) && velden.doe !== 'lijst' && moetBevestigen(ctx)) {

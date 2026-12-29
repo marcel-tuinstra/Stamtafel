@@ -7,7 +7,7 @@ Gebruik hetzelfde `lobby.env` als de hub. Dit werkt terwijl de hub draait.
 Iemand is zijn computer kwijt, of krijgt er een tweede bij. Met een persoonlijke link houdt die persoon zijn eigen naam en zijn lobby's:
 
 ```sh
-node --env-file=lobby.env bin/lobby.mjs host ben
+node --env-file=lobby.env bin/lobby.mjs host daan
 ```
 
 De link werkt één keer, 24 uur lang. Stuur hem alleen naar die persoon: wie hem gebruikt, is `daan`. Kijk eerst met `lobby mensen` of dat echt de naam van die persoon is. Iedereen kiest zelf een naam, dus een ander kan hem ook hebben. Bestaat de naam al, dan zegt het commando dat erbij. Heb je `LOBBY_DOMEINEN` ingesteld, dan mag die persoon daarna ook lobby's starten.
@@ -26,11 +26,13 @@ node --env-file=lobby.env bin/lobby.mjs weg <id>
 
 De uitnodigingslinks van de lobby's van die persoon werken dan ook niet meer. De host maakt zo een nieuwe.
 
+**Is de computer gestolen?** Trek dan eerst elke sleutel in die de dief kan hebben, ook van computers die hij er zelf bij zette. Maak daarna pas een nieuwe link met `lobby host`. Doe je het andersom, dan kan de dief de nieuwe computer er weer uit halen.
+
 ## De hub bijwerken
 
 Stop de hub eerst, zet dan de nieuwe versie neer en start hem opnieuw. Voer ook geen ander `lobby`-commando van de nieuwe versie uit terwijl de oude hub nog draait: dat past de database al aan. Een hub van heel vroeger start daarna niet meer met die database.
 
-**Terug naar een vorige versie** kan: stop de hub, zet de oude versie terug en start hem weer. Tot en met uitgave 11 hoef je verder niets te doen. Je lobby's, mensen en links blijven werken. Het nummer van een uitgave staat onderaan de lijst in `src/uitgave.mjs`.
+**Terug naar een vorige versie** kan (gebruik je versleutelde kopieën, [haal dan eerst twee regels weg](kopieen.md#terug-naar-een-hub-van-voor-uitgave-14)): stop de hub, zet de oude versie terug en start hem weer. Tot en met uitgave 11 hoef je verder niets te doen. Je lobby's, mensen en links blijven werken. Het nummer van een uitgave staat onderaan de lijst in `src/uitgave.mjs`.
 
 **Helemaal terug naar uitgave 10** kan ook, maar die kent het beheer niet, en zou berichten die alleen voor de host zijn aan iedereen tonen. Stop daarom eerst de hub en draai dit in de map van het project (met jouw map als `LOBBY_DATA` anders is):
 

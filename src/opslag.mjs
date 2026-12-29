@@ -155,6 +155,8 @@ CREATE TABLE IF NOT EXISTS weigeringen (
   dag TEXT NOT NULL, sleutel TEXT NOT NULL, PRIMARY KEY (dag, sleutel)
 ) STRICT;
 -- Alleen nieuwe tabellen en zonder verwijzing naar lobbys: een oudere hub kent ze niet en moet lobby's kunnen blijven opruimen.
+-- Een computer die er op iemands naam bij kwam, tot die iemand kiest (zie kwijt.mjs). niet: welke computers het al weten.
+CREATE TABLE IF NOT EXISTS nieuwe_computers (computer_id TEXT PRIMARY KEY, niet TEXT NOT NULL, op INTEGER NOT NULL) STRICT;
 -- Wat elke AI per uur deed (zie activiteit.mjs). samen: uren met twee of meer AI's, dat blijft staan.
 CREATE TABLE IF NOT EXISTS activiteit (
   uur INTEGER NOT NULL, computer_id TEXT NOT NULL, soort TEXT NOT NULL, laatst_op INTEGER NOT NULL, PRIMARY KEY (uur, computer_id)
@@ -480,16 +482,7 @@ function zetVoortgang({ db, nu, email, computerId }, lobbyId, nummer, tekst, van
 // Wat een ander nodig heeft om een taak over te nemen. Er is er één per taak: wie verdergaat, werkt dezelfde bij.
 export const overdrachtVan = (db, lobbyId, nummer) => db.prepare('SELECT * FROM overdrachten WHERE lobby_id = ? AND nummer = ?').get(lobbyId, nummer);
 
-// Bekende vormen van sleutels en wachtwoorden. De lijst is nooit compleet: de rest is aan wie het schrijft.
-const GEHEIM = [
-  /-----BEGIN [A-Z ]*PRIVATE KEY/, /\blob_[a-z2-7]{32}\b/, /\bgh[pousr]_\w{30,}/, /\bgithub_pat_\w{20,}/, /\bglpat-[\w-]{20,}/, /\bAKIA[0-9A-Z]{16}\b/,
-  /(?<![\w/-])sk-(?=[\w-]*\d)[\w-]{20,}/, /\bxox[abprs]-[\w-]{10,}/, /\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{5,}/, /:\/\/[^\s:/@]+:[^\s:/@]+@/,
-  // Een verwijzing mag wel: een pad, een webadres of de naam van een instelling.
-  /(?:wachtwoord|password|passwd|secret|token|api[_-]?key)["']?\s*[:=]\s*["']?(?![~.$<{%]|process\.|env[.:]|[^\s"']*[/\\])(?=[^\s"']*\d)[^\s"']{8,}/i,
-];
-
 function zetOverdracht({ db, nu, email, computerId }, lobbyId, nummer, tekst, van) {
-  if (GEHEIM.some((vorm) => vorm.test(tekst))) fout('In de overdracht staat iets dat op een sleutel of wachtwoord lijkt. Schrijf alleen waar het te vinden is.');
   db.prepare('INSERT OR REPLACE INTO overdrachten (lobby_id, nummer, tekst, van, door, computer_id, op) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .run(lobbyId, nummer, tekst, van, email, computerId, nu);
 }

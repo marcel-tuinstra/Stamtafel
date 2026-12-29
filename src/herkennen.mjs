@@ -116,7 +116,7 @@ function kies(ctx, id, getal) {
   const host = Boolean(db.prepare('SELECT 1 FROM sleutels WHERE wie = ? AND host = 1').get(email));
   klaar('ja');
   bewaar(ctx, a.computer_id, a.kenmerk);
-  const naam = rondAf({ db, nu, wie: email, id: a.computer_id }, {}, a.van, undefined, { houdNaam: true });
+  const naam = rondAf({ db, nu, wie: email, id: a.computer_id }, {}, a.van, undefined, { houdNaam: true, bevestigd: ctx.computerId });
   // Mogen starten hoort bij de persoon (zie koppelen).
   if (host) db.prepare('UPDATE sleutels SET host = 1 WHERE wie = ?').run(email);
   return { tekst: `Gelukt. ${naam} hoort nu bij jou. De lobby's en taken van daar zijn er nog.` };

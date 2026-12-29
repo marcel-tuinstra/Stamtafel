@@ -40,7 +40,7 @@ async function hubHerken($, hub, invoer) {
 }
 
 // Zolang dit venster openstaat, komt er geen ander bij (zie magVenster in wekker.js). null: weggeklikt.
-async function venster($, vraag, options) {
+export async function venster($, vraag, options) {
   bijwerking.venster += 1;
   try {
     return await $.ui.ask(vraag, { header: 'Computer', options }).catch(() => null);
@@ -84,7 +84,7 @@ export async function bevestigComputer($, hub) {
   const { id, computer, meer } = await hubHerken($, hub, { doe: 'open' });
   if (!id) return null;
   const erbij = meer ? ` Er ${meer === 1 ? 'komt dan nog 1 computer' : `komen dan nog ${meer} computers`} van diegene mee.` : '';
-  const basis = `Er meldt zich een computer met jouw account: ${computer}. Welk getal staat daar? Typ het hieronder.${erbij}`;
+  const basis = `Er meldt zich een computer met jouw account: ${computer}. Typ het getal dat daar op het scherm staat, nooit een getal dat iemand je stuurde.${erbij}`;
   let vraag = basis;
   for (let mis = 0; mis < 3;) {
     const antwoord = await venster($, vraag, [NIET_VAN_MIJ, NU_NIET]);
