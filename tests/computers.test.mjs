@@ -123,7 +123,7 @@ test('één computer: alles blijft zoals het was', async (t) => {
   const { h } = await kaal(t);
   const lobby = await h.lobby(ben, { naam: 'proef' });
   const uit = JSON.parse(await h.goed(ben, 'nieuws', { lobby, vorm: 'wek', sessie: 's', koppel: true }));
-  assert.deepEqual(Object.keys(uit).sort(), ['binnen', 'hoort', 'laatste', 'tot', 'van', 'werk']);
+  assert.deepEqual(Object.keys(uit).sort(), ['binnen', 'hoort', 'laatste', 'telt', 'tot', 'van', 'werk']);
 });
 
 test('alleen je eigen computers in de lobby: aangenomen werk is meteen vrij, en ze verdelen het', async (t) => {

@@ -54,6 +54,11 @@ export const WIJZIGINGEN = [
   { nr: 12, wat: [
     'Wie een lobby start, krijgt meteen twee links: een om te delen en een om te beheren. Die laatste is alleen voor de gebruiker zelf.',
   ] },
+  { nr: 13, wat: [
+    'De lobby herkent een nieuwe computer aan het account van Claude of ChatGPT. Die vraagt of de gebruiker het zelf is, en toont dan een getal.',
+    'Op een computer die al van de gebruiker is, vult die dat getal in. Pas dan zijn ze samen één persoon.',
+    'Naar de hub gaat alleen een afdruk van het e-mailadres van het account, niet het adres zelf. Koppelen met een code werkt nog steeds.',
+  ] },
 ];
 export const NR = WIJZIGINGEN.at(-1).nr;
 // Sinds deze uitgave houdt de plugin de beheerlink bij de AI weg en vraagt hij eerst om een ja.
@@ -74,6 +79,8 @@ export const vanCodex = (versie) => String(versie).startsWith('codex-');
 // Een oudere plugin keurt een nieuwe tool vanzelf goed. Uit een map of van een andere hub is het nummer niet te zien:
 // dan zegt het veld apart dat hij nieuw genoeg is. Zonder versie is het geen plugin van ons.
 export const oudVoorBeheer = (versie, apart) => (versie === LOS ? !apart : versie !== '' && nrVan(versie) < BEHEER_SINDS);
+// Een oudere plugin kan het venster om een computer te herkennen niet tonen. Uit een map is het nummer niet te zien.
+export const kanHerkennen = (versie) => versie === LOS || nrVan(versie) >= 13;
 export const heeftCodexPlugin = ({ db }, computerId) => vanCodex(db.prepare('SELECT versie FROM plugins WHERE computer_id = ?').get(computerId)?.versie);
 
 // Een chat die nog open staat, werkt door met de vorige versie. Is de computer net nog bij gezien, dan telt die oude chat niet.

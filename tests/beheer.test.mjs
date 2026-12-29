@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { openBeheer } from '../src/sessie.mjs';
+import { beheerRekenaar } from '../src/web/beheer.mjs';
+import { rekenaar } from '../src/web/stand.mjs';
 import { persoon, startHub, UUR } from './hulp.mjs';
 
 const [sanne, ben] = ['sanne', 'ben'].map((n) => persoon(n));
@@ -59,8 +61,113 @@ test('GET /beheer: voor iedereen dezelfde pagina zonder gegevens, met een streng
     if (tag === 'script') assert.doesNotThrow(() => new Function(inhoud));
   }
   assert.ok(!/\sstyle=/.test(leeg.tekst.split('<script>')[0]));
+  assert.deepEqual(leeg.tekst.match(/id="k-[a-z]+"/g), ['id="k-uit"', 'id="k-nieuw"', 'id="k-dicht"']);
   // Stuurt een browser het formulier ooit zelf, dan niet met de sleutels in het adres.
   assert.match(leeg.tekst, /<form id="slot"[^>]* method="post"/);
+});
+
+// Wat de pagina in de lijst en de bovenste kaart zet, uit een verzonnen stand.
+const L = beheerRekenaar(rekenaar().tijd);
+const om = new Date(2027, 0, 15, 0, 10).getTime();
+const ai = (computer, soort = computer.endsWith('codex') ? 'ChatGPT' : 'Claude', stand = 'weg', eigen = false) =>
+  ({ naam: `sanne-${computer}`, computer, eigen, kenmerk: computer, soort, stand, sinds: om });
+const mens = (ais, extra) => ({ wie: 'sanne', naam: 'Sanne', host: true, plek: 'binnen', verdacht: false, ais, ...extra });
+const lobbyStand = (mensen, extra) => ({ lobby: { status: 'open', activiteit: 'actief' }, mensen, verdacht: null, nieuweSessie: false, uitnodiging: null, ...extra });
+const chips = (m, opties) => L.regels(m, opties).flatMap((r) => r.ais);
+
+test('beheerlijst: een regel per soort computer met nummers, in vaste volgorde en nooit op stand', () => {
+  const ais = [ai('werklaptop', 'Claude', 'weg', true), ai('apple-codex'), ai('windows-claude'), ai('apple-claude-2'), ai('linux-claude'),
+    ai('dakterras', 'Anders'), ai('apple-claude'), ai('mac-claude', 'ChatGPT', 'weg', true)];
+  const lijst = (rij) => L.regels(mens(rij)).map((r) => [r.naam, r.ais.map((a) => a.label)]);
+  const verwacht = [['Mac', ['Claude', 'Claude 2', 'ChatGPT']], ['Windows', ['Claude']], ['Linux', ['Claude']],
+    ['dakterras', ['Anders']], ['mac-claude', ['ChatGPT']], ['werklaptop', ['Claude']]];
+  assert.deepEqual(lijst(ais), verwacht);
+  assert.deepEqual(lijst([...ais].reverse().map((a, i) => ({ ...a, stand: i % 2 ? 'actief' : 'wacht' }))), verwacht);
+  assert.deepEqual(chips(mens([ai('apple-claude-2'), ai('apple-claude')])).map((a) => a.naam), ['sanne-apple-claude', 'sanne-apple-claude-2']);
+  // Zelf zo genoemd, ook al lijkt het op een computersoort: dan is het een eigen naam.
+  assert.deepEqual(lijst([ai('apple-claude', 'Claude', 'weg', true)]), [['apple-claude', ['Claude']]]);
+  // Bij een ander geen soort computer: alles op een regel, Claude eerst.
+  const ben = mens([ai('windows-codex'), ai('windows-claude'), ai('apple-claude')], { wie: 'ben', host: false });
+  assert.deepEqual(L.regels(ben).map((r) => [r.naam, r.ais.map((a) => a.label)]), [['', ['Claude', 'Claude 2', 'ChatGPT']]]);
+  // Ook als de computernaam van ChatGPT eerder in het alfabet staat.
+  assert.deepEqual(chips(mens([ai('apple-codex'), ai('windows-claude')], { host: false })).map((a) => a.label), ['Claude', 'ChatGPT']);
+  // De keuze hangt aan de computer, niet aan zijn plaats in de rij.
+  assert.equal(chips(mens([{ ...ai('computer-2'), kenmerk: 'vast' }]))[0].sleutel, 'sanne|vast');
+});
+
+test('beheerlijst: het getal bovenaan is het aantal stippen, en de tik zegt naam en stand', () => {
+  const host = mens([ai('apple-claude', 'Claude', 'actief'), { ...ai('apple-codex', 'ChatGPT', 'wacht'), sinds: om - 3_600_000 }, ai('windows-claude')]);
+  const ben = mens([ai('windows-codex', 'ChatGPT', 'actief')], { wie: 'ben', host: false });
+  const eruit = mens([ai('apple-claude', 'Claude', 'actief')], { wie: 'kim', host: false, plek: 'eruit' });
+  const stippen = (mensen) => mensen.flatMap((m) => chips(m)).filter((a) => a.aan).length;
+  for (const [mensen, kop] of [[[host, ben, eruit], "2 AI's werken nu."], [[host, eruit], '1 AI werkt nu.'], [[eruit], 'Niemand werkt nu.']]) {
+    const kaart = L.melding(lobbyStand(mensen));
+    assert.deepEqual([kaart.kop, kaart.tekst], [kop, 'Verder niets bijzonders.']);
+    assert.equal(stippen(mensen), Number.parseInt(kop, 10) || 0);
+  }
+  const [werkt, wacht, weg] = chips(host).map((a) => `${a.naam}: ${a.stand}`);
+  assert.equal(werkt, 'sanne-apple-claude: werkt nu');
+  assert.match(wacht, /^sanne-apple-codex: chat staat open, laatst bezig .*om 23:10$/);
+  assert.match(weg, /^sanne-windows-claude: weg sinds /);
+  assert.equal(chips({ ...ben, plek: 'wacht op terug' })[0].stand, 'nog niet terug');
+  assert.deepEqual([chips(eruit)[0].stand, chips(eruit)[0].aan], ['weg', false]);
+});
+
+test('beheerlijst: een oude tijd krijgt een datum, en zonder tijd staat er geen', () => {
+  const stand = (hoe, sinds) => chips(mens([{ ...ai('apple-claude', 'Claude', hoe), sinds }]))[0].stand;
+  const gisteren = new Date().setHours(0, 0, 0, 0) - 1;
+  const lang = new Date(2020, 0, 15, 12).getTime();
+  assert.match(stand('wacht', gisteren), /^chat staat open, laatst bezig gisteren om 23:59$/);
+  assert.match(stand('wacht', lang), /^chat staat open, laatst bezig 15 januari om 12:00$/);
+  assert.equal(stand('wacht', null), 'chat staat open');
+  assert.equal(stand('weg', gisteren), 'weg sinds gisteren');
+  assert.equal(stand('weg', new Date().setHours(0, 0, 0, 0)), 'weg sinds 00:00');
+  assert.equal(stand('weg', null), 'weg');
+});
+
+test('beheerkaart: wat voorgaat, en wie er meetelt', () => {
+  const host = mens([ai('apple-claude', 'Claude', 'actief')]);
+  const kim = mens([], { wie: 'kim', host: false, plek: 'eruit' });
+  const lobby = (extra) => ({ status: 'open', activiteit: 'actief', ...extra });
+  const alles = {
+    verdacht: { wie: 'gast', ai: 'gast-linux' }, nieuweSessie: true, lobby: lobby({ activiteit: 'bijna dicht', sluitOp: om }),
+  };
+  const weg = { wie: 'kim', naam: 'Kim' };
+  const kop = (extra, opties) => L.melding(lobbyStand([host, kim], extra), opties).kop;
+  const zonderAlarm = { ...alles, verdacht: null };
+  const dicht = { ...alles, lobby: lobby({ status: 'gesloten', activiteit: 'bijna dicht' }) };
+  assert.equal(kop(alles, { weg, bekend: 'gast-linux' }), 'Ken jij gast-linux?');
+  assert.equal(kop(zonderAlarm, { weg, bekend: 'gast-linux' }), 'Kim is eruit.');
+  assert.equal(kop(zonderAlarm, { bekend: 'gast-linux' }), 'gast-linux hoort erbij.');
+  assert.equal(kop(dicht, { weg }), 'Deze lobby is dicht.');
+  assert.equal(kop(zonderAlarm), 'De nieuwe sessie loopt.');
+  assert.equal(kop({ lobby: alles.lobby }), 'Deze lobby gaat bijna dicht.');
+  // Is hij alweer terug, dan niet meer "eruit".
+  assert.equal(kop({}, { weg: { wie: 'sanne', naam: 'Sanne' } }), '1 AI werkt nu.');
+  const vreemd = L.melding(lobbyStand([host, kim], { uitnodiging: {} }), { weg: { ...weg, verdacht: true } });
+  assert.deepEqual(vreemd.knoppen.map((k) => k.doe), ['trek', 'kies']);
+
+  assert.deepEqual(['binnen', 'uitgenodigd', 'eruit', 'wacht op terug'].map((plek) => L.zitErin(mens([], { host: false, plek }))), [true, true, false, false]);
+  assert.equal(L.zitErin(mens([])), false);
+  const namen = ['ben@voorbeeld.nl (apple-claude)', 'ben@voorbeeld.nl (windows-codex)', 'ben@voorbeeld.nl'];
+  assert.equal(L.namenVan({ wie: 'ben@voorbeeld.nl', ais: namen.map((naam) => ({ naam })) }), 'ben@voorbeeld.nl (apple-claude, windows-codex)');
+});
+
+test('beheerkaart: het alarm noemt geen getal, en zonder verbinding geen stippen', () => {
+  const host = mens([ai('apple-claude', 'Claude', 'actief')]);
+  const alarm = lobbyStand([host], { verdacht: { wie: 'gast', ai: 'gast-linux', sinds: om } });
+  const rood = L.melding(alarm);
+  assert.equal(rood.tekst, 'Deze AI kwam binnen nadat er foute sleutels waren geprobeerd.');
+  assert.doesNotMatch(`${rood.kop} ${rood.tekst}`, /\d/);
+  const los = { verbroken: true, gezienOp: om };
+  for (const stand of [alarm, lobbyStand([host])]) {
+    const kaart = L.melding(stand, los);
+    assert.deepEqual([kaart.kop, kaart.tekst, kaart.knoppen], ['Geen verbinding.', 'Dit is de stand van 00:10.', []]);
+  }
+  assert.deepEqual(chips(host, los).map((a) => [a.aan, a.stand]), [[false, 'werkte om 00:10']]);
+  // Ging er iets anders mis, dan staat dat er eerst. Weer verbinding: alles gewoon.
+  assert.equal(L.melding(alarm, { ...los, fout: 'Beheer is nog open.' }).klas, 'mis');
+  assert.equal(chips(host)[0].aan, true);
 });
 
 test('POST /beheer/*: alleen met de eigen Origin, als JSON en niet te groot', async (t) => {

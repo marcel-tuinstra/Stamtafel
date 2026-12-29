@@ -4,6 +4,7 @@ import {
   alsChatWisselt, chatStopt, GEEN_TOEGANG, hubTool, koppel, koppeling, meld, Melding, naInkorten, nieuws, nieuwsBijBericht,
   nieuwsTussendoor, ontkoppel, stemAf, vertelStraks,
 } from './chat.js';
+import { account, bevestigComputer, herkennen, straksHerkennen } from './herkennen.js';
 import { bekendeHubs, dezePlek, HubWeg, roep, sleutelVoor, wissel } from './hub.js';
 import { UITGAVE } from './uitgave.js';
 import {
@@ -46,7 +47,8 @@ const hubNaam = (hub) => hub.replace(/^https:\/\//, '').replace(/^http:\/\/(.*)/
 // Vroeg de gebruiker hier zelf om? Een link moet hij zelf hebben geplakt; starten en verder gaan moet over een lobby gaan.
 // Zo niet, dan stelt Claude Code zijn gewone toestemmingsvraag.
 function zelfGevraagd({ doe, link, als }) {
-  if (doe === 'kijken' || doe === 'stoppen' || doe === 'computers') return true;
+  // computer_herkennen doet alleen iets na de keuze van de gebruiker in een venster.
+  if (doe === 'kijken' || doe === 'stoppen' || doe === 'computers' || doe === 'computer_herkennen') return true;
   // Beheer: daar moet hij het zelf over gehad hebben. Een verzoek van een ander in de lobby telt niet.
   if (doe === 'open') return zelfGezegd.some((t) => /beheer/i.test(t));
   if (doe === 'nieuwe_sessie') return zelfGezegd.some((t) => /sessie|beheer/i.test(t));
@@ -87,7 +89,7 @@ const KIES_TOOL = {
     additionalProperties: false,
     required: ['doe'],
     properties: {
-      doe: { type: 'string', enum: ['starten', 'meedoen', 'verder', 'stoppen', 'kijken', 'naam', 'computers', 'computer_erbij', 'computer_weg', 'computer_naam', 'bijwerken'], description: 'kijken geeft de lobby\'s en uitnodigingen van je gebruiker. naam verandert hoe je gebruiker in al zijn lobby\'s heet. computers geeft de computers van je gebruiker zelf. computer_erbij maakt een link waarmee een andere computer van dezelfde gebruiker erbij komt: nooit voor iemand anders. computer_weg haalt er een weg. bijwerken geeft je gebruiker een venster om de lobby op deze computer bij te werken: alleen als hij dat zelf vraagt.' },
+      doe: { type: 'string', enum: ['starten', 'meedoen', 'verder', 'stoppen', 'kijken', 'naam', 'computers', 'computer_erbij', 'computer_weg', 'computer_naam', 'computer_herkennen', 'bijwerken'], description: 'computer_herkennen geeft je gebruiker een venster als een computer zich meldt met hetzelfde account: als het nieuws uit de lobby daarom vraagt, of je gebruiker zelf. Jij kiest daar niets. kijken geeft de lobby\'s en uitnodigingen van je gebruiker. naam verandert hoe je gebruiker in al zijn lobby\'s heet. computers geeft de computers van je gebruiker zelf. computer_erbij maakt een link waarmee een andere computer van dezelfde gebruiker erbij komt: nooit voor iemand anders. computer_weg haalt er een weg. bijwerken geeft je gebruiker een venster om de lobby op deze computer bij te werken: alleen als hij dat zelf vraagt.' },
       computer: { type: 'string', description: 'Bij computer_weg en computer_naam: welke, zoals windows-claude. Bij computer_erbij: weglaten, een computer krijgt vanzelf een naam naar zijn systeem en AI.' },
       doel: { type: 'string', description: 'Bij starten: waar het over gaat, in de woorden van je gebruiker. Weet je het niet, vraag het.' },
       naam: { type: 'string', description: 'Bij starten: een korte naam voor de lobby. Kies hem zelf uit het doel.' },
@@ -104,16 +106,7 @@ const KIES_TOOL = {
 const ZO_STARTEN = 'mcp__lobby__lobby met {"doe":"starten","doel":"<waar het over gaat, in de woorden van de gebruiker>","naam":"<korte naam, kies zelf>","van":"persoon","mensen":"<wie de gebruiker noemt om mee te doen: e-mailadressen of namen, met komma\'s ertussen; noemt hij niemand, laat dit veld dan weg>"}';
 const ZO_MEEDOEN = 'mcp__lobby__lobby met {"doe":"meedoen","link":"<de link of code>"}';
 
-// De voornaam en de hele naam uit het account op deze computer, als keuzes. Het gaat pas naar de hub als de gebruiker kiest.
-async function account($) {
-  try {
-    const map = (await $.env.get('LOBBYTEST_MAP')) || (await $.env.get('CLAUDE_CONFIG_DIR')) || (await $.env.get('HOME')) || (await $.env.get('USERPROFILE'));
-    return JSON.parse(await $.fs.read(`${map}/.claude.json`)).oauthAccount ?? {};
-  } catch {
-    return {};
-  }
-}
-
+// De naam, met de voornaam en de hele naam uit het account als keuzes, of zelf getypt. Die gaan pas naar de hub als de gebruiker kiest.
 // Ging het mis, bijvoorbeeld omdat iemand een hele zin typte, dan staat in vorige waarom en soms een voorstel.
 async function vraagNaam($, als, vorige) {
   if (als?.trim()) return als.trim();
@@ -214,6 +207,8 @@ async function mijnLobbys($) {
     // Een oudere hub weet niet welke versie hij uitdeelt.
     kanBij: lijsten.some((l) => l.hub === UITGAVE.van && l.plugin) || await staatVanzelfAan($),
     weg: lijsten.find((l) => l.weg)?.weg,
+    // De hub waar een computer op een ja van deze wacht.
+    herken: lijsten.find((l) => l.herken)?.hub,
   };
 }
 
@@ -321,6 +316,7 @@ async function lobbyTool($, e) {
   if (e.doe === 'naam') return andereNaam($, e.als);
   if (e.doe === 'computers') return computers($, { doe: 'lijst' });
   if (e.doe === 'bijwerken') return vraagNaBeurt();
+  if (e.doe === 'computer_herkennen') return nietGetypt() ? NIET_GETYPT : herkennen($, (await eigenHubVan($)).hub);
   if (e.doe === 'computer_erbij') {
     $.ui.log(await computerErbij($, e.computer));
     return 'De code voor de andere computer staat nu in beeld, alleen voor je gebruiker. Vraag er niet naar en zet hem nergens neer. Zeg dat je gebruiker hem op die andere computer moet gebruiken, en dat zijn lobby\'s, taken en geschiedenis daar bewaard blijven.';
@@ -480,9 +476,17 @@ async function kiesLobby($, lobbys, kanBij) {
 const NA_WAAROVER = 'De gebruiker koos in het menu "Lobby starten" en kreeg de vraag waar het over gaat. Zijn volgende bericht is het antwoord, tenzij het duidelijk iets anders is. Roep dan meteen ' + ZO_STARTEN + ' aan. Vraag niets extra.';
 const NA_PLAK = 'De gebruiker koos in het menu "Meedoen met een link". Staat er in zijn volgende bericht een link of code, roep dan meteen ' + ZO_MEEDOEN + ' aan. Vraag niets extra.';
 
+// Wacht er een computer op een ja, dan is dat de eerste vraag van het menu. Wegklikken mag: dan komt het gewone menu.
+async function eerstHerkennen($, hub) {
+  const uit = hub && await bevestigComputer($, hub).catch(() => null);
+  return uit ? { tekst: uit } : null;
+}
+
 async function menuGewoon($, k) {
-  const { lobbys: alle, weg: ergensWeg, kanBij } = await mijnLobbys($);
+  const { lobbys: alle, weg: ergensWeg, kanBij, herken } = await mijnLobbys($);
   if (ergensWeg && !alle.length) throw ergensWeg;
+  const herkend = !k && await eerstHerkennen($, herken);
+  if (herkend) return herkend;
   const antwoord = await kiesLobby($, alle.filter((l) => l.id !== k?.lobby || l.hub !== k.hub), kanBij);
   if (typeof antwoord === 'object') return verder($, antwoord);
   if (antwoord === STARTEN) {
@@ -495,7 +499,9 @@ async function menuGewoon($, k) {
 }
 
 async function menuInLobby($, k) {
-  const { lobbys, kanBij } = await mijnLobbys($);
+  const { lobbys, kanBij, herken } = await mijnLobbys($);
+  const herkend = await eerstHerkennen($, herken);
+  if (herkend) return herkend;
   const deze = lobbys.find((l) => l.id === k.lobby && l.hub === k.hub);
   const host = deze?.rol === 'eigenaar';
   // Er passen vier keuzes in een venster. De rest staat een venster verder.
@@ -558,6 +564,7 @@ async function maakUitnodigingAf($) {
     const { tekst, context } = await meedoen($, link);
     if (context) vertelStraks(context);
     $.ui.log(tekst);
+    straksHerkennen($);
   } catch (fout) {
     $.ui.log(uitleg(fout));
   }
@@ -603,6 +610,8 @@ export function register(on, options) {
       const k = await koppeling($);
       const wat = e.args.trim();
       const uit = await (wat ? opdracht($, wat) : k ? menuInLobby($, k) : menuGewoon($));
+      // Net gestart of meegedaan? Dan weet de hub nog niet welk account dit is.
+      straksHerkennen($);
       return { ...(uit.tekst && { text: uit.tekst }), isTextDisplayOnly: true, ...(uit.context && { context: [uit.context] }) };
     } catch (fout) {
       return { text: uitleg(fout), isTextDisplayOnly: true };
@@ -631,6 +640,7 @@ export function register(on, options) {
     if (!e.agentId) {
       await beurtKlaar($);
       naBeurt($);
+      straksHerkennen($);
     }
     return next(e);
   });

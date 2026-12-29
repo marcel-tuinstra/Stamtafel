@@ -137,12 +137,17 @@ export function maakBeheer({ db, klok, toegang, adres }) {
   function aisVan(lobbyId, wie, plek, toen, namen, nu) {
     if (plek === 'uitgenodigd') return [];
     const bestond = db.prepare('SELECT 1 FROM sleutels WHERE id = ? AND gemaakt_op <= ?');
-    const ids = computersVan({ db, nu, email: wie }).map(({ id }) => id).filter((id) => plek === 'binnen' || bestond.get(id, toen));
+    const computers = new Map(computersVan({ db, nu, email: wie }).map((c) => [c.id, c.naam]));
+    const ids = [...computers.keys()].filter((id) => plek === 'binnen' || bestond.get(id, toen));
+    const gekozen = db.prepare("SELECT 1 FROM computers WHERE id = ? AND plek = ''");
     return hierBij(db, lobbyId, ids).map((id) => {
       // Bij een e-mailadres past de computer niet in de handle: zet hem erachter, anders staat er twee keer hetzelfde.
       const computer = namen.los(wie, id);
       const naam = computer ? `${wie} (${computer})` : namen.wie(wie, id);
-      return { naam, ...standIn(db, nu, lobbyId, id), ...(plek !== 'binnen' && { stand: 'weg', sinds: toen }) };
+      // computer: de naam ervan, ook als die al in de handle zit. eigen: de gebruiker koos die zelf (zie plek.mjs).
+      // kenmerk: blijft bij deze computer, ook als computer-2 na het weghalen van een andere computer-1 gaat heten.
+      const toestand = { ...standIn(db, nu, lobbyId, id), ...(plek !== 'binnen' && { stand: 'weg', sinds: toen }) };
+      return { naam, computer: computers.get(id), eigen: Boolean(gekozen.get(id)), kenmerk: hashVan(id).toString('hex').slice(0, 12), ...toestand };
     });
   }
 
@@ -159,7 +164,8 @@ export function maakBeheer({ db, klok, toegang, adres }) {
     const anderen = wies.filter((wie) => wie !== lobby.eigenaar).map(toonPersoon);
     const korter = (wie) => wie === lobby.eigenaar || anderen.filter((naam) => naam === toonPersoon(wie)).length === 1;
     return wies
-      .sort((a, b) => (b === lobby.eigenaar) - (a === lobby.eigenaar) || a.localeCompare(b))
+      // Een onbekende meteen onder de host: daar gaat de waarschuwing over.
+      .sort((a, b) => (b === lobby.eigenaar) - (a === lobby.eigenaar) || vreemd.has(b) - vreemd.has(a) || a.localeCompare(b))
       .map((wie) => {
         const [lid, oud, link] = [leden.get(wie), eruit.get(wie), terug.get(wie)];
         const wacht = !lid && link && link.gebruikt_op === null && link.ingetrokken_op === null && link.verloopt_op > nu;
@@ -193,7 +199,7 @@ export function maakBeheer({ db, klok, toegang, adres }) {
       sessieSinds: sessie.begonnen_op,
       nieuweSessie: sessie.nummer > 1 && nu - sessie.begonnen_op < DAG,
       mensen: mensen(lobby, sessie, nu),
-      verdacht: vreemd ? { wie: vreemd.wie, ai: maakNamen(db).wie(vreemd.wie, vreemd.computer_id), sinds: vreemd.op, foutVandaag } : null,
+      verdacht: vreemd ? { wie: vreemd.wie, ai: maakNamen(db).wie(vreemd.wie, vreemd.computer_id), sinds: vreemd.op } : null,
       foutVandaag,
       uitnodiging: link ? { link: linkNaar(adres, link.code), gebruikt: link.gebruikt, max: link.max, verlooptOp: link.verlooptOp } : null,
     };

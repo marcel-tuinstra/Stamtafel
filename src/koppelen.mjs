@@ -7,7 +7,7 @@ import { fout, gebeurtenis, nieuweLink, openLobbys, trekLinksIn } from './opslag
 import { heeftCodexPlugin, isAnders } from './uitgave.mjs';
 
 const MINUTEN = 15;
-const MAX = 10;
+export const MAX_COMPUTERS = 10;
 
 const geldige = (db, wie) => db.prepare(`SELECT s.id, c.naam, s.laatst_gebruikt_op FROM sleutels s LEFT JOIN computers c ON c.id = s.id
   WHERE s.wie = ? AND s.ingetrokken_op IS NULL ORDER BY s.gemaakt_op, s.rowid`).all(wie).map((c, i) => ({ ...c, naam: c.naam ?? `computer-${i + 1}` }));
@@ -18,7 +18,8 @@ const trekKoppelsIn = (db, nu, wie) => db.prepare(`UPDATE links SET ingetrokken_
 // Is dit een link voor een andere computer, en geen link van de beheerder?
 export const koppelVan = (db, code) => db.prepare('SELECT * FROM koppels WHERE code = ?').get(code);
 
-export const zitVol = (db, wie) => geldige(db, wie).length >= MAX;
+export const aantalComputers = (db, wie) => geldige(db, wie).length;
+export const zitVol = (db, wie) => aantalComputers(db, wie) >= MAX_COMPUTERS;
 
 function geefNaam(ctx, id, naam) {
   if (naam || !ctx.db.prepare('SELECT 1 FROM computers WHERE id = ?').get(id)) return noemComputer(ctx, id, naam);
@@ -28,7 +29,7 @@ function geefNaam(ctx, id, naam) {
 // lobby: daar gaat de andere computer meteen in verder.
 export function maakKoppelLink(ctx, { naam, deze, lobby }) {
   const { db, nu, email, computerId } = ctx;
-  if (zitVol(db, email)) fout(`Je hebt al ${MAX} computers. Haal er eerst een weg.`);
+  if (zitVol(db, email)) fout(`Je hebt al ${MAX_COMPUTERS} computers. Haal er eerst een weg.`);
   if (!db.prepare('SELECT 1 FROM computers WHERE id = ?').get(computerId)) geefNaam(ctx, computerId, deze);
   // Hooguit één tegelijk.
   trekKoppelsIn(db, nu, email);
@@ -46,6 +47,8 @@ function voegSamen(ctx, oud) {
   const van = (wie) => db.prepare('SELECT * FROM deelnemers WHERE email = ?').all(wie);
   const mijn = new Map(van(nu).map((d) => [d.lobby_id, d]));
   const zijn = van(oud);
+  // Wie iets vroeg of kreeg, is nu iemand anders (zie herkennen.mjs): dat ja is niet meer te geven.
+  db.prepare("UPDATE aanvragen SET uitslag = 'weg' WHERE uitslag IS NULL AND (van = :oud OR wie = :oud)").run({ oud });
   // Een ja op de ene computer gold nog niet voor de andere.
   db.prepare('UPDATE werk SET vrij = 0 WHERE EXISTS (SELECT 1 FROM regels r WHERE r.lobby_id = werk.lobby_id AND r.nummer = werk.nummer AND r.wie IN (?, ?))').run(oud, nu);
   for (const d of zijn.filter((r) => mijn.has(r.lobby_id))) {
@@ -74,12 +77,12 @@ function voegSamen(ctx, oud) {
 }
 
 // De nieuwe computer hoort er nu bij. was: de naam die hij hier al had, als die er was.
-export function rondAf({ db, nu, wie, id }, koppel, was, zelf) {
+export function rondAf({ db, nu, wie, id }, koppel, was, zelf, { houdNaam = false } = {}) {
   const ctx = { db, nu, email: wie, computerId: id };
   const samen = was ? voegSamen(ctx, was) : [];
   const naam = geefNaam(ctx, id, koppel.naam ?? zelf);
   // Alleen wat de gebruiker met noem koos, blijft. Deze naam mag nog plaatsmaken voor de plek.
-  db.prepare("UPDATE computers SET plek = NULL WHERE id = ? AND plek <> ''").run(id);
+  if (!houdNaam) db.prepare("UPDATE computers SET plek = NULL WHERE id = ? AND plek <> ''").run(id);
   for (const l of openLobbys(ctx)) {
     if (samen.includes(l.id)) gebeurtenis(ctx, l.id, { soort: 'naam', tekst: was });
     gebeurtenis(ctx, l.id, { soort: 'computer', tekst: naam });
@@ -102,7 +105,9 @@ export function neemAf(db, nu, id, alleLinks = false) {
     trekLinksIn(db, nu, l.lobby_id, alleLinks || l.rol === 'eigenaar' ? undefined : l.rol);
   }
   trekKoppelsIn(db, nu, wie);
-  for (const tabel of ['wekplekken', 'wekkers', 'getoond', 'taakpost', 'wissels', 'koekjes']) db.prepare(`DELETE FROM ${tabel} WHERE computer_id = ?`).run(id);
+  for (const tabel of ['wekplekken', 'wekkers', 'getoond', 'taakpost', 'wissels', 'koekjes', 'kenmerken', 'afgewezen', 'herken_gemeld']) db.prepare(`DELETE FROM ${tabel} WHERE computer_id = ?`).run(id);
+  // Niet wissen: een aanvraag telt mee in de grens per dag.
+  db.prepare("UPDATE aanvragen SET uitslag = 'weg' WHERE computer_id = ? AND uitslag IS NULL").run(id);
   const open = db.prepare(`DELETE FROM eigen_werk WHERE email = :wie AND (EXISTS (SELECT 1 FROM werk w
       WHERE w.lobby_id = eigen_werk.lobby_id AND w.nummer = eigen_werk.nummer AND w.bij = :id)
     OR (SELECT g.computer_id FROM gebeurtenissen g WHERE g.lobby_id = eigen_werk.lobby_id AND g.nummer = eigen_werk.nummer AND g.door = :wie

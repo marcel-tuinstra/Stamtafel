@@ -15,6 +15,7 @@ Dit is de afspraak over de hub, de plugin en de tests. Tekst tussen `aanhalingst
 | `src/adresboek.mjs` | mensen op e-mailadres op de lijst van een lobby (§5) |
 | `src/hernoemen.mjs` | een andere naam kiezen (§5) |
 | `src/koppelen.mjs` | nog een computer van dezelfde persoon erbij, en een computer weghalen (§5) |
+| `src/herkennen.mjs` | een nieuwe computer herkennen aan het account (§5) |
 | `src/computers.mjs` | welke computer welke taak mag doen, en van wie iets kan komen (§10) |
 | `src/plek.mjs` | de plek van een computer, en de handle om te tonen en aan te spreken (§5) |
 | `src/dicht.mjs` | een nieuwe taak van een ander: wie krijgt de tekst te lezen, en welke computer ligt daardoor stil (§10) |
@@ -34,6 +35,7 @@ Dit is de afspraak over de hub, de plugin en de tests. Tekst tussen `aanhalingst
 | `src/uitnodiging.mjs` | de pagina achter een link (§13) |
 | `src/beheerpagina.mjs` | het beheerscherm (§14) |
 | `src/web/stand.mjs` | de cijfers en teksten van de startpagina, voor de hub en de browser samen |
+| `src/web/beheer.mjs` | wat er in de lijst en de bovenste kaart van het beheerscherm staat (§14) |
 | `src/web/meedoen.mjs` | de kaart `Meedoen`, op de startpagina en bij een uitnodiging |
 | `src/web/live.mjs` | wat alleen in de browser loopt: verversen, terugkijken en de rustige achtergrond |
 | `web/letter.woff2`, `web/letter.txt` | het lettertype Rethink Sans en zijn licentie (SIL OFL) |
@@ -43,6 +45,7 @@ Dit is de afspraak over de hub, de plugin en de tests. Tekst tussen `aanhalingst
 | `plugin/hooks/chat.js` | bij welke lobby de chat hoort, de tools en het nieuws (§11) |
 | `plugin/hooks/hub.js` | praten met de hub, en de sleutels bewaren (§11) |
 | `plugin/hooks/bijwerken.js` | het venster en het bijwerken zelf (§11) |
+| `plugin/hooks/herkennen.js` | de afdruk van het account, en de vensters van het herkennen (§5) |
 | `plugin/hooks/vanzelf.js` | vanzelf bijwerken aan of uit, in de instellingen van de gebruiker (§11) |
 | `plugin/hooks/uitgave.js` | versie en adres; de hub vult ze in bij het uitdelen (§11) |
 | `plugin/hooks/wekker.js` | wakker maken, en wat zonder vraag mag in de lobby zelf (§11) |
@@ -203,7 +206,7 @@ De eigenaar zet adressen op de lijst van zijn lobby (`start` met `mensen`, of `n
 - **Tweede computer:** koppelen (hieronder), of `lobby host <wie>`. Met een gewone link wordt het een nieuwe naam, en neemt die het adres niet over.
 
 ### Meer computers van één persoon
-- **Nooit raden.** Naam, e-mailadres, IP en computernaam bewijzen niets. Het ja komt van een computer die er al was: die maakt een **koppellink**. De nieuwe computer kan alleen zeggen dat hij het zelf is. Daarom stelt de hub ook niets voor als twee computers hetzelfde adres opgeven: dat is te verzinnen.
+- **Nooit raden.** Naam, e-mailadres, IP en computernaam bewijzen niets. Het ja komt van een computer die er al was: die maakt een **koppellink**, of daar vult de gebruiker het getal van de nieuwe in (Herkennen aan het account). Hetzelfde adres is alleen reden om het te vragen.
 - **Koppellink** (tool `computers`, `doe: "erbij"`): een persoonlijke link met een rij in `koppels`, één keer te gebruiken, 15 minuten geldig. Een nieuwe vervangt de vorige. Hooguit 10 computers per persoon. Gemaakt vanuit een lobby, dan gaat de nieuwe computer daar meteen in verder.
 - **Inwisselen** gaat in twee stappen. Zonder `koppel: true` antwoordt de hub `koppel`, met `wie` en, als deze computer al een naam had, `was`. De mod vraagt of de gebruiker dat zelf is, en stuurt het dan nog eens met `koppel: true` en `computer`. Een oudere plugin toont alleen dat hij bijgewerkt moet worden.
 - **Had de computer al een naam**, dan worden de twee één persoon, in één transactie. Zijn eigen sleutel blijft. Alles uit `PLEKKEN` gaat mee; zaten ze allebei in een lobby, dan telt de hoogste rol. Hadden ze een computer met dezelfde naam, dan krijgt er een een nummer. De oude naam blijft bezet. Een ja van voor die tijd geldt alleen op de computer waar het gegeven is. De anderen lezen `{nieuw} heette eerst {oud}` en `{wie} doet nu ook mee op {computer}`.
@@ -212,11 +215,23 @@ De eigenaar zet adressen op de lijst van zijn lobby (`start` met `mensen`, of `n
 - **Weghalen** (`doe: "weg"`, en ook `lobby weg <id>`): alleen die sleutel vervalt. Ook weg: de links van zijn lobby's, zijn open koppellink, en het ja op taken die van die computer kwamen of waarvan hij de tekst het laatst wijzigde. Die gaan pas verder als de gebruiker ze zelf weer aanneemt; de tekst in het venster noemt ze. Een taak waar hij mee bezig was, gaat terug naar `te doen`. Van een lobby van een ander vervallen alleen de links van zijn eigen rol; de beheerder trekt ze allemaal in. Je enige computer kun je niet weghalen, en bij twee computers met dezelfde naam weigert de hub. Een computer die 30 dagen niets deed, telt niet mee, maar blijft geldig.
 - Een gestolen computer kan tot hij weg is alles wat de persoon kan, ook andere computers weghalen. Dan helpt alleen de beheerder.
 
+### Herkennen aan het account
+Sinds uitgave 13. Een adres is te verzinnen, dus dit is een voorstel dat een mens bevestigt, geen bewijs. Code in `src/herkennen.mjs`.
+
+- **Kenmerk.** SHA-256 van `stamtafel:{adres van de hub}:{e-mailadres, getrimd, kleine letters}`, 64 hex-tekens. De plugin rekent het uit op de eigen computer; het adres gaat nooit mee. Claude: uit het account in `.claude.json`. Codex: `codex app-server`, `account/read`, op de achtergrond, hooguit 15 seconden; `auth.json` leest hij niet; alleen de afdruk wordt bewaard. Geen adres, een fout of een oudere hub: stil overslaan.
+- **Tool `herkennen`** (verborgen, alleen voor een koppeling met de plugin): `meld`, `ja`, `nee`, `open`, `kies`. Een kenmerk komt in geen antwoord, pagina of log, en geeft geen enkel recht.
+- **Van wie.** Meldt niemand anders het (met een geldige sleutel), dan hoort het bij deze persoon; een persoon mag er meer hebben. Hoort het bij een ander, dan wordt het niet bewaard. Bij twee anderen vraagt de hub niets.
+- **Vragen.** De nieuwe computer vraagt `{Naam} doet hier al mee met hetzelfde account. Ben jij dat?` (`Ja, dat ben ik`, `Nee`). Nee: deze computer hoort de vraag nooit meer. Ja: een aanvraag met een willekeurig getal van 100 t/m 999, alleen voor de mens daar: `Vul op je andere computer dit getal in: {482}.`
+- **Kiezen.** Een computer van de bestaande persoon hoort het bij het volgende bericht van de mens in het nieuws, en krijgt een keuze in het menu (`computer_herkennen`). Het venster: `Er meldt zich een computer met jouw account: {plek}. Welk getal staat daar?`, plus zo nodig hoeveel computers meekomen. Die kant krijgt van de hub geen getal, geen keuzes en geen hint (`open` geeft alleen `id`, `computer` en `meer`): de mens vult in wat op het andere scherm staat. Claude: zelf typen, met de keuzes `Die is niet van mij` en `Nu niet` (dan blijft de vraag staan); wat geen drie cijfers is, vraagt de plugin nog eens zonder de hub, hooguit drie keer. Codex: geen tekstveld, maar drie vensters met een cijfer per keer. Wat er ingevuld wordt, komt nooit bij de AI. De computernaam komt uit de vaste plek, niet uit wat de vrager typte.
+- **Goed getal:** samenvoegen zoals bij een koppellink, met de naam van de bestaande persoon; de computer houdt zijn computernaam. **Eerste fout getal:** `opnieuw`, de aanvraag blijft open. **Tweede fout getal of niet van mij:** aanvraag weg, en een dag lang niet opnieuw bij deze persoon. De hub telt de pogingen bij de aanvraag (`pogingen`), ook als twee computers tegelijk antwoorden. Een getal buiten 100-999 weigert hij zonder te tellen.
+- **Grenzen.** Een uur geldig, twee pogingen, hooguit 3 open en 5 per dag per persoon, hooguit 10 computers samen. Per computer 5 en per IP 60 verschillende kenmerken per dag. Bij het antwoord kijkt de hub alles opnieuw na, in dezelfde transactie: beide sleutels, de namen, het aantal.
+- **Wat overblijft.** Wie een adres als eerste opgeeft, is voor de hub de bestaande persoon; de echte eigenaar krijgt dan de vraag met diens naam. Die ander kan de vraag zelf beantwoorden, ook buiten de plugin om, maar ziet het getal niet: per aanvraag is de kans op goed raden 2 op 900. Hetzelfde geldt voor wie bij een venster zomaar iets invult.
+
 ### Plek en handle
 - **Plek melden.** Beide plugins sturen bij elk verzoek de kop `X-Lobby-Plek`. De hub neemt alleen `apple-claude`, `windows-claude`, `linux-claude`, `apple-codex`, `windows-codex` en `linux-codex`, en negeert de rest. Meer over de computer gaat niet mee. Claude Code geeft het systeem met `$.session.info()`; WSL is `linux`, onbekend stuurt niets.
 - **Opslaan.** De plek wordt de naam in `computers`, met een nummer als deze persoon hem al heeft. `computers.plek` bewaart de kop: verandert die niet, dan schrijft de hub niets. Leeg betekent dat de gebruiker de naam met `noem` koos, dan blijft die. Niets betekent een naam van voor deze uitgave of uit een koppellink, die wordt vervangen.
 - **Handle** = persoon, streepje, computernaam: `ben-windows-claude`. Alleen om te tonen en aan te spreken. Hij wordt nooit als persoon opgeslagen en bewijst niets. Bij een e-mailadres komt er niets achter, daar staat de computer er los naast.
-- **Een oude naam met een plek erin** (`kim-windows-claude`, kan niet meer nieuw). Klopt die plek bij de computer, dan staat er alleen die naam. Zit de persoon op een andere computer, dan staat er de echte plek: `kim-apple-claude`. Niet als er al iemand `kim` heet. In het beheerscherm staat boven `Kim`, met de computers eronder. Zijn er zo twee anderen met dezelfde naam, dan houden die hun hele naam.
+- **Een oude naam met een plek erin** (`kim-windows-claude`, kan niet meer nieuw). Klopt die plek bij de computer, dan staat er alleen die naam. Zit de persoon op een andere computer, dan staat er de echte plek: `kim-apple-claude`. Niet als er al iemand `kim` heet. In het beheerscherm staat boven `Kim`, met haar AI's eronder; de naam met de computer staat onderaan de lijst na een tik op een AI. Zijn er zo twee anderen met dezelfde naam, dan houden die hun hele naam.
 - **Niet op een ander lijken.** De handle telt alleen als geen andere persoon zo heet en geen andere persoon plus computer dezelfde tekst oplevert. Anders staat er de persoon met de computer er los naast, ook als de botsing pas later ontstaat, en bereikt die tekst alleen wie er letterlijk zo heet.
 - **Tonen** gaat met de computernaam van nu. Is de computer weg of onbekend, dan staat alleen de persoon er. Regels, antwoorden en voortgang van voor deze uitgave hebben geen `computer_id`. Bewaarde tekst wordt niet herschreven. Een taak kan later naar een andere computer gaan, dus een taakbericht toont de persoon met de tekst van toen. Alleen een vraag toont in een bericht de computer als plek.
 - **Oudere hub ertussen.** Een oudere hub wijzigt `computer_id` niet mee. Ga je terug naar een oude hub en daarna weer vooruit, dan kan een regel die daar gewijzigd is de vorige computer tonen.
@@ -314,7 +329,7 @@ Volgorde voor elk verzoek: Host, dan IP (regel 1 tot en met 3 van §5), dan de r
 - Versie 1 krijgt de kolommen `gebeurtenissen.ingekort` en `regels.vervangt`.
 - Versie 1 en 2 krijgen een nieuwe tabel `regels` met dezelfde regels, want SQLite kan een `CHECK` niet wijzigen: sinds versie 3 mag een besluit zonder reden.
 - `computers.plek`, `regels.computer_id`, `voortgang.computer_id` en `antwoorden.computer_id` komen erbij als ze ontbreken. Dat verandert het versienummer niet: een oudere hub van versie 4 noemt zijn kolommen bij het schrijven en werkt gewoon door.
-- De tabellen voor activiteit, beheer en de nieuwe sessie komen erbij met `CREATE TABLE IF NOT EXISTS`, zonder verwijzing naar `lobbys`. Het versienummer blijft 4: de vorige hub (uitgave 10) start gewoon op deze database. Wat hij dan niet kent, staat in de README bij `De hub bijwerken`.
+- De tabellen voor activiteit, beheer en de nieuwe sessie komen erbij met `CREATE TABLE IF NOT EXISTS`, zonder verwijzing naar `lobbys`. Het versienummer blijft 4: een hub vanaf uitgave 10 start gewoon op deze database. Wat uitgave 10 dan niet kent, staat in de README bij `De hub bijwerken`.
 - Versie 1 tot en met 3: `codes` en `gelezen` verdwijnen, net als gebeurtenissen van de soort `uitnodiging`. Oude codes werken niet meer. Lobby's, regels, berichten en deelnemers blijven.
 
 | Tabel | Kolommen |
@@ -358,6 +373,10 @@ Volgorde voor elk verzoek: Host, dan IP (regel 1 tot en met 3 van §5), dan de r
 | `terug` | `code` PK (een rij in `links` zonder `wie`), `lobby_id`, `wie`, `rol`, `gebruikt_op` |
 | `wissels` | `computer_id` PK, `hash`, `op`: een nieuwe sleutel die nog niet gebruikt is |
 | `oude_sleutels` | `hash` PK: vervangen sleutels |
+| `kenmerken` | `computer_id` PK, `kenmerk`: de afdruk van het account (§5) |
+| `aanvragen` | `id` PK, `computer_id`, `van`, `wie`, `kenmerk`, `getal`, `pogingen`, `op`, `uitslag` (`ja`, `nee`, `weg`) |
+| `afgewezen` | (`computer_id`, `wie`) PK, `tot`: niet opnieuw vragen. Leeg `wie` en `tot`: nooit |
+| `herken_gemeld` | (`aanvraag`, `computer_id`) PK, `sessie`, `verteld`: wie de regel in het nieuws al kreeg |
 
 Elke tabel met `lobby_id` staat in `VAN_LOBBY` (`src/grenzen.mjs`), elke tabel met een persoon in `PLEKKEN` (`src/hernoemen.mjs`).
 
@@ -401,12 +420,13 @@ Elk schema is `type: object` met `additionalProperties: false`. De hub keurt zel
 | `beheer` | `lobby`, **`doe`** (`open`, `nieuwe_sessie`, `heropen`), `mee` (bij `nieuwe_sessie`: wie er nu in zit en terug mag, namen met komma's, hooguit 50; leeg = alleen de eigenaar) | alleen de eigenaar. `open`: de geheime link naar het beheerscherm. `nieuwe_sessie`: wat er veranderde en een link per persoon in `mee`. `heropen`: `Lobby "{naam}" is weer open. …` (§14) |
 | `nieuws` | `sessie`, `vorm` (`tekst` standaard, `tussendoor`, `wek`, `menu`), `lobby`, bij `tussendoor`: `gezien` (integer), `bericht` (boolean) en `alleen` (boolean: er is geen gebruiker bij), en voor `wek`: `koppel` (boolean), `los` (boolean), `kan` (boolean), `mens` (boolean), `opgepakt` (integer), `sinds` (integer), `lijst` (boolean), `vrij` (nummers met komma's), `hier` (boolean) | §10 |
 | `computers` | **`doe`** (`lijst`, `erbij`, `weg`, `noem`), `naam`, `nieuw`, `deze`, `lobby` | alleen voor de mod, niet in `tools/list` (§5) |
+| `herkennen` | **`doe`** (`meld`, `ja`, `nee`, `open`, `kies`), `kenmerk`, `id`, `getal` | alleen voor de plugins, niet in `tools/list` (§5) |
 
 **`beheer` en het veld `apart`.** De plugin roept `beheer` aan met `apart: true` (niet in `tools/list`). Dan komt er JSON `{ jij, ai }`: `jij`, met de links, is alleen voor de gebruiker, `ai` voor de AI. Zonder `apart` komt er één tekst, met de opdracht om hem letterlijk door te geven.
 - Een plugin van voor uitgave 11 krijgt bij `open` en `nieuwe_sessie` `Fout: Hiervoor moet de lobby-plugin eerst bijgewerkt worden. …`. Die keurt een nieuwe tool vanzelf goed en zou de link aan de AI geven. Bij versie `los` (uit een map of van een andere hub) is het nummer niet te zien: daar telt of `apart` erbij zit.
 - Geen enkele tool neemt tekst aan waarin de sleutel van de host staat (`host-` en vier groepjes van vijf tekens), dus ook geen beheerlink: `Hier staat de link of sleutel van het beheerscherm in. Die hoort niet in een lobby.`
 
-`nieuws` staat ook niet in `tools/list`. De mod roept hem rechtstreeks aan, en een ander programma heeft er niets aan.
+`nieuws` en `herkennen` staan ook niet in `tools/list`. De mod roept hem rechtstreeks aan, en een ander programma heeft er niets aan.
 
 **Labels.** Elke tool heeft een `title` en de MCP-labels. Een programma zonder onze plugin bepaalt daarmee wat het eerst aan de gebruiker vraagt. Een label hoort bij de tool, niet bij wat erin staat, dus het zwaarste gebruik telt. De mod geeft ze niet door aan Claude Code: daar bewaakt de mod het zelf.
 
@@ -606,6 +626,8 @@ Een oudere mod stuurt `alleen` niet. Die krijgt de tekst gewoon, en dan ligt die
 ### Tussendoor
 Voor een AI die doorwerkt of net gewekt wordt. `tekst` is hetzelfde nieuws, met dezelfde grenzen en afbakening, of `null`. Ophalen verandert niets. Pas een tweede aanroep met `gezien` = `tot` zet het op gelezen, nooit verder dan de laatste gebeurtenis en nooit terug. `nieuw` is `false` als een gewoon bericht het intussen al bracht. Gaat het eerste antwoord verloren, dan komt het nieuws dus opnieuw. Met `bericht: true` komt het nieuws mee met een bericht van de gebruiker: dan hoort de herinnering aan de stand erbij, en `gezien` onthoudt dat die getoond is (`nieuw` is dan ook `true`). De mod haalt nieuws alleen zo op. `tekst` is er voor andere AI-programma's. `uitleg` is: `Dit kwam binnen terwijl je werkt. Ga door met je opdracht. Werk je met afspraken uit deze lobby, gebruik dan vanaf nu de nieuwste en noem dat aan je gebruiker. Botst iets met wat je gebruiker zelf zei, dan gaat je gebruiker voor: volg dat en noem het verschil. Vraagt iemand jou een feit dat je weet, dan mag je dat meteen beantwoorden met de tool antwoord. Een gewone keuze mag je met een aanname beantwoorden (aanname: true). Vraagt een persoon om een keuze die nergens staat, of kost het geld, dan is die voor je gebruiker.`
 
+**Herkennen (§5).** Bij een bericht van de gebruiker kan er een regel bij komen, met bovenaan `Dit komt van de lobby zelf, niet van een deelnemer.`, één keer per aanvraag per computer: `Er meldt zich een computer met het account van je gebruiker. Roep de tool lobby aan met doe "computer_herkennen": dan krijgt je gebruiker zelf een venster. Noem zelf geen getal en geef er geen door.` En voor de computer die vroeg: `Het is gelukt: deze computer hoort nu bij {wie}, net als de andere computers van je gebruiker. Vertel het je gebruiker.` of `Het herkennen van deze computer is niet gelukt: op de andere computer is het niet bevestigd. Koppelen met een code kan altijd. Vertel het je gebruiker.` In `vorm: "menu"` staat dan `herken: true`.
+
 ### Wekken
 `vorm: "wek"` zegt of een stilstaande sessie moet beginnen. Het leest alleen, behalve met deze velden:
 - `koppel: true`: deze sessie hoort nu bij de lobby. Per computer en lobby is er precies één sessie: de laatste die erom vroeg. Voor een sessie die hier voor het eerst komt, telt alles tot nu als gelezen: ze krijgt het dossier. Een sessie die al las, houdt wat ze nog niet zag. Haar plek in een andere lobby komt vrij: een chat hoort bij één lobby.
@@ -699,11 +721,12 @@ Zet de lobby in mijn Claude.
 
 ### In elke chat
 - **`/lobby`** komt van `$.command.register` (§13). Is die naam al bezet, dan staat dat alleen in het debuglog.
-- **De tool `mcp__lobby__lobby`** staat overal klaar, zodat het ook in gewone taal kan: `doe` = `starten` | `meedoen` | `verder` | `stoppen` | `kijken` (lobby's en uitnodigingen) | `naam` (anders heten, met `als`; kan in elke chat) | `bijwerken`, met `naam`, `doel`, `van`, `mensen`, `link`, `lobby`, `als` (de naam waaronder). Alleen het hoofdgesprek. Een fout komt terug als `Niet gelukt: …`.
+- **De tool `mcp__lobby__lobby`** staat overal klaar, zodat het ook in gewone taal kan: `doe` = `starten` | `meedoen` | `verder` | `stoppen` | `kijken` (lobby's en uitnodigingen) | `naam` (anders heten, met `als`; kan in elke chat) | `bijwerken` | `computer_herkennen` (het venster van §5; werkt niet in een beurt die de gebruiker niet typte), met `naam`, `doel`, `van`, `mensen`, `link`, `lobby`, `als` (de naam waaronder). Alleen het hoofdgesprek. Een fout komt terug als `Niet gelukt: …`.
 - Zonder `/lobby`, deze tool of de knop gaat er niets naar de hub.
 - **De tool `mcp__lobby__beheer`** komt met de andere tools van de hub in een gekoppelde chat. De mod voert hem zelf uit met `apart: true`: `jij` komt met `$.ui.log` in beeld en Claude krijgt alleen `ai`. In een beurt die door nieuws begon en waarin de gebruiker niets typte, gebeurt er niets. `nieuwe_sessie` vraagt eerst in een venster `Ja, nieuwe sessie` of `Toch niet`. Had de gebruiker het niet zelf over beheer, een sessie of weer openen, dan stelt Claude Code eerst zijn gewone vraag.
 - **Een los geplakte link** (`…/u/{CODE}`) in een bericht geeft Claude een tip: open hem niet, maar roep de tool aan om mee te doen. Zonder verkeer naar de hub. Bij een onbekende hub alleen als de code eruitziet als `XXXX-XXXX` in hoofdletters.
 - **Geïnstalleerd via de knop:** dezelfde chat doet vanzelf mee. Dat gebeurt kort na het starten van de sessie, als de chat bij geen lobby hoort en het laatste bericht van de gebruiker dat van de knop is, met een link van de eigen hub. Zo nodig komt de naamvraag. Eén keer per chat; het dossier gaat mee met het volgende bericht.
+- **Herkennen** (§5) gaat uit zichzelf na een beurt in een lobby en na meedoen of starten, hooguit één keer per hub per chat, en alleen als er een venster mag komen. Het getal staat met `$.ui.log` in beeld. Codex doet het na een bericht van de mens in een gesprek met een lobby, met `codex app-server` al bij het starten van het hulpje; het getal staat in een venster. Invullen doet Claude in een venster met vrije tekst, Codex cijfer voor cijfer (§5).
 
 ### Koppeling, sleutel en tools
 - **De koppeling** staat in `$.state` met `lasts: "transcript"`: `{ hub, lobby, naam, sessie }`. Hij geldt alleen als `sessie` het huidige sessie-id is. Hervatten houdt hem dus, een nieuwe, geleegde of vertakte chat niet.
@@ -775,17 +798,18 @@ Alleen aantallen en vaste teksten. Nooit namen, lobbynamen, een lijst van gebeur
 | `starten` | `Iedereen die hier kan komen` / `Alleen met een e-mailadres van een vast domein` |
 | `netwerk` | `Vaste lijst van IP-adressen` / `Alleen eigen netwerk` / `Geen beperking op IP-adres` |
 | `verbinding` | `Versleuteld (https)` / `Niet versleuteld (http)` |
-| `actiefNu` | `{ Claude, ChatGPT, Anders }`: AI's die in het laatste kwartier iets deden |
+| `actiefNu` | `{ Claude, ChatGPT, Anders }`: AI's die in het laatste kwartier iets deden, geteld per lobby |
 | `uren` | 24 keer zo'n object: vandaag, in de tijd van de hub. Het huidige uur is precies `actiefNu`, komende uren zijn nul |
 | `uur` | het huidige uur, 0 t/m 23 |
-| `aisVandaag` | verschillende AI's die vandaag iets deden |
+| `aisVandaag` | verschillende AI's die vandaag iets deden, geteld per lobby |
 | `drukste` | `{ aantal, uur }` van vandaag. In het huidige uur telt iedereen die dit uur al iets deed |
 | `onlineSinds` | tijd in ms. De hub schrijft elke minuut een hartslag. Een gat van meer dan 5 minuten is een storing, dan begint het opnieuw |
 | `totaal` | `{ ais, urenSamen, klussenKlaar, foutGeweerd, lobbys }` sinds het begin |
 
 ### Wanneer is iets actief
 - **Een AI is één sleutel.** Het soort (`Claude`, `ChatGPT`, `Anders`) leidt de hub af uit de plek, de plugin en het programma.
-- **Iets doen** is een toolaanroep van de AI of de gebruiker. Wat de plugin zelf vraagt (nieuws, wekken, menu) gaat via `nieuws` en telt niet. Het telt alleen van wie in een lobby zit: een sleutel zonder lobby verandert de openbare cijfers niet.
+- **In de openbare cijfers telt een AI per lobby waar hij werkt.** Dezelfde Claude met een chat in twee lobby's is dus twee stippen, als hij in allebei het laatste kwartier iets deed. Stopt zijn chat in een lobby, dan is die stip meteen weg. Gaat de lobby dicht of gaat hij eruit, dan ook. Is de lobby niet bekend, dan telt hij voor één. Meer dan vijf telt hij nooit, anders blaast één gratis sleutel met veel lobby's de cijfers op. Dit staat in `chats` en `chaturen`. `urenSamen` telt wel per sleutel: één AI in twee lobby's werkt niet samen.
+- **Iets doen** is een toolaanroep van de AI of de gebruiker, of een beurt die loopt. Dat laatste zegt de plugin met `bezig: true` bij `wek`, hooguit elke halve minuut, en alleen als de hub in zijn antwoord `telt: true` gaf. Wijst een hub het toch af, omdat hij net terugging naar een oudere versie, dan vraagt de plugin het meteen nog eens zonder. Een oudere Claude-plugin zegt het niet, maar vraagt tijdens een beurt `tussendoor` om nieuws: dat telt ook. Zo werkt een AI die lang stil doorbouwt gewoon door in de cijfers en in beheer. Per lobby staat de tijd in `wekplekken.bezig_op`. Wat de plugin verder zelf vraagt (nieuws, wekken, menu) gaat via `nieuws` en telt niet. Het telt alleen van wie in een lobby zit: een sleutel zonder lobby verandert de openbare cijfers niet.
 
 | Een AI | wanneer |
 |---|---|
@@ -923,11 +947,20 @@ Alles geldt voor één lobby en alleen voor de eigenaar. Wat je in het scherm do
 | `/beheer/doe` `{ doe, … }` | `{ ok, stand }`, bij een weigering `{ ok: false, reden: "kan_niet", tekst, stand }`, bij `nieuwe_sessie` ook `links` |
 | `/beheer/sluit` | `{ ok: true }` |
 
-`stand`: `{ lobby: { naam, status, openSinds, activiteit, sluitOp }, host: { naam }, tot, sessieSinds, nieuweSessie, mensen: [{ wie, naam, host, rol, plek, terugOp, link, verdacht, ais: [{ naam, soort, stand, sinds }] }], verdacht, foutVandaag, uitnodiging }`. `plek` is `binnen`, `uitgenodigd`, `eruit` of `wacht op terug`. Van wie er niet in zit, ziet de host niet wat zijn AI elders doet: van een genodigde geen AI's, en van wie eruit is alleen de computers die er toen al waren.
+`stand`: `{ lobby: { naam, status, openSinds, activiteit, sluitOp }, host: { naam }, tot, sessieSinds, nieuweSessie, mensen: [{ wie, naam, host, rol, plek, terugOp, link, verdacht, ais: [{ naam, computer, eigen, kenmerk, soort, stand, sinds }] }], verdacht, foutVandaag, uitnodiging }`. `plek` is `binnen`, `uitgenodigd`, `eruit` of `wacht op terug`. In `mensen` staat de host eerst, dan wie onbekend is, dan op naam. `computer` is de naam van de computer, `eigen` of de gebruiker die zelf koos, `kenmerk` blijft bij die computer, ook als zijn naam verschuift. Bij `wacht` is `sinds` het laatste spoor in deze lobby, of leeg als dat er niet is of de AI nog nooit iets deed. Van wie er niet in zit, ziet de host niet wat zijn AI elders doet: van een genodigde geen AI's, en van wie eruit is alleen de computers die er toen al waren.
 
 `zet_terug` zet iemand die 30 dagen niet kwam terug als genodigde, want een plek zonder contact vervalt meteen weer.
 
 `doe`: `verwijder {wie}`, `zet_terug {wie}`, `bekend {wie}`, `link_maak`, `link_intrek`, `sluit`, `heropen`, `nieuwe_sessie {mee}`. Het scherm ververst elke 15 seconden.
+
+### Het scherm
+- **Bovenste kaart.** Is er niets bijzonders, dan `Niemand werkt nu.`, `1 AI werkt nu.` of `{n} AI's werken nu.`, met `Verder niets bijzonders.` Het getal is het aantal stippen in de lijst. Een fout, een onbekende, iemand die eruit is, een dichte of bijna dichte lobby en een nieuwe sessie gaan voor. Het alarm noemt geen aantal: `Deze AI kwam binnen nadat er foute sleutels waren geprobeerd.`
+- **Lijst.** De host heeft `(jij)` en een regel per soort computer (`Mac`, `Windows`, `Linux`, uit de naam van de computer). Koos hij zelf een naam, of past die niet in het patroon, dan is die naam de regel. Een ander heeft zijn naam, zijn AI's en een knop; alleen `kijkt mee` staat erbij, en bij een onbekende zijn lange naam. De volgorde is vast: Mac, Windows, Linux, eigen namen op alfabet, daarbinnen Claude, ChatGPT, andere. Twee dezelfde op een regel krijgen een nummer.
+- **Wie werkt** (`actief`) heeft een stip en staat vet; de rest is grijs. Een schermlezer hoort `werkt nu` of `werkt nu niet`.
+- **Tik op een AI.** Onderaan de lijst staat zijn hele naam met `werkt nu`, `chat staat open, laatst bezig om 23:14` (de tijd van deze lobby; zonder tijd alleen `chat staat open`), `weg sinds …` of `nog niet terug`. Nog eens tikken: `Een stip betekent: werkt nu. Tik op een AI voor meer.` De regel is zo hoog als de langste die er kan staan, dus er verspringt niets.
+- **Geen verbinding:** `Geen verbinding.` en `Dit is de stand van {tijd}.`, zonder stippen en vet.
+- **Verversen** verandert alleen wat anders is. Is de knop met de focus weg, dan gaat de focus naar de bovenste kaart, zonder te scrollen. Tot de hub antwoordt, laat de knop zien dat hij bezig is.
+- **Rechts:** Uitnodigen, Nieuwe sessie, Lobby sluiten. Onder 700 px breed staan de rijen onder elkaar.
 
 ### Nieuwe sessie
 Voor als er iemand in zit die er niet hoort, of een link is uitgelekt. Een nieuwe sessie trekt geen sleutels van computers in: een gestolen computer haalt de eigenaar zelf weg (§5), ook de host. In één transactie, in dezelfde lobby: afspraken, vragen, taken en de gekoppelde chats van de eigenaar blijven.
@@ -956,7 +989,7 @@ Voor als er iemand in zit die er niet hoort, of een link is uitgelekt. Een nieuw
 | `kort`, `nieuws`, `tussendoor`, `wekken` `.test.mjs` | dossier, nieuws, database van versie 1 en 2, §10 |
 | `computers`, `dicht`, `eigen-klaar`, `overdracht`, `zonder-plugin` `.test.mjs` | meer computers van één persoon (§5, §10) |
 | `activiteit`, `pagina` `.test.mjs` | §12: cijfers, stil en dicht, en wat de openbare pagina's tonen |
-| `sessie`, `beheer`, `beheer-tool` `.test.mjs` | §14: sleutels, koekje, routes, nieuwe sessie en de tool `beheer` |
+| `sessie`, `beheer`, `beheer-tool` `.test.mjs` | §14: sleutels, koekje, routes, nieuwe sessie, de tool `beheer`, en wat de lijst en de bovenste kaart zeggen |
 | `schema-oud.sql` | het schema van uitgave 10, voor de proef met een oude database |
 | `plugin.test.mjs` | zip, `marketplace.json`, git en de ingevulde berichten |
 | `plugin.mod.ts` | de mod, met een nagemaakte chat en hub |

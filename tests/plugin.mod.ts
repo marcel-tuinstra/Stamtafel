@@ -23,6 +23,8 @@ async function opzet($: any, on: any, { lobby = true, sleutel = true, noteer = '
     uitgave: undefined as any, // de hub meldt erbij dat hij een andere versie uitdeelt
     bestanden: new Map<string, string>(), beleid: {} as any, schrijfFout: false, houdVast: undefined as any, versieVan: 7, // wat er op schijf staat
     oud: false, check: 'allow', menuElders: null as any,
+    // Herkennen aan het account: wat de hub zegt (undefined: een oudere hub), en welk adres er op de computer staat.
+    herken: ((_: any) => ({})) as (a: any) => any, adres: 'sanne@voorbeeld.nl' as string | undefined,
     kast: new Map<string, any>(sleutel ? [[`sleutel ${HUB}`, { sleutel: 'lob_geheim' }]] : []), koppeling: undefined as any, afgehandeld: undefined as any, gesprek,
   }
   const rpc = (body: any) => {
@@ -32,12 +34,14 @@ async function opzet($: any, on: any, { lobby = true, sleutel = true, noteer = '
     s.vragen.push({ tool: name, ...a })
     const tekst = (t: string, extra = {}) => ({ content: [{ type: 'text', text: t }], ...extra })
     if (s.reden) return tekst('mag niet', { isError: true, _meta: { 'lobby/reden': s.reden } })
+    if (name === 'herkennen') { const uit = s.herken(a); return uit === undefined ? undefined : tekst(JSON.stringify(uit)) }
     if (name === 'start' && s.oud && a.mensen) return tekst('Fout: Veld "mensen" ken ik niet.', { isError: true })
     if (name === 'start') return tekst(`Lobby "x" gestart. Id: abcd2345. Jij bent eigenaar.\nLink om te delen: ${LINK}\nCode: K7QM-2XRD`)
     if (name === 'nodig_uit') return tekst(`Link om te delen: ${LINK}\nCode: K7QM-2XRD`)
     if (name === 'computers') return tekst(a.doe === 'erbij' ? JSON.stringify({ link: LINK, code: 'K7QM-2XRD', minuten: 15 }) : a.doe === 'lijst' ? s.computers : 'COMPUTERS')
     if (name === 'lees') return tekst('HET DOSSIER')
     if (name === 'sluit') return tekst('Lobby "Folder" is gesloten.')
+    if (a.bezig !== undefined && s.zonderBezig) return tekst('Fout: Veld "bezig" ken ik niet.', { isError: true })
     if (name === 'beheer' && s.zonderBeheer) return tekst('Fout: Onbekende tool.', { isError: true })
     if (name === 'beheer') return tekst(JSON.stringify(a.doe === 'heropen' ? { ai: 'WEER OPEN' } : { jij: 'LINK http://127.0.0.1:4817/beheer#GEHEIM', ai: 'VOOR CLAUDE' }))
     if (name === 'pushen') return tekst(JSON.stringify(a.doe === 'wie' ? { lobby: 'Folder', computers: [{ id: 'c1', naam: 'mac' }] } : { aantal: 1 }))
@@ -72,7 +76,7 @@ async function opzet($: any, on: any, { lobby = true, sleutel = true, noteer = '
   on('fs.read', (_: any, e: any) => {
     if (s.bestanden.has(e.path)) return { value: s.bestanden.get(e.path) }
     if (!e.path.endsWith('.claude.json')) throw new Error('weg')
-    return { value: JSON.stringify({ oauthAccount: { displayName: 'Sanne', fullName: 'Sanne de Vries', emailAddress: 'sanne@voorbeeld.nl' } }) }
+    return { value: JSON.stringify({ oauthAccount: { displayName: 'Sanne', fullName: 'Sanne de Vries', emailAddress: s.adres } }) }
   })
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('session.end', (_: any, e: any) => ({ sessionId: e.sessionId }))
@@ -525,6 +529,42 @@ test('niet tijdens een beurt, en niet terwijl de gebruiker typt', async ($, on) 
   expect(s.beurten).toHaveLength(0)
   await verder(25)
   expect(s.beurten).toHaveLength(1)
+})
+
+test('tijdens een beurt zegt hij dat Claude werkt, maar alleen tegen een hub die dat kent', async ($, on) => {
+  const { s, klaar, verder } = await opzet($, on)
+  const bezig = async () => {
+    await $.turn.start({ turnId: 't' })
+    const n = s.vragen.length
+    await verder(65)
+    await klaar()
+    await verder(10)
+    return s.vragen.slice(n).filter((v) => v.vorm === 'wek').map((v) => v.bezig === true)
+  }
+  expect(await bezig()).not.toContain(true)
+  s.meer = { telt: true }
+  await verder(10)
+  const uit = await bezig()
+  expect(uit.slice(0, 2)).toEqual([true, true])
+  expect(uit.at(-1)).toBe(false)
+})
+
+test('gaat de hub tijdens een beurt terug naar een oudere versie, dan blijft de chat bij de lobby', async ($, on) => {
+  const { s, verder } = await opzet($, on)
+  s.meer = { telt: true }
+  await verder(10)
+  await $.turn.start({ turnId: 't' })
+  await verder(65)
+  s.zonderBezig = true
+  s.meer = {}
+  const n = s.vragen.length
+  await verder(95)
+  const uit = s.vragen.slice(n).filter((v) => v.vorm === 'wek').map((v) => v.bezig === true)
+  expect(uit[0]).toBe(true)
+  expect(uit.slice(1)).not.toContain(true)
+  expect(uit.length).toBeGreaterThan(2)
+  expect(s.logs).toEqual([])
+  expect(s.koppeling).not.toBe(null)
 })
 
 test('na 8 keer op rij stopt hij, meldt dat, en gaat verder als een mens typt', async ($, on) => {
@@ -1536,4 +1576,137 @@ test('terug na een nieuwe sessie: de nieuwe sleutel wordt bewaard, ook als het e
   const stuurde = s.http.filter((e: any) => e.url.endsWith('/meedoen')).map((e: any) => e.init.headers['X-Lobby-Sleutel'])
   expect(stuurde).toEqual(['lob_geheim', 'lob_geheim'])
   expect(s.kast.get(`sleutel ${HUB}`)).toEqual({ sleutel: 'lob_terug' })
+})
+
+// sha256 van "stamtafel:http://127.0.0.1:4817:sanne@voorbeeld.nl".
+const AFDRUK = '9927429d53b3ab1d453f2fed938d1da8593ce89a86d760be476c9ccfc23c6b35'
+const herkenVragen = (s: any) => s.vragen.filter((v: any) => v.tool === 'herkennen')
+const WIE = 'Ben doet hier al mee met hetzelfde account. Ben jij dat?'
+const nieuweComputer = (a: any) => (a.doe === 'meld' ? { wie: 'ben' } : a.doe === 'ja' ? { wie: 'ben', getal: 482 } : {})
+
+test('herkennen: na een beurt in een lobby een keer, met alleen de afdruk, en het getal ziet alleen de gebruiker', async ($, on) => {
+  const { s, mens, verder } = await opzet($, on, { env: {} })
+  s.adres = '  Sanne@Voorbeeld.nl '
+  s.herken = nieuweComputer
+  s.keuzes = ['Ja, dat ben ik']
+  await mens()
+  await verder(10)
+  expect(herkenVragen(s)).toEqual([{ tool: 'herkennen', doe: 'meld', kenmerk: AFDRUK }, { tool: 'herkennen', doe: 'ja', kenmerk: AFDRUK }])
+  expect(s.gevraagd).toEqual([[WIE, 'Ja, dat ben ik', 'Nee']])
+  expect(s.logs).toEqual(['Vul op je andere computer dit getal in: 482. Typ daar /lobby als de vraag niet vanzelf komt. In ChatGPT (Codex) zeg je daar: lobby.'])
+  expect(JSON.stringify([...s.beurten, ...s.context])).not.toContain('482')
+  expect(JSON.stringify(s.http).toLowerCase()).not.toContain('sanne@voorbeeld.nl')
+  await mens()
+  await verder(10)
+  expect(herkenVragen(s)).toHaveLength(2)
+  expect(s.kast.get(`herkend ${HUB}`)).toBe(AFDRUK)
+})
+
+for (const [wat, keuzes, naar] of [['nee', ['Nee'], ['meld', 'nee']], ['wegklikken', [] as string[], ['meld']]] as const) {
+  test(`herkennen: ${wat} vraagt niet nog eens in deze chat`, async ($, on) => {
+    const { s, mens, verder } = await opzet($, on)
+    s.herken = nieuweComputer
+    s.keuzes = [...keuzes]
+    await mens()
+    await verder(10)
+    await mens()
+    await verder(10)
+    expect(herkenVragen(s).map((v: any) => v.doe)).toEqual([...naar])
+    expect(s.logs).toEqual([])
+  })
+}
+
+for (const [wat, zet] of [['een oudere hub', (s: any) => { s.herken = () => undefined }], ['geen adres', (s: any) => { s.herken = nieuweComputer; s.adres = undefined }]] as const) {
+  test(`herkennen: ${wat} wordt stil overgeslagen`, async ($, on) => {
+    const { s, mens, verder } = await opzet($, on)
+    zet(s)
+    await mens()
+    await verder(10)
+    expect([...s.gevraagd, ...s.logs, ...s.toasts, ...s.beurten]).toEqual([])
+  })
+}
+
+test('herkennen: een gewone chat doet niets met de hub', async ($, on) => {
+  const { s, mens, verder } = await opzet($, on, { lobby: false })
+  s.herken = nieuweComputer
+  await mens()
+  await verder(10)
+  expect(s.http).toHaveLength(0)
+})
+
+// De hub zegt op het eerste getal dat niet 482 is `opnieuw`, en daarna nee.
+const wachtend = () => {
+  let pogingen = 0
+  return (a: any) => {
+    if (a.doe === 'open') return { id: 'abc', computer: 'windows-codex', meer: 0 }
+    if (a.doe !== 'kies') return {}
+    if (a.getal === 482) return { tekst: 'Gelukt.' }
+    if (a.getal !== undefined && !pogingen++) return { opnieuw: true, tekst: 'Dat getal klopt niet. Je hebt nog één poging.' }
+    return { tekst: 'Er is niets samengevoegd.' }
+  }
+}
+const BASIS = 'Er meldt zich een computer met jouw account: windows-codex. Welk getal staat daar? Typ het hieronder.'
+const venster = (vraag = BASIS) => [vraag, 'Die is niet van mij', 'Nu niet']
+const kozen = (s: any) => herkenVragen(s).filter((v: any) => v.doe === 'kies')
+
+for (const [wat, keuze, gestuurd, uitkomst] of [
+  ['een getal met spaties', ' 482 ', { getal: 482 }, 'Gelukt.'],
+  ['niet van mij', 'Die is niet van mij', {}, 'Er is niets samengevoegd.'],
+] as const) {
+  test(`herkennen: Claude vraagt om het venster, de gebruiker vult in (${wat})`, async ($, on) => {
+    const { s, mens, tool } = await opzet($, on)
+    s.herken = wachtend()
+    await mens()
+    s.keuzes = [keuze]
+    const uit = await tool('lobby', { doe: 'computer_herkennen' })
+    expect(uit).toBe(uitkomst)
+    expect(s.gevraagd).toEqual([venster()])
+    expect(kozen(s)).toEqual([{ tool: 'herkennen', doe: 'kies', id: 'abc', ...gestuurd }])
+  })
+}
+
+test('herkennen: wat geen drie cijfers is, gaat niet naar de hub en niet naar Claude, en hooguit drie keer', async ($, on) => {
+  const { s, mens, tool } = await opzet($, on)
+  s.herken = wachtend()
+  await mens()
+  s.keuzes = ['48', 'geheim 4820', '048', '482']
+  const uit = await tool('lobby', { doe: 'computer_herkennen' })
+  const weer = `Dat was geen getal van drie cijfers. ${BASIS}`
+  expect(s.gevraagd).toEqual([venster(), venster(weer), venster(weer)])
+  expect(kozen(s)).toEqual([])
+  expect(JSON.stringify([uit, s.context, s.beurten, s.logs, s.toasts])).not.toMatch(/geheim|4820|048/)
+})
+
+test('herkennen: een fout getal geeft het venster nog een keer, en wat er getypt is komt niet bij Claude', async ($, on) => {
+  const { s, mens, tool } = await opzet($, on)
+  s.herken = wachtend()
+  await mens()
+  s.keuzes = ['713', '482']
+  const uit = await tool('lobby', { doe: 'computer_herkennen' })
+  expect(uit).toBe('Gelukt.')
+  expect(s.gevraagd).toEqual([venster(), venster(`Dat getal klopte niet. Je hebt nog één poging. ${BASIS}`)])
+  expect(kozen(s).map((v: any) => v.getal)).toEqual([713, 482])
+  expect(JSON.stringify([uit, s.context, s.beurten, s.logs, s.toasts])).not.toMatch(/713|482/)
+})
+
+for (const [wat, keuzes] of [['nu niet', ['Nu niet']], ['wegklikken', [] as string[]]] as const) {
+  test(`herkennen: ${wat} geeft geen antwoord aan de hub`, async ($, on) => {
+    const { s, mens, tool } = await opzet($, on)
+    s.herken = wachtend()
+    await mens()
+    s.keuzes = [...keuzes]
+    await tool('lobby', { doe: 'computer_herkennen' })
+    expect(s.gevraagd).toEqual([venster()])
+    expect(kozen(s)).toEqual([])
+  })
+}
+
+test('herkennen: /lobby begint met het venster als de hub zegt dat er een computer wacht', async ($, on) => {
+  const { s, typ } = await opzet($, on)
+  s.herken = wachtend()
+  s.menu = { wie: 'ben', host: false, herken: true, lobbys: [] } as any
+  s.keuzes = ['482']
+  const uit: any = await typ()
+  expect(uit.text).toBe('Gelukt.')
+  expect(s.gevraagd).toEqual([venster()])
 })

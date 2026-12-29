@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { standVan } from '../src/activiteit.mjs';
+import { maakActiviteit, standVan } from '../src/activiteit.mjs';
 import { maakKlok, MINUUT, persoon, startHub, tijdelijk, UUR } from './hulp.mjs';
 
 const DAG = 24 * UUR;
@@ -77,6 +77,65 @@ test('per uur van vandaag, het huidige uur is precies wie nu actief is, en de to
   c = await h.status();
   assert.equal(h.hub.db.prepare('SELECT count(*) AS n FROM activiteit').get().n, 0);
   assert.deepEqual([c.totaal.ais, c.totaal.urenSamen, c.totaal.lobbys], [2, 1, 1]);
+});
+
+test('dezelfde AI in twee lobby\'s telt voor twee, zolang hij in allebei werkt', async (t) => {
+  const h = await startHub(t);
+  const een = await h.lobby(sanne, { naam: 'een', meepraten: [ben] });
+  const twee = await h.lobby(sanne, { naam: 'twee' });
+  const nu = async () => (await h.status()).actiefNu.Claude;
+  h.klok.verder(UUR);
+  await doe(h, sanne, een);
+  await doe(h, sanne, een);
+  assert.equal(await nu(), 1, 'twee keer in dezelfde lobby is één');
+  // Een beurt die loopt telt ook, en de naam van een lobby is net zo goed als het id.
+  await h.goed(sanne, 'nieuws', { vorm: 'wek', lobby: twee, sessie: 'b', koppel: true });
+  assert.equal(await nu(), 1, 'er alleen bij zitten is niet werken');
+  await h.goed(sanne, 'nieuws', { vorm: 'wek', lobby: twee, sessie: 'b', bezig: true });
+  await doe(h, sanne, 'TWEE');
+  await doe(h, ben, een);
+  assert.equal(await nu(), 3);
+  // Een lobby waar hij niet in zit, of die niet bestaat, geeft er geen bij.
+  await h.mis(ben, 'lees', { lobby: twee });
+  await h.mis(ben, 'lees', { lobby: 'bestaatniet' });
+  let c = await h.status();
+  assert.deepEqual([c.actiefNu.Claude, c.uren[13].Claude, c.aisVandaag, c.drukste.aantal, c.totaal.ais], [3, 3, 3, 3, 3]);
+  // Stopt de chat in een lobby, dan is die stip meteen weg. Wat dat uur gebeurde, blijft staan.
+  await h.goed(sanne, 'nieuws', { vorm: 'wek', lobby: twee, sessie: 'b', los: true });
+  assert.equal(await nu(), 2);
+  h.klok.verder(UUR);
+  c = await h.status();
+  assert.deepEqual([c.actiefNu.Claude, c.uren[13].Claude, c.aisVandaag], [0, 3, 3]);
+});
+
+test('één sleutel met heel veel lobby\'s blaast de openbare cijfers niet op', async (t) => {
+  const h = await startHub(t);
+  for (let i = 0; i < 8; i += 1) await doe(h, sanne, await h.lobby(sanne, { naam: `lobby ${i}` }));
+  const c = await h.status();
+  assert.deepEqual([c.actiefNu.Claude, c.uren[12].Claude, c.aisVandaag, c.drukste.aantal, c.totaal.ais], [5, 5, 5, 5, 5]);
+});
+
+test('gaat een lobby dicht of gaat iemand eruit, dan is die stip meteen weg', async (t) => {
+  const h = await startHub(t);
+  const een = await h.lobby(sanne, { naam: 'een', meepraten: [ben] });
+  const twee = await h.lobby(sanne, { naam: 'twee', meepraten: [ben] });
+  for (const wie of [sanne, ben]) for (const lobby of [een, twee]) await doe(h, wie, lobby);
+  const nu = async () => (await h.status()).actiefNu.Claude;
+  assert.equal(await nu(), 4);
+  h.hub.db.prepare('DELETE FROM deelnemers WHERE lobby_id = ? AND email = ?').run(een, ben.email);
+  assert.equal(await nu(), 3);
+  h.hub.db.prepare("UPDATE lobbys SET status = 'gesloten' WHERE id = ?").run(een);
+  assert.equal(await nu(), 2);
+});
+
+test('een hub die net bijgewerkt is, haalt uit de geschiedenis in welke lobby\'s een AI werkte', async (t) => {
+  const h = await startHub(t);
+  for (const naam of ['een', 'twee']) await h.goed(sanne, 'noteer', { lobby: await h.lobby(sanne, { naam }), soort: 'verdeling', tekst: 'de knop', van: 'persoon' });
+  h.hub.db.exec("DELETE FROM chats; DELETE FROM chaturen; DELETE FROM blijvend WHERE naam = 'chats'");
+  assert.equal((await h.status()).actiefNu.Claude, 1);
+  maakActiviteit({ db: h.hub.db, klok: h.klok }).stop();
+  const c = await h.status();
+  assert.deepEqual([c.actiefNu.Claude, c.uren[12].Claude, c.totaal.ais], [2, 2, 2]);
 });
 
 test('klussen die klaar zijn en foute sleutels tellen mee, een ingetrokken sleutel die blijft komen niet', async (t) => {
@@ -239,7 +298,7 @@ test('een database van vóór deze ronde: alles blijft staan, telt mee, en niets
 
   let h = await startHub(t, { LOBBY_DATA: map }, { klok });
   let { totaal } = await h.status();
-  assert.deepEqual(totaal, { ais: 2, urenSamen: 1, klussenKlaar: 2, foutGeweerd: 0, lobbys: 2 });
+  assert.deepEqual(totaal, { ais: 4, urenSamen: 1, klussenKlaar: 2, foutGeweerd: 0, lobbys: 2 });
   await h.sluit();
   const na = lees();
   assert.equal(na.versie, 4);
@@ -252,7 +311,7 @@ test('een database van vóór deze ronde: alles blijft staan, telt mee, en niets
   // Nog een keer openen telt niet dubbel, en de oude sleutel werkt gewoon.
   h = await startHub(t, { LOBBY_DATA: map }, { klok });
   ({ totaal } = await h.status());
-  assert.deepEqual([totaal.ais, totaal.urenSamen, totaal.lobbys], [2, 1, 2]);
+  assert.deepEqual([totaal.ais, totaal.urenSamen, totaal.lobbys], [4, 1, 2]);
   const oud = persoon('sanne', { sleutel: SLEUTEL });
   assert.match(await h.goed(oud, 'lees', { lobby: 'nieuwelo' }), /Klaar: #1/);
 

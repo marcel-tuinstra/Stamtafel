@@ -1,6 +1,7 @@
 // Het beheerscherm van de host: eerst het slot met twee sleutels, daarna wie er in de lobby zit en wat je kunt doen.
 // De pagina zelf is voor iedereen gelijk en er staat niets in. Alles komt na het slot van /beheer/stand.
 import { maakScherm } from './pagina.mjs';
+import { beheerRekenaar } from './web/beheer.mjs';
 import { rekenaar } from './web/stand.mjs';
 
 const svg = (klas, dikte, paden) => `<svg class="${klas}" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${dikte}" stroke-linecap="round" stroke-linejoin="round">${paden}</svg>`;
@@ -34,44 +35,65 @@ const STIJL = `
 .meld{min-height:92px;border-radius:20px;padding:16px 24px;display:flex;align-items:center;justify-content:space-between;gap:12px 24px;flex-wrap:wrap;background:#FFFFFF}
 .meld.rood,.meld.mis{background:#B3261E;color:#FFFFFF}
 .meld.groen{background:#0B6B57;color:#FFFFFF}
-.meld.donker{background:#17181A;color:#FFFFFF}
+.meld.rand{box-shadow:inset 0 0 0 2px #17181A}
 .meldtekst{flex:1 1 420px;min-width:0;overflow-wrap:anywhere}
 .meldtekst h2{margin:0;font-size:19px;line-height:1.3;font-weight:750}
 .meldtekst p{margin:3px 0 0;font-size:16px;line-height:1.45}
 .meldknop{display:flex;gap:10px;flex-wrap:wrap}
+.meldknop:empty{display:none}
 .knop.lijn{background:transparent;border-color:#FFFFFF;color:#FFFFFF}
 .knop.lijn:hover{filter:none;background:rgba(255,255,255,.14);color:#FFFFFF}
 .knop.wit{border-color:#FFFFFF}
 .meld.rood .knop.wit,.meld.mis .knop.wit{color:#B3261E}
+.meld.rand .knop.wit{border-color:#17181A}
+.meld.rand .knop.lijn{border-color:#8D949C;color:#17181A}
+.meld.rand .knop.lijn:hover{background:#F1F3F5;color:#17181A}
 .knop.rood{border-color:#B3261E;color:#B3261E}
 .knop.rood:hover{color:#B3261E}
 .knop.roodvol{border-color:#B3261E;background:#B3261E;color:#FFFFFF}
 .knop.roodvol:hover{filter:none;background-image:linear-gradient(#FFFFFF2E,#FFFFFF2E);color:#FFFFFF}
+.knop[aria-busy=true]{position:relative;color:transparent!important;cursor:progress}
+.knop[aria-busy=true]::after{content:'';position:absolute;inset:0;width:18px;height:18px;margin:auto;border:3px solid #8D949C;border-top-color:#17181A;border-radius:50%}
 .g{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(0,1fr);gap:18px;align-items:start}
 .lijst{overflow:hidden}
 .lijstkop{padding:18px 24px 14px;display:flex;justify-content:space-between;align-items:baseline;gap:6px 16px;flex-wrap:wrap;font-size:16px;color:#4A4E55}
 .lijstkop h1{margin:0;min-width:0;font-size:25px;line-height:1.3;font-weight:780;letter-spacing:-.02em;color:#17181A;overflow-wrap:anywhere}
 .lijst ul{list-style:none;margin:0;padding:0}
-.mens{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr) 100px 128px;gap:6px 16px;align-items:center;min-height:72px;padding:10px 24px;border-top:1px solid #E1E4E8;font-size:16px;line-height:1.35}
+.mens{display:grid;grid-template-columns:150px minmax(0,1fr) 112px;gap:4px 16px;align-items:center;align-content:center;min-height:72px;padding:12px 24px;border-top:1px solid #E1E4E8;font-size:16px;line-height:1.35}
+.mens.zelf{grid-template-columns:150px minmax(0,1fr);align-items:start}
 .mens.vreemd{background:#FCEDEB}
 .wie{min-width:0;overflow-wrap:anywhere}
 .wie b{font-size:17px}
+.wie small{font-size:15px;color:#4A4E55}
+.zelf .wie{padding-top:8px}
 .sub{font-size:15px;color:#4A4E55}
 .sub.nadruk{color:#17181A;font-weight:700}
-.ais{display:flex;flex-direction:column;gap:2px;min-width:0}
-.ai{display:flex;align-items:center;gap:8px}
-.ai small{font-size:15px;color:#4A4E55}
-.eruit .ais,.eruit .mag{opacity:.55}
-.dot{flex:none;width:12px;height:12px;border-radius:50%;border:3px solid #3B6FD6;background:#3B6FD6}
-.dot.claude{border-color:#E2703A;background:#E2703A}
-.dot.chatgpt{border-color:#0B6B57;background:#0B6B57}
-.dot.wacht{background:#FFFFFF}
-.dot.weg{border-color:#8D949C;background:#8D949C}
+.pcs{min-width:0;display:grid;grid-template-columns:fit-content(45%) minmax(0,1fr);align-items:center}
+.pc{display:contents}
+.pc>span:first-child{min-width:86px;color:#4A4E55;overflow-wrap:anywhere}
+.ais{display:flex;flex-wrap:wrap;gap:0 4px;min-width:0}
+.mens:not(.zelf)>.ais{margin-left:-10px}
+.ais>.sub{padding:0 10px}
+.ai{position:relative;display:inline-flex;align-items:center;gap:7px;min-height:38px;border:0;border-radius:10px;background:transparent;padding:0 10px;color:#4A4E55}
+@media(hover:hover){.ai:hover{background:#F1F3F5;color:#17181A}}
+.ai[aria-pressed=true]{background:#F1F3F5;color:#17181A}
+.ai[aria-pressed=true] .woord{text-decoration:underline 2px;text-underline-offset:4px}
+.ai:active{background:#E1E4E8}
+.ai.aan{font-weight:700;color:#17181A}
+.ai:not(.aan){margin-right:19px}
+.woord{display:inline-flex;flex-direction:column;align-items:center}
+.woord::before,.woord::after{content:attr(data-t);height:0;overflow:hidden;visibility:hidden;font-weight:400}
+.woord::after{font-weight:700}
+.dot{flex:none;width:12px;height:12px;border-radius:50%;background:#3B6FD6}
+.dot.claude{background:#E2703A}
+.dot.chatgpt{background:#0B6B57}
 .doe .knop{width:100%;padding:0 6px;white-space:nowrap}
 .linkveld{grid-column:1/-1;display:flex;flex-direction:column;gap:6px;width:100%;font-size:15px;line-height:1.4}
 .linkveld input{font-size:15px}
-.legenda{margin:0;border-top:1px solid #E1E4E8;padding:12px 24px 16px;font-size:15px;line-height:1.5;color:#4A4E55}
-.legenda b{color:#17181A}
+.legenda{margin:0;border-top:1px solid #E1E4E8;padding:4px 24px;min-height:52px;display:grid;align-items:center;font-size:15px;line-height:1.35;color:#4A4E55}
+.legenda>*{grid-area:1/1;min-width:0;overflow-wrap:anywhere}
+.maat{display:grid;visibility:hidden}
+.maat>*{grid-area:1/1;min-width:0}
 .zij{display:flex;flex-direction:column;gap:18px;min-width:0}
 .kaartje{padding:20px 24px;display:flex;flex-direction:column;gap:12px}
 .kaartje h2{margin:0;font-size:20px;line-height:1.3;font-weight:780}
@@ -101,8 +123,28 @@ dialog::backdrop{background:rgba(5,16,19,.62)}
 .nieuwelink{display:grid;grid-template-columns:minmax(0,1fr) 140px;gap:6px 12px;align-items:center;border-top:1px solid #E1E4E8;padding:9px 0;font-size:17px;overflow-wrap:anywhere}
 .nieuwelink b{display:block}
 .nieuwelink .grijs{font-size:15px}
-@media(prefers-reduced-motion:no-preference){dialog[open]{animation:op .24s cubic-bezier(.2,.8,.2,1)}@keyframes op{from{transform:translateY(14px);opacity:0}}}
-@media(max-width:900px){.g{grid-template-columns:minmax(0,1fr)}.meld{min-height:166px}.mens{min-height:86px}}
+@media(prefers-reduced-motion:no-preference){dialog[open]{animation:op .24s cubic-bezier(.2,.8,.2,1)}@keyframes op{from{transform:translateY(14px);opacity:0}}.knop[aria-busy=true]::after{animation:draai .8s linear infinite}@keyframes draai{to{transform:rotate(1turn)}}}
+@media(forced-colors:active){
+.ai .dot{forced-color-adjust:none;background:CanvasText}
+.knop[aria-busy=true]{forced-color-adjust:none;background:ButtonFace;border-color:ButtonText}
+.knop[aria-busy=true]::after{border-color:ButtonText;border-top-color:transparent}
+}
+@media(max-width:900px){.g{grid-template-columns:minmax(0,1fr)}.meld{min-height:166px}.meld:has(.meldknop:empty){min-height:92px}}
+@media(max-width:700px){
+.lijstkop,.legenda{padding-left:18px;padding-right:18px}
+.legenda{min-height:60px}
+.mens{grid-template-columns:minmax(0,1fr) 112px;column-gap:12px;padding:12px 18px}
+.mens.zelf{grid-template-columns:minmax(0,1fr)}
+.zelf .wie{padding-top:0}
+.mens>.wie,.mens>.ais,.mens>.pcs{grid-column:1}
+.doe{grid-column:2;grid-row:1/3}
+.pcs{align-items:start}
+.pc>span:first-child{min-width:72px;padding-top:11px}
+.ai{min-height:44px;padding:0 7px}
+.pc .ais{gap:0}
+.mens:not(.zelf)>.ais{margin-left:-7px}
+.ais>.sub{padding:0 7px}
+}
 @media(max-width:560px){
 .slot,dialog{padding:22px 18px}
 .sessiekop{width:100%;font-size:15px}
@@ -110,19 +152,15 @@ dialog::backdrop{background:rgba(5,16,19,.62)}
 .sleutelrij{gap:0}.sleutelrij .ring{display:none}
 .toon{position:absolute;right:0;top:-6px}.toon .knop{width:88px;min-height:44px}
 #hostsleutel-u{padding-right:96px}
-.lijstkop,.legenda{padding-left:18px;padding-right:18px}
+.lijstkop{flex-direction:column}
 .kaartje{padding-left:18px;padding-right:18px}
 .meld{min-height:268px;padding:18px;flex-direction:column;align-items:stretch;flex-wrap:nowrap}
+.meld.rood,.meld.mis,.meld.rand{min-height:0}
 .meldtekst{flex:1 1 auto}
 .meldknop{flex-direction:column}.meldknop .knop{width:100%;min-height:48px}
-.mens{grid-template-columns:minmax(0,1fr) 112px;gap:3px 12px;padding:12px 18px;min-height:118px;align-content:center}
-.wie,.ais,.mag{grid-column:1}
-.ais{flex-direction:row;flex-wrap:wrap;gap:2px 12px;font-size:15px}.ai{gap:6px;min-width:0}
-.doe{grid-column:2;grid-row:1/4;align-self:center}
 .dlgvak{min-height:506px}
 }
-@media(max-width:350px){.meld{min-height:296px}.mens{min-height:140px}.toon .knop{width:76px}}
-@media(max-width:900px){.meld.wit{min-height:92px}}
+@media(max-width:350px){.meld{min-height:296px}.toon .knop{width:76px}}
 `;
 
 const veld = ({ id, naam, label, uitleg, extra, knop = '' }) => `<div class="sleutelrij"><div><span id="ring-${naam}" class="ring nog" aria-hidden="true">${RING}</span></div>
@@ -145,13 +183,13 @@ ${veld({
 <section id="meld" class="meld" data-regio><div id="meld-tekst" class="meldtekst" role="status"></div><div id="meld-knoppen" class="meldknop"></div></section>
 <div class="g">
 <section class="kaart lijst" data-regio><div class="lijstkop"><h1 id="naam"></h1><span id="lobbystand"></span></div><ul id="mensen" role="list"></ul>
-<p class="legenda"><b>Actief:</b> deed iets in het laatste kwartier. <b>Wacht:</b> de chat staat open. <b>Weg:</b> de chat is dicht.</p></section>
+<p class="legenda"><span id="uitleg" role="status"></span><span id="maat" class="maat"></span></p></section>
 <div class="zij">
-${kaartje('k-nieuw', 'Nieuwe sessie')}
 ${kaartje('k-uit', 'Uitnodigen')}
+${kaartje('k-nieuw', 'Nieuwe sessie')}
 ${kaartje('k-dicht', 'Lobby sluiten')}
 </div></div></div>
-<dialog id="dlg" aria-labelledby="dlg-kop" aria-describedby="dlg-uitleg"><div class="dlgvak"><h2 id="dlg-kop" tabindex="-1"></h2><div id="dlg-in" class="dlgin"></div><p id="dlg-zeg" class="sr" role="status"></p></div></dialog>
+<dialog id="dlg" aria-labelledby="dlg-kop" aria-describedby="dlg-uitleg dlg-meer"><div class="dlgvak"><h2 id="dlg-kop" tabindex="-1"></h2><div id="dlg-in" class="dlgin"></div><p id="dlg-zeg" class="sr" role="status"></p></div></dialog>
 <p id="zeg" class="sr" role="status"></p>
 <template id="vinkje">${VINK}</template>
 <noscript><p class="slot">Voor beheer heb je JavaScript nodig.</p></noscript>`;
@@ -160,7 +198,8 @@ const RECHTS = '<span id="kopr" class="sessiekop" hidden><span id="kopt"></span>
 
 // Gaat als tekst de pagina in, dus gebruikt niets van buiten behalve wat hij meekrijgt.
 // Namen komen van anderen: die gaan altijd als tekst in de pagina, nooit als HTML.
-function scherm(kopieer, S) {
+function scherm(kopieer, S, beheerRekenaar) {
+  const L = beheerRekenaar(S.tijd);
   // De sleutels achter het hekje meteen uit de adresbalk en de geschiedenis.
   const hekje = location.hash;
   const zonderHekje = () => history.replaceState(null, '', location.pathname + location.search);
@@ -175,6 +214,7 @@ function scherm(kopieer, S) {
   const STAPPEN = ['Iedereen is eruit', 'Oude links en de sleutels van dit scherm werken niet meer', 'Jij en je eigen AI\'s doen gewoon mee', 'Afspraken, vragen en besluiten zijn mee'];
   const GEEN_VERBINDING = 'Geen verbinding met de hub. Probeer het zo nog eens.';
   const NOG_OPEN = 'Beheer is nog open. Er is geen verbinding met de hub.';
+  const LEGENDA = 'Een stip betekent: werkt nu. Tik op een AI voor meer.';
 
   const $ = (id) => document.getElementById(id);
   const [slot, binnen, kopr, lobby, sleutel, toon, openknop, dlg, dlgKop, dlgIn] = ['slot', 'binnen', 'kopr', 'lobbysleutel', 'hostsleutel', 'toon', 'openknop', 'dlg', 'dlg-kop', 'dlg-in'].map($);
@@ -183,6 +223,8 @@ function scherm(kopieer, S) {
   let stand = null;
   let volgnr = 0;
   let bezig = false;
+  // De knop (data-f) die op de hub wacht. Die blijft dat tonen, ook als er intussen opnieuw getekend wordt.
+  let draait = '';
   let gezienOp = 0;
   let verbroken = false;
   let fout = '';
@@ -194,29 +236,64 @@ function scherm(kopieer, S) {
   let afgerond = false;
   const gekopieerd = new Set();
   const mislukt = new Set();
-  const vorige = new Map();
+  // De AI waar je op tikte.
+  let gekozen = '';
 
-  const h = (tag, { klas, f, label, klik, ...rest } = {}, ...kinderen) => {
+  // f: zo vinden we de knop met de focus terug. k: zo herkennen we een stuk bij het verversen.
+  const h = (tag, { klas, f, k, t, label, klik, ...rest } = {}, ...kinderen) => {
     const e = document.createElement(tag);
     if (tag === 'button') e.type = 'button';
     if (klas) e.className = klas;
     if (f) e.dataset.f = f;
+    if (k) e.dataset.k = k;
+    if (t) e.dataset.t = t;
     if (label) e.setAttribute('aria-label', label);
-    if (klik) e.addEventListener('click', klik);
+    if (klik) e.onclick = klik;
     Object.assign(e, rest);
     e.append(...kinderen.filter(Boolean));
     return e;
   };
-  const knop = (tekst, klik, { soort = '', ...rest } = {}) => h('button', { klas: `knop ${soort}`, klik, ...rest }, tekst);
+  // detail > 1 is de tweede klik van een dubbelklik: op die plek kan dan al Zet terug staan.
+  const knop = (tekst, klik, { soort = '', ...rest } = {}) => h('button', {
+    klas: `knop ${soort}`, klik: (e) => e.detail > 1 || klik(e.currentTarget), ...(draait && rest.f === draait && { ariaBusy: 'true' }), ...rest,
+  }, tekst);
 
-  // Alleen opnieuw tekenen wat echt veranderde, en de focus blijft waar hij was.
-  function zet(el, kenmerk, maak) {
-    if (vorige.get(el) === kenmerk) return;
-    vorige.set(el, kenmerk);
-    const f = el.contains(document.activeElement) ? document.activeElement.dataset.f : null;
-    el.replaceChildren(...maak().filter(Boolean));
-    if (f) el.querySelector(`[data-f="${CSS.escape(f)}"]`)?.focus({ preventScroll: true });
+  // Alleen veranderen wat anders is: dan houdt iemand met een schermlezer zijn plek.
+  const herken = (n) => `${n.nodeName} ${n.dataset?.k ?? n.dataset?.f ?? ''}`;
+
+  function werkBij(oud, nieuw) {
+    if (oud.nodeType === 3) {
+      if (oud.data !== nieuw.data) oud.data = nieuw.data;
+      return;
+    }
+    for (const naam of oud.getAttributeNames()) if (!nieuw.hasAttribute(naam)) oud.removeAttribute(naam);
+    for (const naam of nieuw.getAttributeNames()) if (oud.getAttribute(naam) !== nieuw.getAttribute(naam)) oud.setAttribute(naam, nieuw.getAttribute(naam));
+    oud.onclick = nieuw.onclick;
+    zet(oud, [...nieuw.childNodes]);
   }
+
+  function zet(ouder, kinderen) {
+    const nieuwe = kinderen.filter(Boolean);
+    const nodig = new Map();
+    for (const n of nieuwe) nodig.set(herken(n), (nodig.get(herken(n)) ?? 0) + 1);
+    // Eerst weg wat niet blijft, zodat wat wel blijft niet hoeft te verschuiven.
+    for (const n of [...ouder.childNodes]) {
+      const over = nodig.get(herken(n)) ?? 0;
+      if (over) nodig.set(herken(n), over - 1);
+      else n.remove();
+    }
+    nieuwe.forEach((nieuw, i) => {
+      const hier = ouder.childNodes[i] ?? null;
+      const oud = [...ouder.childNodes].slice(i).find((n) => herken(n) === herken(nieuw));
+      if (!oud) ouder.insertBefore(nieuw, hier);
+      else {
+        if (oud !== hier) ouder.insertBefore(oud, hier);
+        werkBij(oud, nieuw);
+      }
+    });
+  }
+
+  const tekst = (el, inhoud) => { if (el.textContent !== inhoud) el.textContent = inhoud; };
 
   function zeg(tekst) {
     const plek = $(dlg.open ? 'dlg-zeg' : 'zeg');
@@ -224,11 +301,14 @@ function scherm(kopieer, S) {
     setTimeout(() => { plek.textContent = tekst; }, 60);
   }
 
-  async function vraag(pad, inhoud = {}) {
+  async function vraag(pad, inhoud = {}, signal) {
     // same-origin: zo stuurt elke browser een echte Origin mee, ook al vraagt de hub om geen referrer.
-    const antwoord = await fetch(pad, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(inhoud), referrerPolicy: 'same-origin' });
+    const antwoord = await fetch(pad, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(inhoud), referrerPolicy: 'same-origin', signal });
     return antwoord.json();
   }
+  // Blijft het antwoord hangen, dan telt dat na 10 seconden als geen verbinding.
+  const vraagStand = () => vraag('/beheer/stand', {}, AbortSignal.timeout(10_000));
+  const vraagDoe = (inhoud) => vraag('/beheer/doe', inhoud, AbortSignal.timeout(20_000));
 
   // ---------- Het slot ----------
 
@@ -251,15 +331,14 @@ function scherm(kopieer, S) {
   function opSlot(intro) {
     stand = null;
     volgnr += 1;
-    fout = ''; weg = null; bekend = ''; sluitvraag = false; verbroken = false; loopt = false;
+    fout = ''; weg = null; bekend = ''; sluitvraag = false; verbroken = false; loopt = false; gekozen = '';
     gekopieerd.clear();
     mislukt.clear();
     if (dlg.open) dlg.close();
     // Niets van de lobby blijft op de pagina staan.
-    for (const el of vorige.keys()) el.replaceChildren();
-    vorige.clear();
+    for (const id of ['meld-tekst', 'meld-knoppen', 'mensen', 'maat', 'k-uit', 'k-nieuw', 'k-dicht']) $(id).replaceChildren();
     dlgIn.replaceChildren();
-    for (const id of ['naam', 'lobbystand', 'kopt', 'zeg']) $(id).textContent = '';
+    for (const id of ['naam', 'lobbystand', 'uitleg', 'kopt', 'zeg']) $(id).textContent = '';
     kopr.hidden = true;
     binnen.hidden = true;
     slot.hidden = false;
@@ -337,33 +416,20 @@ function scherm(kopieer, S) {
 
   // ---------- Binnen ----------
 
-  const dagVan = (ms) => new Date(ms).setHours(0, 0, 0, 0);
-  function datum(ms) {
-    const dagen = Math.round((dagVan(Date.now()) - dagVan(ms)) / DAG);
-    return dagen === 0 ? 'vandaag' : dagen === 1 ? 'gisteren' : new Date(ms).toLocaleDateString('nl-NL', { day: 'numeric', month: 'long' });
-  }
-  const sinds = (ms) => (dagVan(ms) === dagVan(Date.now()) ? S.tijd(ms) : datum(ms));
-  const mag = (m) => (m.host ? 'mag alles' : m.rol === 'meekijken' ? 'kijkt mee' : 'praat mee');
-  // Meer computers onder hetzelfde adres: het adres maar één keer, met de computers erachter.
-  function namenVan(m) {
-    const voor = `${m.wie} (`;
-    const namen = [...new Set(m.ais.map((a) => a.naam))];
-    const computers = namen.filter((n) => n.startsWith(voor)).map((n) => n.slice(voor.length, -1));
-    const rest = namen.filter((n) => !n.startsWith(voor) && !(computers.length && n === m.wie));
-    return [...(computers.length ? [`${voor}${computers.join(', ')})`] : []), ...rest].join(', ');
-  }
-  const zitErin = (m) => !m.host && (m.plek === 'binnen' || m.plek === 'uitgenodigd');
+  const kijktMee = (m) => (m.rol === 'meekijken' ? 'kijkt mee' : '');
 
   // Eén handeling tegelijk. Daarna klopt de stand weer, en de focus blijft bij wat je deed.
-  async function doe(inhoud, daarna) {
+  async function doe(inhoud, daarna, knopje) {
     if (bezig) return;
     bezig = true;
     volgnr += 1;
-    const regio = document.activeElement?.closest('[data-regio]');
-    weg = null;
-    bekend = '';
+    const f = knopje?.dataset.f;
+    const regio = knopje?.closest('[data-regio]');
+    draait = f ?? '';
+    knopje?.setAttribute('aria-busy', 'true');
     try {
-      const uit = await vraag('/beheer/doe', inhoud);
+      // De vorige melding pas weg als de hub antwoordt: anders verdwijnt de knop die nog bezig is.
+      const uit = await vraagDoe(inhoud).finally(() => { weg = null; bekend = ''; });
       if (uit.reden === 'slot') { naarSlot(uit.tekst); return; }
       if (!stand) return;
       fout = uit.ok ? '' : uit.tekst;
@@ -373,9 +439,13 @@ function scherm(kopieer, S) {
       fout = GEEN_VERBINDING;
     } finally {
       bezig = false;
+      draait = '';
     }
-    teken();
-    if (document.activeElement === document.body) (regio?.querySelector('[data-f]') ?? $('meld-kop'))?.focus({ preventScroll: true });
+    // Is de knop weg door wat je zelf deed, dan naar de knop op dezelfde regel of kaart.
+    const zelfde = () => (f?.startsWith('mens:') ? binnen.querySelector(`[data-f^="${CSS.escape(`mens:${inhoud.wie}:`)}"]`) : regio?.querySelector('[data-f]'));
+    teken(zelfde);
+    // Niet elke browser geeft een knop de focus bij een klik.
+    if (document.activeElement === document.body) (zelfde() ?? $('meld-kop'))?.focus({ preventScroll: true });
   }
 
   async function kopie(link, voor) {
@@ -392,126 +462,98 @@ function scherm(kopieer, S) {
   function linkveld(link) {
     const invoer = h('input', { type: 'text', value: link, readOnly: true, f: `veld:${link}` });
     invoer.addEventListener('focus', () => invoer.select());
-    return h('label', { klas: 'linkveld' }, 'Kopiëren lukt niet. Selecteer de link en kopieer hem zelf.', invoer);
+    return h('label', { klas: 'linkveld', k: link }, 'Kopiëren lukt niet. Selecteer de link en kopieer hem zelf.', invoer);
   }
 
   const kopieTekst = (link, al) => (mislukt.has(link) ? 'Lukt niet' : al ? 'Gekopieerd' : 'Kopieer link');
 
-  function personen(open) {
-    return stand.mensen.map((m) => {
-      const wie = m.verdacht ? namenVan(m) || m.naam : m.naam;
-      const [sub, nadruk] = m.host ? [`jij, host${namenVan(m) && `: ${namenVan(m)}`}`]
-        : m.plek === 'eruit' ? ['eruit, leest niets meer', true]
-          : m.plek === 'wacht op terug' ? ['link nog niet gebruikt']
-            : m.terugOp ? [`terug om ${S.tijd(m.terugOp)}`, true]
-              : m.plek === 'uitgenodigd' ? ['uitgenodigd, nog niet binnen']
-                : [namenVan(m) || 'nog geen AI'];
-      const ais = m.ais.map((a) => {
-        const hoe = m.plek === 'wacht op terug' ? 'weg' : m.plek === 'binnen' ? a.stand : 'weg';
-        const tekst = m.plek === 'wacht op terug' ? 'nog niet terug'
-          : hoe === 'actief' ? (m.verdacht ? `actief sinds ${sinds(a.sinds)}` : 'actief')
-            : hoe === 'wacht' ? 'wacht'
-              : m.plek === 'binnen' && a.sinds ? `weg sinds ${sinds(a.sinds)}` : 'weg';
-        return { soort: a.soort, hoe, tekst };
-      });
-      const link = m.link ?? '';
-      const actie = !open || m.host ? null
-        : link ? { tekst: kopieTekst(link, gekopieerd.has(link)), vol: !gekopieerd.has(link), label: `Kopieer link voor ${wie}${gekopieerd.has(link) ? ', al gekopieerd' : ''}` }
-          : m.plek === 'eruit' ? { tekst: 'Zet terug', doe: 'zet_terug', label: `Zet terug: ${wie}` }
-            : { tekst: 'Verwijder', doe: 'verwijder', label: `Verwijder ${wie}` };
-      return {
-        wie: m.wie, naam: m.verdacht ? 'Onbekend' : m.naam, sub, nadruk: Boolean(nadruk), ais, mag: mag(m), link, actie, verdacht: m.verdacht,
-        klas: `mens${m.verdacht && m.plek !== 'eruit' ? ' vreemd' : ''}${m.plek === 'eruit' ? ' eruit' : ''}`,
-        kanNiet: link !== '' && mislukt.has(link),
-      };
-    });
-  }
+  const chip = (a) => h('button', {
+    klas: `ai${a.aan ? ' aan' : ''}`, f: `ai:${a.sleutel}`, ariaPressed: String(a.sleutel === gekozen),
+    klik: () => { gekozen = a.sleutel === gekozen ? '' : a.sleutel; teken(); },
+  }, a.aan && h('span', { klas: `dot ${a.soort.toLowerCase()}`, k: 'stip', ariaHidden: 'true' }), h('span', { klas: 'woord', t: a.label }, a.label),
+  !verbroken && h('span', { klas: 'sr' }, a.aan ? ', werkt nu' : ', werkt nu niet'));
 
-  function rij(p) {
-    const klik = () => {
-      if (p.link) {
-        kopie(p.link, p.naam).then(teken);
+  function rij(m, regels, open) {
+    const naam = m.verdacht ? 'Onbekend' : m.naam;
+    const [status, nadruk] = m.host ? []
+      : m.plek === 'eruit' ? ['eruit, leest niets meer', true]
+        : m.plek === 'wacht op terug' ? ['link nog niet gebruikt']
+          : m.terugOp ? [`terug om ${S.tijd(m.terugOp)}`, true]
+            : m.plek === 'uitgenodigd' ? ['uitgenodigd, nog niet binnen']
+              : [];
+    const wie = m.verdacht ? L.namenVan(m) || m.naam : m.naam;
+    const link = m.link ?? '';
+    const actie = !open || m.host ? null
+      : link ? { doe: 'link', tekst: kopieTekst(link, gekopieerd.has(link)), vol: !gekopieerd.has(link), label: `Kopieer link voor ${wie}${gekopieerd.has(link) ? ', al gekopieerd' : ''}` }
+        : m.plek === 'eruit' ? { doe: 'zet_terug', tekst: 'Zet terug', label: `Zet terug: ${wie}` }
+          : { doe: 'verwijder', tekst: 'Verwijder', label: `Verwijder ${wie}` };
+    const klik = (knopje) => {
+      if (link) {
+        kopie(link, naam).then(() => teken());
         return;
       }
-      const wie = stand.mensen.find((m) => m.wie === p.wie);
-      const gezegd = { wie: p.wie, naam: p.verdacht ? namenVan(wie) || p.naam : p.naam, verdacht: p.verdacht };
-      doe({ doe: p.actie.doe, wie: p.wie }, () => {
-        if (p.actie.doe === 'verwijder') weg = gezegd;
-        zeg(`${gezegd.naam} is ${p.actie.doe === 'verwijder' ? 'eruit' : 'terug'}.`);
-      });
+      const gezegd = { wie: m.wie, naam: wie, verdacht: m.verdacht };
+      doe({ doe: actie.doe, wie: m.wie }, () => {
+        if (actie.doe === 'verwijder') {
+          weg = gezegd;
+          // Zegt de bovenste kaart het al, dan niet nog eens. Bij een open waarschuwing zegt die iets anders.
+          const kaartNu = L.melding(stand, { weg });
+          if (kaartNu.klas === 'rand' && kaartNu.id === m.wie) return;
+        }
+        zeg(`${wie} is ${actie.doe === 'verwijder' ? 'eruit' : 'terug'}.`);
+      }, knopje);
     };
-    return h('li', { klas: p.klas },
-      h('div', { klas: 'wie' }, h('b', {}, p.naam), h('div', { klas: `sub${p.nadruk ? ' nadruk' : ''}` }, p.sub)),
-      h('span', { klas: 'ais' }, ...p.ais.map((a) => h('span', { klas: 'ai' },
-        h('span', { klas: `dot ${a.soort.toLowerCase()} ${a.hoe}`, ariaHidden: 'true' }),
-        h('span', {}, `${a.soort} `, h('small', {}, a.tekst))))),
-      h('span', { klas: 'mag' }, p.mag),
-      h('span', { klas: 'doe' }, p.actie && knop(p.actie.tekst, klik, { soort: p.actie.vol ? 'vol' : '', f: `mens:${p.wie}`, label: p.actie.label })),
-      p.kanNiet && linkveld(p.link));
+    const ais = (r, label) => h('span', { klas: 'ais', ...(label && { role: 'group', ariaLabel: label }) }, ...r.ais.map(chip));
+    return h('li', { klas: `mens${m.host ? ' zelf' : ''}${m.verdacht && m.plek !== 'eruit' ? ' vreemd' : ''}`, k: m.wie },
+      h('div', { klas: 'wie' }, h('b', {}, naam), m.host && ' ', m.host && h('small', {}, '(jij)'),
+        m.verdacht && h('div', { klas: 'sub', k: 'naam' }, L.namenVan(m)),
+        status && h('div', { klas: `sub${nadruk ? ' nadruk' : ''}`, k: 'stand' }, status),
+        !m.host && m.plek !== 'eruit' && kijktMee(m) && h('div', { klas: 'sub', k: 'rol' }, kijktMee(m))),
+      m.host ? h('div', { klas: 'pcs' }, ...regels.map((r) => h('div', { klas: 'pc', k: r.naam }, h('span', {}, r.naam), ais(r, r.naam))))
+        : regels.length ? ais(regels[0], wie) : h('span', { klas: 'ais' }, m.plek === 'binnen' && h('span', { klas: 'sub' }, 'nog geen AI')),
+      !m.host && h('span', { klas: 'doe' }, actie && knop(actie.tekst, klik, { soort: actie.vol ? 'vol' : '', f: `mens:${m.wie}:${actie.doe}`, label: actie.label })),
+      link && mislukt.has(link) && linkveld(link));
   }
 
-  // Wat het belangrijkst is om nu te weten. Alleen wat de hub echt weet.
-  function melding() {
-    const s = stand;
-    const open = s.lobby.status === 'open';
-    if (fout) return { klas: 'mis', kop: 'Dat lukte niet', tekst: fout, knoppen: [{ t: 'Oké', soort: 'wit', doe: () => { fout = ''; teken(); $('meld-kop').focus(); } }] };
-    if (open && s.verdacht) {
-      const { wie, ai, foutVandaag } = s.verdacht;
-      return {
-        id: wie, klas: 'rood', kop: `Ken jij ${ai}?`, tekst: `Vandaag is op deze hub ${foutVandaag} keer een foute sleutel geprobeerd. Daarna kwam deze AI binnen.`,
-        knoppen: [
-          { t: 'Ja, die hoort erbij', soort: 'lijn', doe: () => doe({ doe: 'bekend', wie }, () => { bekend = ai; }) },
-          { t: 'Nee, haal eruit', soort: 'wit', doe: () => doe({ doe: 'verwijder', wie }, () => { weg = { wie, naam: ai, verdacht: true }; }) },
-        ],
-      };
-    }
-    if (open && weg && s.mensen.some((m) => m.wie === weg.wie && m.plek === 'eruit')) {
-      const knoppen = [];
-      let tekst = 'Oude uitnodigingslinks werken niet meer.';
-      if (weg.verdacht) {
-        tekst = s.uitnodiging ? 'Let op: de uitnodigingslink werkt nog. Daarmee kan die terugkomen.'
-          : 'De uitnodigingslink werkt niet meer. Weet je niet hoe die binnenkwam? Start dan een nieuwe sessie.';
-        if (s.uitnodiging) knoppen.push({ t: 'Trek de link in', soort: 'lijn', doe: () => { const wie = weg; doe({ doe: 'link_intrek' }, () => { weg = wie; }); } });
-        knoppen.push({ t: 'Nieuwe sessie', soort: 'wit', doe: kies });
-      }
-      return { id: weg.wie, klas: 'donker', kop: `${weg.naam} is eruit.`, tekst, knoppen };
-    }
-    if (bekend) return { klas: 'wit', kop: `${bekend} hoort erbij.`, tekst: 'We vragen het niet meer.', knoppen: [] };
-    if (!open) return { klas: 'donker', kop: 'Deze lobby is dicht.', tekst: 'Lezen kan nog, praten niet. Je kunt hem weer openen.', knoppen: [] };
-    if (s.nieuweSessie) {
-      const wacht = s.mensen.filter((m) => m.plek === 'wacht op terug');
-      const wachten = wacht.length;
-      const terug = s.mensen.filter((m) => !m.host && m.terugOp).length;
-      // Wie eruit staat, kan ook iemand zijn wiens link verliep: dan zeggen we niet dat iedereen terug is.
-      const stuur = wachten === 1 ? `Stuur ${wacht[0].naam} de nieuwe link.` : 'Stuur de anderen hun nieuwe link.';
-      const rest = wachten ? ` ${stuur} ${terug} van ${terug + wachten} terug.`
-        : !s.mensen.some(zitErin) ? ' Alleen jij doet nog mee.'
-          : terug && !s.mensen.some((m) => m.plek === 'eruit') ? ' Iedereen die je vroeg is terug.' : '';
-      return { klas: 'groen', kop: 'De nieuwe sessie loopt.', tekst: `Oude links en de sleutels van dit scherm werken niet meer.${rest}`, knoppen: [] };
-    }
-    if (s.lobby.activiteit === 'bijna dicht') {
-      return { klas: 'donker', kop: 'Deze lobby gaat bijna dicht.', tekst: `Er gebeurde al een tijd niets. Blijft het stil, dan sluit hij ${new Date(s.lobby.sluitOp).toLocaleDateString('nl-NL', { day: 'numeric', month: 'long' })}. Zegt iemand iets, dan blijft hij open.`, knoppen: [] };
-    }
-    return { klas: 'wit', kop: 'Niets bijzonders.', tekst: 'Hieronder zie je wie er meedoet en wat hun AI\'s doen.', knoppen: [] };
+  // De AI's en onderaan de regel over de AI waar je op tikte. De onzichtbare regels houden die even hoog, wat je ook kiest.
+  function lijst(open) {
+    const mensen = stand.mensen.map((m) => [m, L.regels(m, { verbroken, gezienOp })]);
+    zet($('mensen'), mensen.map(([m, regels]) => rij(m, regels, open)));
+    const ais = mensen.flatMap(([, regels]) => regels.flatMap((r) => r.ais));
+    const ai = ais.find((a) => a.sleutel === gekozen);
+    if (!ai) gekozen = '';
+    tekst($('uitleg'), ai ? `${ai.naam}: ${ai.stand}` : LEGENDA);
+    zet($('maat'), [LEGENDA, ...ais.map((a) => `${a.naam}: chat staat open, laatst bezig 28 september om 23:59`)].map((t) => h('span', {}, t)));
   }
 
-  // link: waar de knoppen over gaan. Is dat een andere, dan krijgen ze die ook.
-  function kaart(el, tekst, knoppen, { link, veldLink } = {}) {
-    zet(el, JSON.stringify([tekst, knoppen.map((k) => [k.t, k.soort]), link, veldLink]), () => [
-      h('p', {}, tekst),
-      h('div', { klas: 'knoppen' }, ...knoppen.map((k, i) => knop(k.t, k.doe, { soort: k.soort, f: `${el.id}:${i}` }))),
+  function bovenaan() {
+    const m = L.melding(stand, { verbroken, gezienOp, fout, weg, bekend });
+    const { wie, ai } = stand.verdacht ?? {};
+    const acties = {
+      oke: () => { fout = ''; teken(); $('meld-kop').focus(); },
+      ja: (knopje) => doe({ doe: 'bekend', wie }, () => { bekend = ai; }, knopje),
+      nee: (knopje) => doe({ doe: 'verwijder', wie }, () => { weg = { wie, naam: ai, verdacht: true }; }, knopje),
+      trek: (knopje) => { const was = weg; doe({ doe: 'link_intrek' }, () => { weg = was; }, knopje); },
+      kies,
+    };
+    if ($('meld').className !== `meld ${m.klas}`) $('meld').className = `meld ${m.klas}`;
+    zet($('meld-tekst'), [h('h2', { id: 'meld-kop', tabIndex: -1, f: 'meld-kop' }, m.kop), h('p', {}, m.tekst)]);
+    zet($('meld-knoppen'), m.knoppen.map((k) => knop(k.t, acties[k.doe], { soort: k.soort, f: `meld:${m.id ?? ''}:${k.doe}` })));
+  }
+
+  function kaart(el, inhoud, knoppen, veldLink) {
+    zet(el, [
+      h('p', {}, inhoud),
+      h('div', { klas: 'knoppen' }, ...knoppen.map((k) => knop(k.t, k.doe, { soort: k.soort, f: `${el.id}:${k.f}` }))),
       veldLink && linkveld(veldLink),
     ]);
   }
 
   function kaarten(open) {
-    kaart($('k-nieuw'), open ? 'Zit er iemand in die er niet hoort, of is een link uitgelekt? Je krijgt nieuwe sleutels voor dit scherm en kiest wie weer mee mag. Afspraken en vragen blijven. Een gestolen computer haal je hiermee niet weg: dat doet de eigenaar zelf in de chat, vanaf een andere computer. Dat geldt ook voor jou.'
-      : 'Een nieuwe sessie kan als de lobby open is.', open ? [{ t: 'Nieuwe sessie starten', soort: 'rood', doe: kies }] : []);
-
     const u = stand.uitnodiging;
     if (!open) kaart($('k-uit'), 'De lobby is dicht. Uitnodigen kan weer als je hem opent.', []);
     else if (u) {
-      const tekst = `De link werkt ${S.tot(u.verlooptOp, Date.now())}. Er ${u.gebruikt === 1 ? 'is' : 'zijn'} ${u.gebruikt} van de ${u.max} plekken gebruikt.`;
+      const inhoud = `De link werkt ${S.tot(u.verlooptOp, Date.now())}. Er ${u.gebruikt === 1 ? 'is' : 'zijn'} ${u.gebruikt} van de ${u.max} plekken gebruikt.`;
       const kopieerUit = async () => {
         if (await kopie(u.link)) {
           net = u.link;
@@ -519,53 +561,61 @@ function scherm(kopieer, S) {
         }
         teken();
       };
-      kaart($('k-uit'), tekst, [
-        { t: kopieTekst(u.link, net === u.link), soort: 'vol', doe: kopieerUit },
-        { t: 'Trek in', soort: '', doe: () => doe({ doe: 'link_intrek' }, () => zeg('De link werkt niet meer.')) },
-      ], { link: u.link, veldLink: mislukt.has(u.link) && u.link });
+      kaart($('k-uit'), inhoud, [
+        { f: 'kopieer', t: kopieTekst(u.link, net === u.link), soort: 'vol', doe: kopieerUit },
+        { f: 'trek', t: 'Trek in', soort: '', doe: (knopje) => doe({ doe: 'link_intrek' }, () => zeg('De link werkt niet meer.'), knopje) },
+      ], mislukt.has(u.link) && u.link);
     } else {
-      kaart($('k-uit'), 'Er is geen open link. Niemand nieuw kan erbij.', [{ t: 'Maak een link', soort: 'vol', doe: () => doe({ doe: 'link_maak' }, () => zeg('Er is een nieuwe link.')) }]);
+      kaart($('k-uit'), 'Er is geen open link. Niemand nieuw kan erbij.', [{ f: 'maak', t: 'Maak een link', soort: 'vol', doe: (knopje) => doe({ doe: 'link_maak' }, () => zeg('Er is een nieuwe link.'), knopje) }]);
     }
 
-    const vraagSluiten = (ja) => () => { sluitvraag = ja; teken(); };
-    if (!open) kaart($('k-dicht'), 'Deze lobby is dicht. Lezen kan nog, praten niet.', [{ t: 'Open weer', soort: '', doe: () => doe({ doe: 'heropen' }, () => zeg('De lobby is weer open.')) }]);
+    kaart($('k-nieuw'), open ? 'Hoort iemand er niet in, of is een link uitgelekt? Iedereen gaat eruit en jij kiest wie weer mee mag.'
+      : 'Een nieuwe sessie kan als de lobby open is.', open ? [{ f: 'start', t: 'Nieuwe sessie starten', soort: 'rood', doe: kies }] : []);
+
+    const eerste = () => $('k-dicht').querySelector('button');
+    const zeker = 'Zeker weten? Niemand kan dan nog praten. Je kunt hem later weer openen.';
+    // De focus gaat naar Toch niet: zonder zeg() hoort een schermlezer de vraag niet.
+    const vraagSluiten = (ja) => () => { sluitvraag = ja; teken(eerste); eerste().focus(); if (ja) zeg(zeker); };
+    if (!open) kaart($('k-dicht'), 'Deze lobby is dicht. Lezen kan nog, praten niet.', [{ f: 'open', t: 'Open weer', soort: '', doe: (knopje) => doe({ doe: 'heropen' }, () => zeg('De lobby is weer open.'), knopje) }]);
     else if (sluitvraag) {
-      kaart($('k-dicht'), 'Zeker weten? Niemand kan dan nog praten. Je kunt hem later weer openen.', [
-        { t: 'Toch niet', soort: '', doe: vraagSluiten(false) },
-        { t: 'Ja, sluit', soort: 'roodvol', doe: () => doe({ doe: 'sluit' }, () => { sluitvraag = false; zeg('De lobby is dicht.'); }) },
+      kaart($('k-dicht'), zeker, [
+        { f: 'toch', t: 'Toch niet', soort: '', doe: vraagSluiten(false) },
+        { f: 'ja', t: 'Ja, sluit', soort: 'roodvol', doe: (knopje) => doe({ doe: 'sluit' }, () => { sluitvraag = false; }, knopje) },
       ]);
-    } else kaart($('k-dicht'), 'Na 30 dagen stilte sluit de lobby vanzelf. Je AI vraagt het je een week eerder.', [{ t: 'Sluit nu', soort: '', doe: vraagSluiten(true) }]);
+    } else kaart($('k-dicht'), 'Na 30 dagen stilte sluit de lobby vanzelf. Je AI vraagt het je een week eerder.', [{ f: 'sluit', t: 'Sluit nu', soort: '', doe: vraagSluiten(true) }]);
   }
 
-  function teken() {
+  // anders: waar de focus heen kan als zijn knop weg is.
+  function teken(anders) {
     if (!stand) return;
     const open = stand.lobby.status === 'open';
     if (!open) sluitvraag = false;
-    $('kopt').textContent = verbroken ? `Geen verbinding, stand van ${S.tijd(gezienOp)}` : `Beheer van ${stand.host.naam}, open ${S.tot(stand.tot, Date.now()).replace('tot vandaag', 'tot')}`;
-    $('naam').textContent = stand.lobby.naam;
-    $('lobbystand').textContent = open ? `open sinds ${datum(stand.lobby.openSinds)}` : 'dicht';
-
-    const m = melding();
-    $('meld').className = `meld ${m.klas}`;
-    zet($('meld-tekst'), JSON.stringify([m.kop, m.tekst]), () => [h('h2', { id: 'meld-kop', tabIndex: -1, f: 'meld-kop' }, m.kop), h('p', {}, m.tekst)]);
-    zet($('meld-knoppen'), JSON.stringify([m.id, m.kop, m.knoppen.map((k) => k.t)]), () => m.knoppen.map((k) => knop(k.t, k.doe, { soort: k.soort, f: `meld:${k.t}` })));
-
-    const rijen = personen(open);
-    zet($('mensen'), JSON.stringify(rijen), () => rijen.map(rij));
+    const had = binnen.contains(document.activeElement) ? document.activeElement : null;
+    tekst($('kopt'), verbroken ? `Geen verbinding, stand van ${S.tijd(gezienOp)}` : `Beheer van ${stand.host.naam}, open ${S.tot(stand.tot, Date.now()).replace('tot vandaag', 'tot')}`);
+    tekst($('naam'), stand.lobby.naam);
+    tekst($('lobbystand'), open ? `open sinds ${L.datum(stand.lobby.openSinds)}` : 'dicht');
+    bovenaan();
+    lijst(open);
     kaarten(open);
+    // Is de knop met de focus weg, dan naar de bovenste kaart en niet naar het begin van de pagina.
+    if (had && document.activeElement !== had) {
+      const nieuw = had.isConnected ? had : binnen.querySelector(`[data-f="${CSS.escape(had.dataset.f ?? '')}"]`) ?? anders?.() ?? $('meld-kop');
+      nieuw.focus({ preventScroll: true });
+    }
   }
 
   // ---------- Nieuwe sessie ----------
 
   function kies() {
-    const rest = stand.mensen.filter(zitErin);
+    const rest = stand.mensen.filter(L.zitErin);
     const wachten = stand.mensen.some((m) => m.plek === 'wacht op terug');
     dlgKop.textContent = 'Wie mag weer mee?';
     dlgIn.replaceChildren(...[
       h('p', { id: 'dlg-uitleg' }, 'Iedereen gaat eruit. Wie je aanvinkt, krijgt een eigen link die één keer werkt. Jouw eigen AI\'s gaan vanzelf mee.'),
+      h('p', { id: 'dlg-meer' }, 'Je krijgt nieuwe sleutels voor dit scherm. Afspraken en vragen blijven. Een gestolen computer haal je hiermee niet weg: dat doe je in de chat, vanaf een andere computer.'),
       h('div', {}, ...rest.map((m) => h('label', { klas: 'vink' },
         h('input', { type: 'checkbox', checked: !m.verdacht, value: m.wie }),
-        h('span', {}, h('b', {}, m.verdacht ? 'Onbekend' : m.naam), ' ', h('span', { klas: 'grijs' }, m.verdacht ? namenVan(m) : mag(m)))))),
+        h('span', {}, h('b', {}, m.verdacht ? 'Onbekend' : m.naam), ' ', h('span', { klas: 'grijs' }, m.verdacht ? L.namenVan(m) : kijktMee(m)))))),
       !rest.length && h('p', {}, 'Er zit nu niemand anders in. Alleen jij gaat mee.'),
       wachten && h('p', {}, 'Wie zijn link nog niet gebruikte, moet je daarna opnieuw uitnodigen.'),
       h('div', { klas: 'onderaan' }, knop('Start nieuwe sessie', start, { soort: 'roodvol' }), knop('Toch niet', () => dlg.close())),
@@ -590,7 +640,7 @@ function scherm(kopieer, S) {
     dlgKop.focus();
     zeg('Even wachten.');
     let uit = null;
-    try { uit = await vraag('/beheer/doe', { doe: 'nieuwe_sessie', mee }); } catch {}
+    try { uit = await vraagDoe({ doe: 'nieuwe_sessie', mee }); } catch {}
     bezig = false;
     loopt = false;
     if (uit?.reden === 'slot') { naarSlot(uit.tekst); return; }
@@ -623,7 +673,7 @@ function scherm(kopieer, S) {
         if (!gelukt) rijtje.append(linkveld(l.link));
         teken();
       }, { soort: 'vol', label: `Kopieer link voor ${voor}` });
-      rijtje.append(h('span', {}, h('b', {}, voor), h('span', { klas: 'grijs' }, mag(l))), kopieknop);
+      rijtje.append(h('span', {}, h('b', {}, voor), h('span', { klas: 'grijs' }, kijktMee(l))), kopieknop);
       return rijtje;
     });
     dlgIn.append(...[
@@ -646,9 +696,10 @@ function scherm(kopieer, S) {
 
   async function ververs() {
     if (!stand || bezig || document.hidden) return;
-    const nr = volgnr;
+    // Ook een vorige verversing telt niet meer: die mag een nieuwere stand niet overschrijven.
+    const nr = ++volgnr;
     let uit = null;
-    try { uit = await vraag('/beheer/stand'); } catch {}
+    try { uit = await vraagStand(); } catch {}
     if (nr !== volgnr || !stand) return;
     if (uit?.reden === 'slot') { naarSlot(uit.tekst); return; }
     verbroken = !uit?.ok;
@@ -673,7 +724,7 @@ function scherm(kopieer, S) {
     opSlot(INTRO.gevuld);
     vulUit(hekje);
   } else {
-    vraag('/beheer/stand').then((uit) => {
+    vraagStand().then((uit) => {
       if (uit.ok) naarBinnen(uit.stand);
       else opSlot(uit.reden === 'slot' ? INTRO.leeg : uit.tekst);
     }, () => {
@@ -691,7 +742,7 @@ export function beheerPagina({ merk }) {
     rechts: RECHTS,
     inhoud: INHOUD,
     css: STIJL,
-    script: `var rekenaar = ${rekenaar};\n(${scherm})(kopieer, rekenaar());`,
+    script: `var rekenaar = ${rekenaar};\n(${scherm})(kopieer, rekenaar(), ${beheerRekenaar});`,
     lichten: false,
   });
 }

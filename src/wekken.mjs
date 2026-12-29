@@ -99,6 +99,15 @@ export function hoortBij(ctx, sessie, lobby) {
   toonde(ctx, sessie, lobby, Number.MAX_SAFE_INTEGER);
 }
 
+// In deze chat loopt een beurt: de AI werkt, ook als hij in de lobby niets zegt.
+export function werkt(ctx, sessie, lobby) {
+  ctx.db.prepare(`UPDATE wekplekken SET bezig_op = :nu
+    WHERE email = :email AND lobby_id = :lobby AND computer_id = :computer AND sessie = :sessie`).run({ ...wieIs(ctx, sessie, lobby), nu: ctx.nu });
+}
+
+// Alleen de plugin weet dat er een beurt loopt. Een oudere plugin zegt het niet, maar vraagt tijdens een beurt wel tussendoor om nieuws.
+export const looptBeurt = ({ vorm, gezien, bezig }) => (vorm === 'wek' && bezig === true) || (vorm === 'tussendoor' && gezien === undefined);
+
 // De gebruiker typte zelf iets. Wat zijn AI tot dan las, kan hij gezien hebben.
 export function mensTypte(ctx, sessie, lobby) {
   ctx.db.prepare(`UPDATE wekplekken SET mens_id = max(mens_id, ${gelezenTot}), mens_op = :nu

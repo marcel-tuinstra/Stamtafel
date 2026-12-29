@@ -115,7 +115,7 @@ test('precies één sessie per computer en lobby', async (t) => {
   const { h, lobby, wek, doe } = await opzet(t);
   const niets = async (wie, sessie) => {
     const { laatste, binnen, ...rest } = await wek(wie, sessie);
-    assert.deepEqual(rest, { hoort: false, tot: 0, van: [], werk: false });
+    assert.deepEqual(rest, { hoort: false, tot: 0, van: [], werk: false, telt: true });
   };
   await niets(ben, 'ben-2');
   // Koppelen in een andere sessie neemt het over.

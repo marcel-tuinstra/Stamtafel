@@ -63,6 +63,7 @@ const w = {
   mens: 0, // wanneer de gebruiker voor het laatst typte, op welke computer ook (de klok van de hub)
   elders: 0, // en wanneer deze chat dat merkte (de eigen klok)
   meer: false, // heeft de gebruiker meer computers?
+  telt: false, // kent de hub het veld bezig? Een oudere wijst het af.
   wachtTot: 0,
   gemeld: 0, // wanneer de hub voor het laatst hoorde dat deze chat er nog is
   gestopt: false, // na Esc begint er niets tot de gebruiker weer iets typt
@@ -84,6 +85,7 @@ async function mensIsEr($) {
 // Kwam er iets af, of typte de gebruiker op een van zijn computers? Dan mag het eigen werk weer verder.
 // Voor nieuws van een ander telt alleen typen in deze chat.
 function onthoudStand(stand, nu) {
+  w.telt = stand.telt === true;
   w.meer = (stand.computers ?? 0) > 1;
   if (!w.meer) return;
   if (w.klaar !== null && stand.klaar > w.klaar) w.zonderIets = 0;
@@ -133,7 +135,8 @@ async function kijk($) {
     }),
   };
   if (druk) {
-    await wekNieuws($, kan);
+    // Zo weet de hub dat Claude werkt, ook als die in de lobby niets zegt.
+    w.telt = (await wekNieuws($, { ...kan, ...(w.telt && w.bezig && { bezig: true }) }))?.telt === true;
     return;
   }
   const nieuw = s;
@@ -207,6 +210,7 @@ export function opnieuw() {
   w.wachtTot = 0;
   w.klaar = null;
   w.meer = false;
+  w.telt = false;
 }
 
 export const zonderMens = () => s.zonderMens;

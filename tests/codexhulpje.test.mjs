@@ -2,9 +2,10 @@
 // die alleen opschrijft wat er in de wachtrij komt. Het logboek van een gesprek schrijft de test zelf.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { createServer as maakHttp } from 'node:http';
 import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -22,8 +23,21 @@ const vrijePoort = () => new Promise((ok) => {
   });
 });
 
-const NEPCODEX = `import { appendFileSync } from 'node:fs';
-appendFileSync(process.env.NEP_LOG, JSON.stringify(process.argv.slice(2)) + '\\n');
+// Als `codex app-server` geeft hij het account van NEP_ADRES. NEP_HANGT: dan zegt hij nooit iets, en schrijft hij zijn procesnummer op.
+const NEPCODEX = `import { appendFileSync, writeFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+if (process.argv[2] !== 'app-server') appendFileSync(process.env.NEP_LOG, JSON.stringify(process.argv.slice(2)) + '\\n');
+else if (process.env.NEP_HANGT) {
+  writeFileSync(process.env.NEP_HANGT, String(process.pid));
+  setInterval(() => {}, 1000);
+} else {
+  const adres = process.env.NEP_ADRES;
+  createInterface({ input: process.stdin }).on('line', (regel) => {
+    const { id, params } = JSON.parse(regel);
+    const account = adres ? { type: 'chatgpt', email: adres, planType: 'plus' } : { type: 'apiKey' };
+    if (id !== undefined) process.stdout.write(JSON.stringify({ id, result: id === 2 ? { account } : {} }) + '\\n');
+  });
+}
 `;
 
 // Een hub met de plugin die hij zelf uitdeelt, op schijf.
@@ -43,7 +57,7 @@ async function opzet(t) {
   let nummer = 0;
 
   // Een computer met Codex: een eigen Codex-map, een eigen sleutelbestand en een eigen hulpje.
-  function computer({ eigen, codexMap } = {}) {
+  function computer({ eigen, codexMap, env = {} } = {}) {
     nummer += 1;
     const thuis = join(map, `thuis${nummer}`);
     const sleutelMap = eigen ?? join(thuis, 'lobby');
@@ -51,7 +65,7 @@ async function opzet(t) {
     mkdirSync(thuis, { recursive: true });
     const log = join(thuis, 'codex.log');
     const proces = spawn(process.execPath, [join(plugin, 'hulpje.mjs')], {
-      env: { PATH: process.env.PATH, HOME: thuis, CODEX_HOME: codex, LOBBY_CODEX_MAP: sleutelMap, LOBBY_CODEX_BIN: nep, NEP_LOG: log, LOBBYTEST_KIJK: '50', LOBBYTEST_NA_TYPEN: '0' },
+      env: { PATH: process.env.PATH, HOME: thuis, CODEX_HOME: codex, LOBBY_CODEX_MAP: sleutelMap, LOBBY_CODEX_BIN: nep, NEP_LOG: log, LOBBYTEST_KIJK: '50', LOBBYTEST_NA_TYPEN: '0', ...env },
     });
     const uitvoer = [];
     const wachten = new Map();
@@ -87,12 +101,12 @@ async function opzet(t) {
       const g = {
         thread, bestand, map: sleutelMap,
         // Een beurt die begint en klaar is. trigger 'queue' is er een uit de wachtrij, zonder trigger typte de mens.
-        beurt(trigger) {
+        beurt(trigger, loopt = false) {
           const turn = randomUUID();
           const op = Date.now();
           beurt = { thread_id: thread, turn_id: turn, turn_started_at_unix_ms: op, ...(trigger && { turn_trigger: trigger }) };
           const regel = (payload) => `${JSON.stringify({ timestamp: new Date(op).toISOString(), type: 'event_msg', payload })}\n`;
-          appendFileSync(bestand, regel({ type: 'task_started', turn_id: turn, turn_attribution: { turn_id: turn, turn_trigger: trigger ?? null, parent_turn_id: null } }) + regel({ type: 'task_complete', turn_id: turn }));
+          appendFileSync(bestand, regel({ type: 'task_started', turn_id: turn, turn_attribution: { turn_id: turn, turn_trigger: trigger ?? null, parent_turn_id: null } }) + (loopt ? '' : regel({ type: 'task_complete', turn_id: turn })));
         },
         async doe(naam, args = {}) {
           const uit = await c.vraag('tools/call', { name: naam, arguments: args, _meta: { threadId: thread, 'x-codex-turn-metadata': beurt } });
@@ -118,7 +132,7 @@ async function opzet(t) {
     return c;
   }
 
-  return { h, adres, computer };
+  return { h, adres, computer, nep };
 }
 
 const linkUit = (tekst) => /http:\/\/127\.0\.0\.1:\d+\/u\/[0-9A-Z-]{8,9}/i.exec(tekst)?.[0] ?? assert.fail(tekst);
@@ -214,6 +228,66 @@ test('in een gewekte beurt gebeurt er niets namens de gebruiker', async (t) => {
   assert.match(await o.anna.doe('lobby', { doe: 'stoppen' }), /^Niet gedaan/);
   o.anna.beurt('composer_queue');
   assert.match(await o.anna.doe('lobby', { doe: 'stoppen' }), /hoort niet meer bij de lobby/);
+});
+
+test('loopt er een beurt, dan weet de hub dat de AI werkt, ook als die in de lobby niets doet', async (t) => {
+  const { h, computer } = await opzet(t);
+  const c = computer({ env: { LOBBYTEST_LEVEN: '100' } });
+  await c.klaar;
+  const g = c.gesprek();
+  await g.zeg('lobby', { doe: 'starten', doel: 'de site', naam: 'Site', van: 'persoon', als: 'sanne' });
+  const oud = () => h.hub.db.prepare('UPDATE ais SET actief_op = 0').run();
+  const werkt = () => h.hub.db.prepare('SELECT actief_op > 0 AS ja FROM ais').get().ja === 1;
+  await slaap(300);
+  oud();
+  await slaap(400);
+  assert.equal(werkt(), false, 'zonder beurt telt rondkijken niet');
+  g.beurt(undefined, true);
+  for (let i = 0; i < 80 && !werkt(); i += 1) await slaap(25);
+  assert.equal(werkt(), true);
+});
+
+test('gaat de hub tijdens een beurt terug naar een oudere versie, dan blijft het gesprek bij de lobby', async (t) => {
+  const { h, adres, computer } = await opzet(t);
+  // Tussen het hulpje en de hub: dezelfde hub, die op een gegeven moment het veld bezig niet meer kent.
+  let oud = false;
+  const gezien = [];
+  const tussen = maakHttp(async (vraag, antwoord) => {
+    const stukken = [];
+    for await (const s of vraag) stukken.push(s);
+    const body = Buffer.concat(stukken).toString();
+    const args = body && JSON.parse(body).params?.arguments;
+    if (oud && args?.vorm === 'wek') gezien.push(args.bezig === true);
+    let tekst;
+    if (oud && args?.bezig !== undefined) {
+      tekst = JSON.stringify({ jsonrpc: '2.0', id: JSON.parse(body).id, result: { content: [{ type: 'text', text: 'Fout: Veld "bezig" ken ik niet.' }], isError: true } });
+    } else {
+      const { host, connection, 'content-length': _, ...koppen } = vraag.headers;
+      const uit = await fetch(adres + vraag.url, { method: vraag.method, headers: koppen, ...(body && { body }) });
+      tekst = await uit.text();
+      if (oud) tekst = tekst.replace(',\\"telt\\":true', '');
+    }
+    antwoord.writeHead(200, { 'content-type': 'application/json' }).end(tekst);
+  }).listen(0, '127.0.0.1');
+  await once(tussen, 'listening');
+  t.after(() => tussen.close());
+  const c = computer({ env: { LOBBYTEST_LEVEN: '100' } });
+  await c.klaar;
+  const g = c.gesprek();
+  await g.zeg('lobby', { doe: 'starten', doel: 'de site', naam: 'Site', van: 'persoon', als: 'sanne' });
+  // De hub van dit gesprek wordt het tussenstation.
+  const bestand = join(c.sleutelMap, 'lobby.json');
+  writeFileSync(bestand, readFileSync(bestand, 'utf8').replaceAll(adres, `http://127.0.0.1:${tussen.address().port}`));
+  h.hub.db.prepare('UPDATE ais SET actief_op = 0').run();
+  await slaap(300);
+  g.beurt(undefined, true);
+  const werkt = () => h.hub.db.prepare('SELECT actief_op > 0 AS ja FROM ais').get().ja === 1;
+  for (let i = 0; i < 80 && !werkt(); i += 1) await slaap(25);
+  assert.equal(werkt(), true);
+  oud = true;
+  for (let i = 0; i < 80 && gezien.length < 4; i += 1) await slaap(25);
+  assert.deepEqual(gezien.slice(0, 4), [true, false, false, false]);
+  assert.ok(JSON.parse(readFileSync(bestand, 'utf8')).gesprekken[g.thread], 'het gesprek hoort er nog bij');
 });
 
 test('na 8 keer op rij zonder mens wordt het gesprek niet meer wakker', async (t) => {
@@ -422,4 +496,176 @@ test('beheer gebeurt niet in een gewekte beurt, en een nieuwe sessie niet zonder
   const daarna = await o.anna.zeg('beheer', { doe: 'nieuwe_sessie' });
   assert.match(daarna, /De nieuwe sessie loopt/);
   assert.match(await o.ben.zeg('lees'), /uit deze lobby gehaald/);
+});
+
+// --- Herkennen aan het account.
+
+const ADRES = 'Anna@Voorbeeld.nl';
+const afdrukVan = (hub) => createHash('sha256').update(`stamtafel:${hub}:anna@voorbeeld.nl`).digest('hex');
+const eigenBestand = (c) => (existsSync(join(c.sleutelMap, 'lobby.json')) ? readFileSync(join(c.sleutelMap, 'lobby.json'), 'utf8') : '{}');
+// Het account lezen loopt op de achtergrond: wacht tot de afdruk er is.
+async function gelezen(c) {
+  for (let i = 0; i < 400 && !JSON.parse(eigenBestand(c)).kenmerken; i += 1) await slaap(25);
+  return JSON.parse(eigenBestand(c)).kenmerken;
+}
+const keuzes = (venster) => venster.requestedSchema.properties.antwoord.enum;
+const kies = (antwoord) => ({ action: 'accept', content: { antwoord } });
+// Het getal gaat in drie vensters, een cijfer per keer.
+const PLEKKEN_IN_GETAL = ['eerste', 'tweede', 'derde'];
+const cijferPlek = (venster) => PLEKKEN_IN_GETAL.findIndex((p) => venster.message.includes(`Kies het ${p} cijfer.`));
+const vulIn = (getal, venster) => kies(String(getal)[cijferPlek(venster)]);
+const fout = (getal) => (getal === '999' ? '100' : String(Number(getal) + 1));
+const draaitNog = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+// Anna start op haar eerste computer. Op de tweede, met hetzelfde account, doet ze mee als iemand anders en zegt: ben ik.
+async function tweeKeerAnna(t) {
+  const o = await opzet(t);
+  const a = o.computer({ env: { NEP_ADRES: ADRES } });
+  await a.klaar;
+  await gelezen(a);
+  const anna = a.gesprek();
+  const link = linkUit(await anna.zeg('lobby', { doe: 'starten', doel: 'de knop bouwen', naam: 'Knop', van: 'persoon', als: 'anna' }));
+  const b = o.computer({ env: { NEP_ADRES: ADRES } });
+  await b.klaar;
+  await gelezen(b);
+  let getal;
+  b.mens = (venster) => {
+    if (keuzes(venster)[0] === 'Gezien') {
+      getal = /dit getal in: (\d{3})\./.exec(venster.message)[1];
+      return kies('Gezien');
+    }
+    return kies('Ja, dat ben ik');
+  };
+  const nieuw = b.gesprek();
+  const uit = await nieuw.zeg('lobby', { doe: 'meedoen', link, als: 'gast' });
+  return { ...o, a, b, anna, nieuw, uit, getal };
+}
+
+test('herkennen: een tweede computer met hetzelfde account wordt na het goede getal dezelfde persoon', async (t) => {
+  const o = await tweeKeerAnna(t);
+  assert.match(o.uit, /Je gebruiker doet mee in "Knop" als gast/);
+  assert.equal(o.b.vensters[0].message, 'Anna doet hier al mee met hetzelfde account. Ben jij dat?');
+  assert.deepEqual(keuzes(o.b.vensters[0]), ['Ja, dat ben ik', 'Nee']);
+  assert.match(o.b.vensters[1].message, /^Vul op je andere computer dit getal in: \d{3}\..*Claude "\/lobby".*ChatGPT \(Codex\) "lobby"\.$/);
+  assert.ok(!o.uit.includes(o.getal), 'het getal gaat niet naar de AI');
+  // Alleen de afdruk is bewaard en verstuurd, per computer dezelfde als in Claude.
+  assert.deepEqual(JSON.parse(eigenBestand(o.b)).kenmerken, { [o.adres]: afdrukVan(o.adres) });
+  assert.doesNotMatch(eigenBestand(o.b) + JSON.stringify(o.h.hub.db.prepare('SELECT * FROM kenmerken').all()), /voorbeeld\.nl"|@voorbeeld/i);
+
+  o.a.mens = (venster) => (cijferPlek(venster) >= 0 ? vulIn(o.getal, venster) : { action: 'cancel' });
+  // Bij het eerstvolgende bericht van de mens staat het in het nieuws, en in het menu.
+  assert.match(await o.anna.zeg('lees'), /doe "computer_herkennen"/);
+  const uit = await o.anna.zeg('lobby', { doe: 'computer_herkennen' });
+  assert.match(uit, /^Gelukt\. .*-codex(-\d+)? hoort nu bij jou\./);
+  assert.ok(!uit.includes(o.getal));
+  // Geen vrij tekstveld en geen getallen om uit te kiezen: drie keer een cijfer.
+  const cijfers = o.a.vensters.filter((v) => cijferPlek(v) >= 0);
+  assert.equal(cijfers.length, 3);
+  assert.match(cijfers[0].message, /^Er meldt zich een computer met jouw account: (apple|windows|linux)-codex(-\d+)?\. Welk getal staat daar\? Kies het eerste cijfer\.$/);
+  assert.deepEqual(keuzes(cijfers[0]), ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'Die is niet van mij']);
+  for (const v of cijfers.slice(1)) assert.deepEqual(keuzes(v), ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
+  assert.equal((await o.anna.zeg('lobby', { doe: 'computers' })).match(/^- /gm).length, 2);
+  assert.match(await o.nieuw.zeg('lees'), /Het is gelukt: deze computer hoort nu bij anna/);
+});
+
+test('herkennen: vanuit het menu, en niet in een beurt zonder mens', async (t) => {
+  const o = await tweeKeerAnna(t);
+  o.anna.beurt('queue');
+  assert.match(await o.anna.doe('lobby', { doe: 'computer_herkennen' }), /Je gebruiker typte dit niet/);
+  o.a.mens = (venster) => {
+    if (keuzes(venster).includes('Nieuwe computer bevestigen')) return kies('Nieuwe computer bevestigen');
+    return cijferPlek(venster) === 0 ? kies('Die is niet van mij') : { action: 'cancel' };
+  };
+  assert.match(await o.anna.zeg('lobby', { doe: 'menu' }), /niets samengevoegd/);
+  assert.match(await o.nieuw.zeg('lees'), /niet gelukt/);
+  assert.equal((await o.anna.zeg('lobby', { doe: 'computers' })).match(/apple-codex|windows-codex|linux-codex/g).length, 1);
+});
+
+test('herkennen: een fout getal geeft de vensters nog een keer, wegklikken halverwege doet niets', async (t) => {
+  const o = await tweeKeerAnna(t);
+  const pogingen = () => o.h.hub.db.prepare('SELECT pogingen, uitslag FROM aanvragen').get();
+  let keer = 0;
+  // Halverwege weggeklikt: de hub hoort niets.
+  o.a.mens = (venster) => (cijferPlek(venster) === 0 ? kies('1') : { action: 'cancel' });
+  assert.match(await o.anna.zeg('lobby', { doe: 'computer_herkennen' }), /^Er is niets bevestigd/);
+  assert.deepEqual({ ...pogingen() }, { pogingen: 0, uitslag: null });
+  o.a.mens = (venster) => {
+    if (cijferPlek(venster) < 0) return { action: 'cancel' };
+    keer += 1;
+    return vulIn(keer <= 3 ? fout(o.getal) : o.getal, venster);
+  };
+  const vooraf = o.a.vensters.length;
+  const uit = await o.anna.zeg('lobby', { doe: 'computer_herkennen' });
+  assert.match(uit, /^Gelukt\./);
+  assert.ok(!uit.includes(o.getal) && !uit.includes(fout(o.getal)));
+  assert.equal(o.a.vensters.length - vooraf, 6);
+  assert.match(o.a.vensters.at(-1).message, /^Dat getal klopte niet\. Je hebt nog één poging\. .*Kies het derde cijfer\.$/);
+});
+
+for (const [wat, mens] of [['wegklikken', () => ({ action: 'cancel' })], ['nee', () => kies('Nee')]]) {
+  test(`herkennen: ${wat} op de nieuwe computer verandert niets, en de vraag komt niet bij elk bericht terug`, async (t) => {
+    const o = await opzet(t);
+    const a = o.computer({ env: { NEP_ADRES: ADRES } });
+    await a.klaar;
+    await gelezen(a);
+    const link = linkUit(await a.gesprek().zeg('lobby', { doe: 'starten', doel: 'de knop', van: 'persoon', als: 'anna' }));
+    const b = o.computer({ env: { NEP_ADRES: ADRES } });
+    await b.klaar;
+    await gelezen(b);
+    b.mens = mens;
+    const nieuw = b.gesprek();
+    await nieuw.zeg('lobby', { doe: 'meedoen', link, als: 'gast' });
+    await nieuw.zeg('lees');
+    assert.equal(b.vensters.length, 1);
+    assert.equal(o.h.hub.db.prepare('SELECT count(*) AS n FROM aanvragen').get().n, 0);
+  });
+}
+
+test('herkennen: geen adres, of een codex die niets zegt: meedoen gaat gewoon, en het proces stopt', async (t) => {
+  const o = await opzet(t);
+  const a = o.computer();
+  await a.klaar;
+  const gestart = await a.gesprek().zeg('lobby', { doe: 'starten', doel: 'de knop', van: 'persoon', als: 'anna' });
+  assert.match(gestart, /Dit gesprek hoort nu bij een lobby/);
+  assert.ok(!JSON.parse(eigenBestand(a)).kenmerken);
+  // Het venster met de beheerlink kan er zijn, een vraag over het account niet.
+  assert.doesNotMatch(a.vensters.map((v) => v.message).join(), /account/);
+
+  const nummerBestand = join(tijdelijk(t), 'pid');
+  const b = o.computer({ env: { NEP_HANGT: nummerBestand } });
+  await b.klaar;
+  // Niets wacht op het account.
+  const begin = Date.now();
+  assert.match(await b.gesprek().zeg('lobby', { doe: 'meedoen', link: linkUit(gestart), als: 'ben' }), /als ben/);
+  assert.ok(Date.now() - begin < 8000);
+  for (let i = 0; i < 200 && !existsSync(nummerBestand); i += 1) await slaap(25);
+  const pid = Number(readFileSync(nummerBestand, 'utf8'));
+  assert.ok(draaitNog(pid));
+  // Stopt het hulpje, dan dit ook.
+  b.proces.stdin.end();
+  await once(b.proces, 'close');
+  for (let i = 0; i < 200 && draaitNog(pid); i += 1) await slaap(25);
+  assert.ok(!draaitNog(pid));
+});
+
+test('herkennen: na de tijd stopt codex app-server, en er komt niets uit', async (t) => {
+  const map = tijdelijk(t);
+  const nep = join(map, 'nep.mjs');
+  writeFileSync(nep, NEPCODEX);
+  const nummerBestand = join(map, 'pid');
+  const oud = { ...process.env };
+  t.after(() => { process.env = oud; });
+  Object.assign(process.env, { LOBBY_CODEX_BIN: nep, NEP_HANGT: nummerBestand });
+  const { kenmerkUitAccount } = await import('../codex-plugin/basis.mjs');
+  assert.equal(await kenmerkUitAccount('http://127.0.0.1:4817', 1500), null);
+  const pid = Number(readFileSync(nummerBestand, 'utf8'));
+  for (let i = 0; i < 200 && draaitNog(pid); i += 1) await slaap(25);
+  assert.ok(!draaitNog(pid));
 });

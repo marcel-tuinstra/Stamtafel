@@ -1,9 +1,11 @@
 // Wat het hulpje nodig heeft: zijn eigen bestand, de hub, het programma codex en het logboek van een gesprek.
 // De sleutel staat alleen in dat bestand en gaat alleen als kop naar de hub. Nooit in een antwoord, fout, log of argument.
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
+import { createInterface } from 'node:readline';
 import { setTimeout as slaap } from 'node:timers/promises';
 import { UITGAVE } from './uitgave.mjs';
 
@@ -192,6 +194,58 @@ export async function draaiCodex(args, timeoutMs = 30_000) {
     if (laatste.gelukt || !/unrecognized subcommand/.test(laatste.uit)) break;
   }
   return laatste;
+}
+
+// --- Het account van ChatGPT, om deze computer te herkennen. Alleen via `codex app-server`: auth.json lezen we nooit.
+
+// Eén vraag aan één codex. undefined: deze gaf geen antwoord en stopte, probeer de volgende.
+function vraagAccount([programma, ...voor], wachtMs) {
+  return new Promise((klaar) => {
+    const proces = spawn(programma, [...voor, 'app-server'], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+    const zeg = (bericht) => proces.stdin.write(`${JSON.stringify(bericht)}\n`);
+    const weg = () => proces.kill('SIGKILL');
+    let op;
+    const stop = (uit) => {
+      clearTimeout(op);
+      process.off('exit', weg);
+      proces.stdin.end();
+      weg();
+      klaar(uit);
+    };
+    op = setTimeout(stop, wachtMs, null);
+    // Stopt het hulpje zelf, dan dit ook.
+    process.on('exit', weg);
+    proces.on('error', () => stop(undefined));
+    proces.on('close', () => stop(undefined));
+    proces.stdin.on('error', () => {});
+    createInterface({ input: proces.stdout }).on('line', (regel) => {
+      let m;
+      try {
+        m = JSON.parse(regel);
+      } catch {
+        return;
+      }
+      if (m.id === 1) {
+        zeg({ method: 'initialized' });
+        zeg({ id: 2, method: 'account/read', params: { refreshToken: false } });
+      }
+      if (m.id === 2) stop(m.result?.account?.email ?? null);
+    });
+    zeg({ id: 1, method: 'initialize', params: { clientInfo: { name: 'lobby', title: 'Lobby', version: UITGAVE.versie } } });
+  });
+}
+
+// De afdruk van het e-mailadres, per hub een andere. Dezelfde som als in de plugin voor Claude. Het adres zelf komt hier niet uit.
+// Geeft null als er geen adres is of codex het niet zegt. Duurt een paar seconden, hooguit wachtMs.
+export async function kenmerkUitAccount(hub, wachtMs = 15_000) {
+  const tot = Date.now() + wachtMs;
+  for (const plek of plekken()) {
+    const uit = await vraagAccount(plek, Math.max(tot - Date.now(), 1));
+    if (uit === undefined) continue;
+    const adres = String(uit ?? '').trim().toLowerCase();
+    return adres.includes('@') ? createHash('sha256').update(`stamtafel:${hub}:${adres}`).digest('hex') : null;
+  }
+  return null;
 }
 
 // --- Het logboek dat Codex van een gesprek bijhoudt. Alleen begin en eind van een beurt tellen, niet wat erin staat.

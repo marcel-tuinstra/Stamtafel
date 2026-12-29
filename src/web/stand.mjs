@@ -89,7 +89,7 @@ export function rekenaar() {
     return {
       uur, kijk, groot, regels, record, kolommen, top, rij: Math.ceil(top / 2), cijfers,
       uitleg: soorten.map((s) => ({ soort: s, aantal: c.uren[gekozen][s] })),
-      stipUitleg: perStip > 1 ? `Elke stip staat voor zo'n ${perStip} AI's die dat uur iets deden.` : 'Elke stip is een AI die dat uur iets deed.',
+      stipUitleg: perStip > 1 ? `Elke stip staat voor zo'n ${perStip} AI's die dat uur iets deden.` : 'Elke stip is een AI in een lobby die dat uur iets deed.',
       zin: `${kijk === null ? 'Nu' : `${kijk} uur`}: ${wie || 'niemand actief'}`,
       tabel: { soorten, rijen: c.uren.slice(0, uur + 1).map((u, i) => [i === uur ? 'nu' : `${i} uur`, ...soorten.map((s) => u[s])]) },
     };

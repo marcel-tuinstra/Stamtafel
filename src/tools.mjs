@@ -4,17 +4,18 @@ import { isVoorgelegd, onbevestigd, vensterTekst, vraagtMens } from './bevestig.
 import { computersVan, eldersBezig, ELKE, geefVrij, heeftMeer, heeftPlugin, isCodex, magDoen, moetBevestigen, neemBevestigd, nogVrijTeGeven, programmaVan } from './computers.mjs';
 import { dichtDossier, leesTot, onthoudPost, post, stilUitleg } from './dicht.mjs';
 import { hernoem } from './hernoemen.mjs';
+import { bevestigHerken, herkennen, meldHerken, wachtOpJa } from './herkennen.mjs';
 import { computers } from './koppelen.mjs';
 import { lijktHandle, linkNaar, naamVan, persoonVan, urenOver } from './namen.mjs';
 import {
-  afbakenen, berichtenVanaf, bevestig, idVan, jijBent, kort, nieuws, nieuwsTussendoor, schoneNaam, schoneTekst, standRegels, teLang,
+  afbakenen, berichtenVanaf, bevestig, idVan, jijBent, kort, nieuws, nieuwsTussendoor, schoneNaam, schoneTekst, sessieId, standRegels, teLang,
 } from './nieuws.mjs';
 import * as opslag from './opslag.mjs';
 import { maakNamen } from './plek.mjs';
 import { nieuweSessie, openBeheer } from './sessie.mjs';
 import { leesCode } from './sleutels.mjs';
 import { bevestigUitgave, meldUitgave, oudVoorBeheer } from './uitgave.mjs';
-import { andereChat, gaatWeg, hoortBij, losHier, mensTypte, pakOp, toonde, vragenHier, wek } from './wekken.mjs';
+import { andereChat, gaatWeg, hoortBij, losHier, mensTypte, pakOp, toonde, vragenHier, wek, werkt } from './wekken.mjs';
 
 const { LobbyFout } = opslag;
 
@@ -669,19 +670,29 @@ const TOOLS = [
     },
   },
   {
+    name: 'herkennen',
+    verborgen: true,
+    description: 'Voor de plugin: een nieuwe computer herkennen aan het account.',
+    velden: {
+      doe: nodig({ soort: 'keuze', keuzes: ['meld', 'ja', 'nee', 'open', 'kies'] }),
+      kenmerk: { soort: 'ruw' }, id: { soort: 'ruw' }, getal: nummer,
+    },
+    doe: (ctx, a) => JSON.stringify(herkennen(ctx, a)),
+  },
+  {
     name: 'nieuws',
     verborgen: true,
     description: 'Voor de automatische koppeling. Roep dit niet zelf aan; gebruik lees.',
     velden: {
       sessie: { soort: 'ruw' }, vorm: { soort: 'keuze', keuzes: ['tekst', 'tussendoor', 'wek', 'menu'] }, gezien: nummer,
       lobby: { ...lobby, uitleg: undefined }, bericht: { soort: 'jaNee' }, koppel: { soort: 'jaNee' }, los: { soort: 'jaNee' }, kan: { soort: 'jaNee' }, mens: { soort: 'jaNee' }, opgepakt: nummer,
-      sinds: { soort: 'stand' }, vrij: { soort: 'ruw' }, hier: { soort: 'jaNee' }, lijst: { soort: 'jaNee' }, alleen: { soort: 'jaNee' },
+      sinds: { soort: 'stand' }, vrij: { soort: 'ruw' }, hier: { soort: 'jaNee' }, lijst: { soort: 'jaNee' }, alleen: { soort: 'jaNee' }, bezig: { soort: 'jaNee' },
     },
-    doe(ctx, { sessie, vorm, gezien, bericht, lobby: bij, koppel, los, kan, mens, opgepakt, sinds, vrij, hier: alleenHier, lijst, alleen }) {
+    doe(ctx, { sessie, vorm, gezien, bericht, lobby: bij, koppel, los, kan, mens, opgepakt, sinds, vrij, hier: alleenHier, lijst, alleen, bezig }) {
       if (gezien !== undefined && vorm !== 'tussendoor') throw new LobbyFout('Veld "gezien" klopt niet.');
       if (vorm === 'menu') {
         const { lobbys, ...ik } = opslag.menu(ctx);
-        return JSON.stringify({ ...ik, plugin: ctx.plugin?.hub, lobbys: lobbys.map((l) => ({
+        return JSON.stringify({ ...ik, plugin: ctx.plugin?.hub, ...(wachtOpJa(ctx) && { herken: true }), lobbys: lobbys.map((l) => ({
           ...l, andereChat: andereChat(ctx, sessie, l.id), ...(l.rol === 'eigenaar' && !l.uitgenodigd && { mensen: meeDoeners(ctx, l.id) }),
         })) });
       }
@@ -697,22 +708,29 @@ const TOOLS = [
         if (koppel) hoortBij(ctx, sessie, l);
         if (opgepakt) pakOp(ctx, sessie, l, opgepakt);
         if (mens) mensTypte(ctx, sessie, l);
+        if (bezig) werkt(ctx, sessie, l);
         // Een ja in het venster van de plugin, voor deze nummers zoals ze bij bericht sinds waren.
         if (vrij) geefVrij(ctx, l.id, vrij.split(',').map(Number), idVan(ctx.db, l, sinds ?? 0), alleenHier);
-        return JSON.stringify(wek(ctx, sessie, l, vrij ? undefined : sinds, kan, lijst));
+        // telt: deze hub kent het veld bezig. Een oudere hub wijst het af, dus de plugin wacht hierop.
+        return JSON.stringify({ ...wek(ctx, sessie, l, vrij ? undefined : sinds, kan, lijst), telt: true });
       }
       if (gezien !== undefined) {
         const tot = idVan(ctx.db, l, gezien);
         const vragen = toonde(ctx, sessie, l, tot);
         const uitgave = Boolean(bericht) && bevestigUitgave(ctx, sessie);
-        return JSON.stringify({ nieuw: bevestig(ctx, l, sessie, tot, bericht) || vragen > 0 || uitgave });
+        const herkend = Boolean(bericht) && bevestigHerken(ctx, sessieId(sessie));
+        return JSON.stringify({ nieuw: bevestig(ctx, l, sessie, tot, bericht) || vragen > 0 || uitgave || herkend });
       }
       const hier = vragenHier(ctx, sessie, l)?.map((g) => g.id) ?? null;
       if (vorm === 'tussendoor') {
+        werkt(ctx, sessie, l);
         const uit = nieuwsTussendoor(ctx, l, sessie, bericht, hier, alleen);
         // Alleen bij een bericht van de gebruiker zelf: hiervoor wordt niemand wakker.
-        const melding = meldUitgave(ctx, sessie, Boolean(bericht) && !alleen && mens !== false);
-        return JSON.stringify(melding ? { ...uit, tekst: [uit.tekst, melding].filter(Boolean).join('\n\n'), uitgave: ctx.plugin.hub } : uit);
+        const erbij = Boolean(bericht) && !alleen && mens !== false;
+        const melding = meldUitgave(ctx, sessie, erbij);
+        const herken = meldHerken(ctx, sessieId(sessie), erbij);
+        const tekst = [uit.tekst, herken, melding].filter(Boolean).join('\n\n');
+        return JSON.stringify({ ...uit, ...((herken || melding) && { tekst }), ...(melding && { uitgave: ctx.plugin.hub }) });
       }
       const uit = nieuws(ctx, l, sessie, hier);
       toonde(ctx, sessie, l, Number.MAX_SAFE_INTEGER);

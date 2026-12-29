@@ -9,6 +9,9 @@ export const GRENZEN = {
   sleutelsPerIp: 300,
   lobbysPerIp: 300,
   lobbysPerPersoon: 50,
+  // Verschillende kenmerken (zie herkennen.mjs). Wie er een opgeeft, hoort of iemand met dat account meedoet. Een computer heeft er een of twee.
+  kenmerkenPerComputer: 5,
+  kenmerkenPerIp: 60,
   // Voor de hele hub: geldige sleutels, en open lobby's van iemand met een geldige sleutel.
   sleutels: 20_000,
   lobbys: 10_000,
@@ -56,7 +59,9 @@ function ruimOp(db, nu) {
 
 export function maakGrenzen({ db, klok, grenzen = {} }) {
   const max = { ...GRENZEN, ...grenzen };
-  const perIp = { sleutels: new Map(), lobbys: new Map() };
+  const perIp = { sleutels: new Map(), lobbys: new Map(), kenmerken: new Map() };
+  // Welke kenmerken gaf elke computer vandaag op. Alleen in het geheugen.
+  const opgegeven = new Map();
   let opgeruimd = -Infinity;
 
   function vandaag(soort, bron) {
@@ -91,16 +96,34 @@ export function maakGrenzen({ db, klok, grenzen = {} }) {
       return n >= max.lobbysPerPersoon ? 'persoon_druk' : reden('lobbys', bron);
     },
 
-    // Er kwam er een bij. Vol = de oudste eruit, zodat het geheugen niet kan vollopen.
-    tel(soort, bron) {
-      const v = vandaag(soort, bron);
-      if (v) v.aantal += 1;
-      else {
-        const map = perIp[soort];
-        map.delete(ipSleutel(bron.teller));
-        if (map.size >= 10_000) map.delete(map.keys().next().value);
-        map.set(ipSleutel(bron.teller), { sinds: klok(), aantal: 1 });
+    // Mag deze computer dit kenmerk opgeven? Hetzelfde nog eens telt niet.
+    kenmerk(bron, computerId, kenmerk) {
+      let v = opgegeven.get(computerId);
+      if (!v || klok() - v.sinds >= DAG) {
+        opgegeven.delete(computerId);
+        if (opgegeven.size >= 10_000) opgegeven.delete(opgegeven.keys().next().value);
+        v = { sinds: klok(), al: new Set() };
+        opgegeven.set(computerId, v);
       }
+      if (v.al.has(kenmerk)) return null;
+      if (v.al.size >= max.kenmerkenPerComputer || (vandaag('kenmerken', bron)?.aantal ?? 0) >= max.kenmerkenPerIp) return 'ip_druk';
+      v.al.add(kenmerk);
+      tel('kenmerken', bron);
+      return null;
     },
+
+    tel,
   };
+
+  // Er kwam er een bij. Vol = de oudste eruit, zodat het geheugen niet kan vollopen.
+  function tel(soort, bron) {
+    const v = vandaag(soort, bron);
+    if (v) v.aantal += 1;
+    else {
+      const map = perIp[soort];
+      map.delete(ipSleutel(bron.teller));
+      if (map.size >= 10_000) map.delete(map.keys().next().value);
+      map.set(ipSleutel(bron.teller), { sinds: klok(), aantal: 1 });
+    }
+  }
 }

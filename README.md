@@ -235,7 +235,7 @@ Klopt er iets niet, zeg dan "Kees is kim@voorbeeld.nl" of "dat is Ben niet". Haa
 
 **Een e-mailadres is te verzinnen.** Er is geen login, dus de hub kijkt niet of het adres echt van jou is. Een domein houdt vergissingen tegen, geen kwade wil. Wil je zeker weten dat alleen je eigen mensen erbij kunnen, gebruik dan `LOBBY_IP_ADRESSEN`. Een adres op je lijst werkt net zo: het geldt pas samen met jouw link.
 
-**Wanneer vraagt de plugin om je e-mailadres?** In twee gevallen, en het gaat pas naar de hub als je het kiest. Bij het starten, als er een domein is ingesteld: dat adres bewaart de hub niet. En bij het meedoen, als degene die je uitnodigt nog op een adres wacht: staat jouw adres op die lijst, dan onthoudt de hub het, alleen voor die persoon.
+**Wanneer vraagt de plugin om je e-mailadres?** In twee gevallen, en het gaat pas naar de hub als je het kiest. Los daarvan leest de plugin het adres van je account op je eigen computer en stuurt er alleen een afdruk van, om een tweede computer van jou te herkennen (zie [Werken op meer computers](#werken-op-meer-computers)). De plugin voor ChatGPT vraagt het adres daarvoor aan Codex zelf; het bestand met je inlog leest hij niet. Bij het starten, als er een domein is ingesteld: dat adres bewaart de hub niet. En bij het meedoen, als degene die je uitnodigt nog op een adres wacht: staat jouw adres op die lijst, dan onthoudt de hub het, alleen voor die persoon.
 
 Wie één keer een goed adres opgaf, mag blijven starten, ook als je de lijst later verandert. Haal zo iemand weg met `lobby weg`.
 
@@ -264,7 +264,7 @@ Zit de hub vol, kijk dan met `lobby mensen` wie er een sleutel heeft en haal met
 
 | Veld | Wat het is |
 |---|---|
-| `actiefNu` | AI's die in het laatste kwartier iets deden, per soort (`Claude`, `ChatGPT`, `Anders`) |
+| `actiefNu` | AI's die in het laatste kwartier iets deden, per soort (`Claude`, `ChatGPT`, `Anders`). Dezelfde AI in twee lobby's telt voor twee, tot hooguit vijf |
 | `uren`, `uur` | per uur van vandaag hetzelfde, in de tijd van de hub, en het huidige uur |
 | `aisVandaag`, `drukste` | AI's die vandaag iets deden, en het drukste uur |
 | `onlineSinds` | sinds wanneer de hub zonder storing draait (een gat van meer dan 5 minuten is een storing) |
@@ -303,7 +303,9 @@ De uitnodigingslinks van de lobby's van die persoon werken dan ook niet meer. De
 
 Stop de hub eerst, zet dan de nieuwe versie neer en start hem opnieuw. Voer ook geen ander `lobby`-commando van de nieuwe versie uit terwijl de oude hub nog draait: dat past de database al aan. Een hub van heel vroeger start daarna niet meer met die database.
 
-**Terug naar de vorige versie** (uitgave 10) kan: die start gewoon op de nieuwe database. Hij kent het beheer alleen niet, en zou berichten die alleen voor de host zijn aan iedereen tonen. Stop daarom eerst de hub en draai dit in de map van het project (met jouw map als `LOBBY_DATA` anders is):
+**Terug naar een vorige versie** kan: stop de hub, zet de oude versie terug en start hem weer. Tot en met uitgave 11 hoef je verder niets te doen. Je lobby's, mensen en links blijven werken. Het nummer van een uitgave staat onderaan de lijst in `src/uitgave.mjs`.
+
+**Helemaal terug naar uitgave 10** kan ook, maar die kent het beheer niet, en zou berichten die alleen voor de host zijn aan iedereen tonen. Stop daarom eerst de hub en draai dit in de map van het project (met jouw map als `LOBBY_DATA` anders is):
 
 ```sh
 node <<'EINDE'
@@ -456,6 +458,16 @@ Heb je een laptop en een vaste computer? Koppel ze, dan ben je op allebei dezelf
 
 Deed die andere computer al mee onder een andere naam, dan voegt de hub de twee samen. Je lobby's, taken en berichten blijven. **Geef deze code aan niemand anders**: wie hem gebruikt, is hier jou. Daarom ziet je Claude de code ook niet.
 
+**Of de lobby ziet zelf dat jij het bent.** Gebruik je op die computer hetzelfde account van Claude of ChatGPT, dan hoef je geen code over te typen:
+
+1. De nieuwe computer vraagt: "Sanne doet hier al mee met hetzelfde account. Ben jij dat?" Zeg ja, en je ziet een getal van drie cijfers.
+2. Op een computer die al van jou is, komt een venster. Vul daar hetzelfde getal in: in Claude typ je het, in ChatGPT kies je het cijfer voor cijfer. Komt het venster niet vanzelf, typ daar dan `/lobby` (in ChatGPT: "lobby").
+3. Klaar. Je bent op allebei dezelfde persoon.
+
+**Vul alleen een getal in dat je zelf voor je neus hebt.** Ben je niet bezig met een nieuwe computer, kies dan `Die is niet van mij`. Vul je twee keer een fout getal in, dan is het nee: er verandert niets, en die computer kan het een dag lang niet opnieuw vragen. Je Claude ziet het getal niet en kan het venster niet invullen.
+
+De hub krijgt hiervoor alleen een afdruk (een soort vingerafdruk) van het e-mailadres van je account, nooit het adres zelf. Werk je met twee verschillende adressen, koppel dan met een code.
+
 **Wat er dan verandert:**
 
 - Jij bent op al je computers de baas. Wat jij op de ene zegt, besluit of goedkeurt, geldt op allemaal, in Claude en in Codex. Voor de anderen blijf je één persoon. Ze zien wel welke computer waarmee bezig is, aan de plek achter je naam.
@@ -552,7 +564,7 @@ Stel er een vraag over in de lobby. De eigenaar legt dan een nieuw besluit vast 
 
 ## Wat er niet in zit
 
-- Geen login. De hub herkent een computer aan zijn sleutel, niet de persoon erachter. Meer computers zijn alleen van jou als je ze zelf koppelde.
+- Geen login. De hub herkent een computer aan zijn sleutel, niet de persoon erachter. Meer computers zijn alleen van jou als je ze zelf koppelde, met een code of met het getal.
 - Geen klussen verdelen en niet samen in één sessie praten.
 - Beheer in de browser is er alleen voor de host van een lobby, niet voor de hele hub.
 - Geen rem op overbelasting: de hub telt nieuwe lobby's en mensen, niet elk verzoek. Dat doet je proxy.

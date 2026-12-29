@@ -162,6 +162,13 @@ CREATE TABLE IF NOT EXISTS activiteit (
 CREATE TABLE IF NOT EXISTS ais (
   computer_id TEXT PRIMARY KEY, soort TEXT NOT NULL, actief_sinds INTEGER NOT NULL, actief_op INTEGER NOT NULL
 ) STRICT;
+-- In welke lobby's hij dat deed: per chat het laatst, en per uur. Zo telt dezelfde AI in twee lobby's voor twee.
+CREATE TABLE IF NOT EXISTS chats (
+  computer_id TEXT NOT NULL, lobby_id TEXT NOT NULL, actief_op INTEGER NOT NULL, PRIMARY KEY (computer_id, lobby_id)
+) STRICT;
+CREATE TABLE IF NOT EXISTS chaturen (
+  uur INTEGER NOT NULL, computer_id TEXT NOT NULL, lobby_id TEXT NOT NULL, PRIMARY KEY (uur, computer_id, lobby_id)
+) STRICT;
 CREATE TABLE IF NOT EXISTS samen (uur INTEGER PRIMARY KEY) STRICT;
 CREATE TABLE IF NOT EXISTS foute_pogingen (uur INTEGER PRIMARY KEY, aantal INTEGER NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS raad_pogingen (uur INTEGER PRIMARY KEY, aantal INTEGER NOT NULL) STRICT;
@@ -189,6 +196,17 @@ CREATE TABLE IF NOT EXISTS terug (
 -- Een nieuwe sleutel die nog niet gebruikt is (zie sleutels.mjs), en van vervangen sleutels de hash.
 CREATE TABLE IF NOT EXISTS wissels (computer_id TEXT PRIMARY KEY, hash BLOB NOT NULL UNIQUE, op INTEGER NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS oude_sleutels (hash BLOB PRIMARY KEY) STRICT;
+-- Herkennen aan het account (zie herkennen.mjs). Per computer hooguit één kenmerk; van wie het is, zegt de sleutel.
+CREATE TABLE IF NOT EXISTS kenmerken (computer_id TEXT PRIMARY KEY, kenmerk TEXT NOT NULL) STRICT;
+CREATE INDEX IF NOT EXISTS kenmerken_kenmerk ON kenmerken (kenmerk);
+CREATE TABLE IF NOT EXISTS aanvragen (
+  id TEXT PRIMARY KEY, computer_id TEXT NOT NULL, van TEXT NOT NULL, wie TEXT NOT NULL, kenmerk TEXT NOT NULL,
+  getal INTEGER NOT NULL, pogingen INTEGER NOT NULL DEFAULT 0, op INTEGER NOT NULL, uitslag TEXT CHECK (uitslag IN ('ja', 'nee', 'weg'))
+) STRICT;
+CREATE TABLE IF NOT EXISTS afgewezen (computer_id TEXT NOT NULL, wie TEXT NOT NULL, tot INTEGER, PRIMARY KEY (computer_id, wie)) STRICT;
+CREATE TABLE IF NOT EXISTS herken_gemeld (
+  aanvraag TEXT NOT NULL, computer_id TEXT NOT NULL, sessie TEXT NOT NULL, verteld INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (aanvraag, computer_id)
+) STRICT;
 CREATE INDEX IF NOT EXISTS activiteit_op ON activiteit (laatst_op);
 CREATE INDEX IF NOT EXISTS gebeurtenissen_lobby ON gebeurtenissen (lobby_id, id);
 CREATE INDEX IF NOT EXISTS gebeurtenissen_door ON gebeurtenissen (door);
@@ -263,6 +281,8 @@ export function openOpslag(map) {
     // Later bij versie 4 gekomen. Een oudere hub van versie 4 merkt er niets van, dus het nummer blijft gelijk.
     if (!db.prepare("SELECT 1 FROM pragma_table_info('werk') WHERE name = 'terug'").get()) db.exec('ALTER TABLE werk ADD COLUMN terug TEXT');
     if (!db.prepare("SELECT 1 FROM pragma_table_info('werk') WHERE name = 'voor'").get()) db.exec('ALTER TABLE werk ADD COLUMN voor TEXT');
+    // Wanneer liep er in deze chat voor het laatst een beurt (zie werkt in wekken.mjs)?
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('wekplekken') WHERE name = 'bezig_op'").get()) db.exec('ALTER TABLE wekplekken ADD COLUMN bezig_op INTEGER');
     // Voor welk programma is deze koppelcode? Een oudere hub noemt zijn kolommen en merkt er niets van.
     if (!db.prepare("SELECT 1 FROM pragma_table_info('koppels') WHERE name = 'soort'").get()) db.exec('ALTER TABLE koppels ADD COLUMN soort TEXT');
     if (!db.prepare("SELECT 1 FROM pragma_table_info('wekkers') WHERE name = 'verwerkt_id'").get()) {
@@ -385,6 +405,15 @@ export function vindLobby(ctx, verwijzing, { meedoen = false } = {}) {
   if (!opNaam.length) fout('Deze lobby bestaat niet, of je hebt geen toegang.');
   if (opNaam.length > 1) fout(`Deze naam komt vaker voor. Gebruik het id:\n${opsomming(opNaam)}`);
   return opNaam[0];
+}
+
+// Bij welke open lobby hoort dit verzoek? Niet te zeggen: niets.
+export function lobbyBij(ctx, verwijzing) {
+  const open = openLobbys(ctx);
+  if (typeof verwijzing !== 'string' || !verwijzing) return open.length === 1 ? open[0].id : undefined;
+  const gezocht = verwijzing.toLowerCase();
+  const opNaam = open.filter((l) => l.naam.toLowerCase() === gezocht);
+  return (open.find((l) => l.id === gezocht) ?? (opNaam.length === 1 ? opNaam[0] : undefined))?.id;
 }
 
 export function kiesLobby(ctx, verwijzing) {

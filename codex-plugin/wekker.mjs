@@ -5,7 +5,7 @@ import { draaiCodex, GEEN_TOEGANG, HubWeg, lees, roep, wijzig } from './basis.mj
 export const PER_UUR = 12;
 export const KIJK = Number(process.env.LOBBYTEST_KIJK) || 5_000;
 const HUB_WEG = 60_000;
-const LEVEN = 30_000;
+const LEVEN = Number(process.env.LOBBYTEST_LEVEN) || 30_000;
 const UUR = 3_600_000;
 // Zo vaak achter elkaar zonder dat een mens iets typt. Zo houden twee AI's elkaar nooit eindeloos wakker.
 const OP_RIJ = 8;
@@ -46,6 +46,7 @@ export const vers = () => ({
   mens: 0,
   elders: 0,
   meer: false,
+  telt: false, // kent de hub het veld bezig? Een oudere wijst het af.
   wachtTot: 0,
   gemeld: 0,
   gestopt: false,
@@ -66,6 +67,8 @@ export function mensDeedIets(w) {
 export async function nieuws(gesprek, k, invoer, timeoutMs = 5000) {
   const uit = await roep(k.hub, 'nieuws', { sessie: gesprek.thread, lobby: k.lobby, ...invoer }, timeoutMs);
   if (!uit.isFout) return uit.tekst;
+  // Ging de hub net terug naar een oudere versie, dan wijst hij alleen dat ene veld af. Zonder dat veld is te zien of het gesprek er nog bij hoort.
+  if (invoer.bezig) return nieuws(gesprek, k, { ...invoer, bezig: undefined }, timeoutMs);
   await wijzig((d) => { delete d.gesprekken[gesprek.thread]; });
   gesprek.straks = `Dit gesprek hoort niet meer bij de lobby. Zeg tegen je gebruiker: "${uit.reden === 'sleutel' ? GEEN_TOEGANG : NIET_MEER}"`;
   return null;
@@ -149,8 +152,10 @@ export async function kijk(gesprek) {
         lijst: !druk && nu - w.getypt >= NA_TYPEN && nu - w.elders >= NA_ELDERS && w.eigen < EIGEN_OP_RIJ && w.zonderIets < ZONDER_VOORTGANG,
       }),
     };
-    const stand = await wek(gesprek, k, kan);
+    // bezig: zo weet de hub dat de AI werkt, ook als die in de lobby niets zegt.
+    const stand = await wek(gesprek, k, { ...kan, ...(w.telt && bezig && { bezig: true }) });
     if (!stand) return;
+    w.telt = stand.telt === true;
     if (druk) return;
     onthoudStand(w, stand, nu);
     if (!mag) return;

@@ -2,7 +2,8 @@
 // onthoudt welk gesprek bij welke lobby hoort, en maakt dat gesprek wakker (wekker.mjs). Claude komt hier niet aan te pas.
 import { createInterface } from 'node:readline';
 import {
-  bekendeHubs, COMPUTER, draaiCodex, HubWeg, instructiesVan, lees, maakLogboek, meld, Melding, roep, sleutelVoor, toolsVan, UITGAVE, vanMens, wijzig, wissel,
+  bekendeHubs, COMPUTER, draaiCodex, HubWeg, instructiesVan, kenmerkUitAccount, lees, maakLogboek, meld, Melding, roep, sleutelVoor, toolsVan, UITGAVE,
+  vanMens, wijzig, wissel,
 } from './basis.mjs';
 import { KIJK, kijk, laatLos, mensDeedIets, nieuws, PER_UUR, vers } from './wekker.mjs';
 
@@ -149,6 +150,104 @@ async function meedoen(g, { link, als }) {
   return `Je gebruiker doet mee in "${uit.lobby.naam}" als ${uit.wie}.${nuHeet(uit)}\n\n${await koppel(g, hub, uit.lobby)}`;
 }
 
+// --- Herkennen aan het account: de hub krijgt alleen een afdruk van het e-mailadres. Hij doet daarmee een voorstel, en de gebruiker
+// beslist in een venster dat de AI niet kan invullen. Het getal, wat daar gekozen wordt en de afdruk krijgt de AI niet.
+
+const JA_IK = 'Ja, dat ben ik';
+const NEE = 'Nee';
+const NIET_VAN_MIJ = 'Die is niet van mij';
+const GEZIEN = 'Gezien';
+const opgehaald = new Set(); // hubs waarvoor we al bij codex navroegen
+const gekeken = new Set(); // en waarvoor we uit onszelf al vroegen
+
+// De bewaarde afdruk. Is die er nog niet, dan op de achtergrond ophalen: niets wacht daarop, en lukt het niet, dan merkt niemand er iets van.
+function kenmerkVoor(hub) {
+  const bewaard = lees().kenmerken?.[hub];
+  if (!bewaard && hub && !opgehaald.has(hub)) {
+    opgehaald.add(hub);
+    kenmerkUitAccount(hub)
+      .then((kenmerk) => kenmerk && wijzig((d) => { (d.kenmerken ??= {})[hub] = kenmerk; }))
+      .catch(() => {});
+  }
+  return bewaard;
+}
+
+async function hubHerken(hub, invoer) {
+  const uit = await roep(hub, 'herkennen', invoer);
+  if (uit.isFout) meld(uit.tekst);
+  return JSON.parse(uit.tekst);
+}
+
+const getalTekst = (getal) => `Vul op je andere computer dit getal in: ${getal}. Komt de vraag niet vanzelf, typ daar dan in Claude "/lobby", of zeg in ChatGPT (Codex) "lobby".`;
+const KAN_NIET = 'Het venster hiervoor kan hier niet. Koppelen met een code kan wel: doe "computer_erbij" op de andere computer.';
+
+// Doet hier al iemand mee met hetzelfde account? Dan eerst de eigen gebruiker vragen. Geeft wat de AI erover hoort, of null als er niets speelt.
+async function meldAccount(hub, vanzelf) {
+  const afdruk = kenmerkVoor(hub);
+  if (!afdruk) return vanzelf ? null : 'Het account is nog niet gelezen, of er is geen adres. Probeer het zo nog eens.';
+  if (vanzelf && (gekeken.has(hub) || lees().herkend?.[hub] === afdruk)) return null;
+  gekeken.add(hub);
+  const klaar = () => wijzig((d) => { (d.herkend ??= {})[hub] = afdruk; });
+  let { wie, getal } = await hubHerken(hub, { doe: 'meld', kenmerk: afdruk });
+  if (!wie) {
+    await klaar();
+    return null;
+  }
+  if (!kanVragen) return vanzelf ? null : KAN_NIET;
+  if (!getal) {
+    const naam = wie.split('@')[0].replace(/^./u, (letter) => letter.toUpperCase());
+    const antwoord = await kies(`${naam} doet hier al mee met hetzelfde account. Ben jij dat?`, [JA_IK, NEE]);
+    if (antwoord === NEE) {
+      await hubHerken(hub, { doe: 'nee' });
+      await klaar();
+      return 'Je gebruiker koos nee. Er is niets veranderd, en de lobby vraagt het hier niet meer.';
+    }
+    if (antwoord !== JA_IK) return `Je gebruiker koos niets. Er is niets veranderd. ${KAN_NIET}`;
+    ({ getal } = await hubHerken(hub, { doe: 'ja', kenmerk: afdruk }));
+    if (!getal) return null;
+  }
+  // Alleen in een venster: het getal komt niet bij de AI. Weggeklikt is niet gezien.
+  if (!await kies(getalTekst(getal), [GEZIEN])) return 'Je gebruiker sloot het venster met het getal. Doe "computer_herkennen" om het nog eens te tonen.';
+  await klaar();
+  return 'Het getal stond in een venster dat alleen je gebruiker zag. Vraag er niet naar. Zeg dat je gebruiker het op de andere computer moet invullen.';
+}
+
+// Het getal in drie vensters, een cijfer per keer. Geen vrij tekstveld: zulke vensters wijst de app soms zelf af.
+// NIET_VAN_MIJ kan in het eerste. null: weggeklikt.
+async function vraagGetal(vraag) {
+  const cijfers = [...'0123456789'];
+  const eerste = await kies(`${vraag} Kies het eerste cijfer.`, [...cijfers.slice(1), NIET_VAN_MIJ]);
+  if (!eerste || eerste === NIET_VAN_MIJ) return eerste;
+  const tweede = await kies(`${vraag} Kies het tweede cijfer.`, cijfers);
+  const derde = tweede && await kies(`${vraag} Kies het derde cijfer.`, cijfers);
+  return derde ? Number(eerste + tweede + derde) : null;
+}
+
+// Wacht er een computer op het ja van deze? Dan de vensters. null: er wacht niets, of er is niets geantwoord.
+async function bevestigComputer(hub) {
+  const { id, computer, meer } = await hubHerken(hub, { doe: 'open' });
+  if (!id) return null;
+  const erbij = meer ? ` Er ${meer === 1 ? 'komt dan nog 1 computer' : `komen dan nog ${meer} computers`} van diegene mee.` : '';
+  const basis = `Er meldt zich een computer met jouw account: ${computer}. Welk getal staat daar?${erbij}`;
+  let vraag = basis;
+  // Na een fout getal nog een keer. Na de tweede sluit de hub de aanvraag.
+  for (let keer = 0; keer < 2; keer += 1) {
+    const antwoord = await vraagGetal(vraag);
+    if (!antwoord) return null;
+    const uit = await hubHerken(hub, { doe: 'kies', id, ...(antwoord !== NIET_VAN_MIJ && { getal: antwoord }) });
+    if (!uit.opnieuw) return uit.tekst;
+    vraag = `Dat getal klopte niet. Je hebt nog één poging. ${basis}`;
+  }
+  return null;
+}
+
+// De AI vroeg erom: eerst een computer die op een ja wacht, anders deze computer zelf.
+async function herkennen(g) {
+  const hub = hubVoor(g);
+  return await bevestigComputer(hub) ?? await meldAccount(hub, false)
+    ?? `Er is niets bevestigd. Wacht er een computer, dan blijft die vraag een uur staan.${kanVragen ? '' : ` ${KAN_NIET}`}`;
+}
+
 // Alle open lobby's en uitnodigingen, van elke hub waar deze computer een sleutel van heeft.
 async function mijnLobbys(g) {
   const hubs = [...new Set([UITGAVE.van, ...bekendeHubs()].filter(Boolean))];
@@ -166,7 +265,8 @@ async function mijnLobbys(g) {
     .sort((a, b) => b.uitgenodigd - a.uitgenodigd);
   const weg = lijsten.find((l) => l.weg)?.weg;
   if (weg && !lobbys.length) throw weg;
-  return { lobbys, host: lijsten.some((l) => l.hub === UITGAVE.van && l.host) };
+  // herken: de hub waar een computer op een ja van deze wacht.
+  return { lobbys, host: lijsten.some((l) => l.hub === UITGAVE.van && l.host), herken: lijsten.find((l) => l.herken)?.hub };
 }
 
 const toon = (lobbys) => (lobbys.length
@@ -375,6 +475,7 @@ const BIJWERKEN = 'Bijwerken';
 const STOPPEN = 'Stoppen in dit gesprek';
 const STARTEN = 'Lobby starten';
 const MEEDOEN = 'Meedoen met een link of code';
+const BEVESTIGEN = 'Nieuwe computer bevestigen';
 
 // Met volledige toegang toont de app geen vensters: dan staan dezelfde keuzes genummerd in de chat.
 const opNiets = (opties) => `Het keuzevenster kan hier niet of is weggeklikt. Leg je gebruiker deze keuzes genummerd voor, in gewone taal; hij typt het nummer:\n${opties.map((o, i) => `${i + 1}. ${o}`).join('\n')}`;
@@ -383,11 +484,13 @@ async function menu(g, eerder) {
   const k = koppeling(g);
   if (k && !eerder) {
     // Alleen de eigenaar krijgt Beheren. Is de hub even weg, dan gewoon zonder.
-    const deze = await mijnLobbys(g).then(({ lobbys }) => lobbys.find((l) => l.id === k.lobby && l.hub === k.hub)).catch(() => undefined);
+    const { deze, herken } = await mijnLobbys(g).then(({ lobbys, herken: hub }) => ({ deze: lobbys.find((l) => l.id === k.lobby && l.hub === k.hub), herken: hub }))
+      .catch(() => ({}));
     const host = deze?.rol === 'eigenaar';
-    const opties = [HOE_STAAT, ...(host || !deze ? [UITNODIGEN] : []), MIJN_COMPUTER, ...(host && deze.mensen ? [BEHEREN] : []), REST];
+    const opties = [...(herken ? [BEVESTIGEN] : []), HOE_STAAT, ...(host || !deze ? [UITNODIGEN] : []), MIJN_COMPUTER, ...(host && deze.mensen ? [BEHEREN] : []), REST];
     let keuze = await kies(`Dit gesprek hoort bij de lobby "${k.naam}". Wat wil je doen?`, opties);
     if (!keuze) return `Dit gesprek hoort bij de lobby "${k.naam}". ${opNiets(opties)}`;
+    if (keuze === BEVESTIGEN) return await bevestigComputer(herken) ?? NIETS;
     if (keuze === REST) {
       const meer = [STOPPEN, ANDERE, BIJWERKEN];
       keuze = await kies('Wat wil je doen?', meer);
@@ -401,12 +504,13 @@ async function menu(g, eerder) {
     if (keuze === STOPPEN) return stoppen(g);
     return menu(g, k);
   }
-  const { lobbys } = await mijnLobbys(g);
+  const { lobbys, herken } = await mijnLobbys(g);
   const verderop = new Map(lobbys.filter((l) => l.id !== eerder?.lobby || l.hub !== eerder.hub).slice(0, 8)
     .map((l) => [`${l.uitgenodigd ? 'Meedoen' : 'Verder in'}: ${l.naam.slice(0, 40)} (${l.id})`, l]));
-  const opties = [STARTEN, MEEDOEN, ...verderop.keys(), BIJWERKEN];
+  const opties = [...(herken ? [BEVESTIGEN] : []), STARTEN, MEEDOEN, ...verderop.keys(), BIJWERKEN];
   const keuze = await kies('Wat wil je doen met de lobby?', opties);
   if (!keuze) return opNiets(opties);
+  if (keuze === BEVESTIGEN) return await bevestigComputer(herken) ?? NIETS;
   if (keuze === BIJWERKEN) return bijwerken();
   if (keuze === STARTEN) return 'Je gebruiker koos een lobby starten. Vraag in één zin waar het over gaat (en wie erbij mag) en roep dan lobby aan met doe "starten".';
   if (keuze === MEEDOEN) return 'Je gebruiker koos meedoen. Vraag om de link of code en roep dan lobby aan met doe "meedoen".';
@@ -425,6 +529,7 @@ async function lobbyTool(g, e, mens) {
   if (e.doe === 'naam') return andereNaam(g, e.als);
   if (e.doe === 'computers') return computers(g, { doe: 'lijst' });
   if (e.doe === 'computer_erbij') return computerErbij(g, e.computer);
+  if (e.doe === 'computer_herkennen') return herkennen(g);
   if (e.doe === 'computer_weg') return computers(g, { doe: 'weg', naam: e.computer ?? '' });
   if (e.doe === 'computer_naam') return computers(g, { doe: 'noem', naam: e.computer ?? '', nieuw: e.als ?? '' });
   if (e.doe === 'bijwerken') return bijwerken();
@@ -524,7 +629,11 @@ async function erbij(g, mens, nieuweBeurt) {
       if (nieuw !== false) delen.push(bericht ? tekst : `${tekst}\n${uitleg}`);
     }
   }
-  if (mens) await vrijgeven(g);
+  if (mens) {
+    await vrijgeven(g);
+    // Vanzelf: na meedoen of starten, en één keer voor computers die er al waren. Een oudere hub kent dit niet: dan niets.
+    await meldAccount(k.hub, true).catch(() => {});
+  }
   if (g.straks) delen.push(g.straks);
   g.straks = null;
   return delen;
@@ -541,7 +650,7 @@ const LOBBY_TOOL = {
     additionalProperties: false,
     required: ['doe'],
     properties: {
-      doe: { type: 'string', enum: ['menu', 'starten', 'meedoen', 'verder', 'stoppen', 'kijken', 'naam', 'computers', 'computer_erbij', 'computer_weg', 'computer_naam', 'bijwerken', 'wekken'], description: 'menu laat je gebruiker kiezen als die niets erbij zei. kijken geeft de lobby\'s en uitnodigingen. naam verandert hoe je gebruiker heet. computers geeft de eigen computers. computer_erbij maakt een code voor een andere computer van dezelfde gebruiker, nooit voor iemand anders. wekken zet aan of uit of gesprekken op deze computer vanzelf wakker worden.' },
+      doe: { type: 'string', enum: ['menu', 'starten', 'meedoen', 'verder', 'stoppen', 'kijken', 'naam', 'computers', 'computer_erbij', 'computer_weg', 'computer_naam', 'computer_herkennen', 'bijwerken', 'wekken'], description: 'computer_herkennen geeft je gebruiker een venster als een computer zich meldt met hetzelfde account: als het nieuws uit de lobby daarom vraagt, of je gebruiker zelf. Jij kiest daar niets. menu laat je gebruiker kiezen als die niets erbij zei. kijken geeft de lobby\'s en uitnodigingen. naam verandert hoe je gebruiker heet. computers geeft de eigen computers. computer_erbij maakt een code voor een andere computer van dezelfde gebruiker, nooit voor iemand anders. wekken zet aan of uit of gesprekken op deze computer vanzelf wakker worden.' },
       doel: { type: 'string', description: 'Bij starten: waar het over gaat, in de woorden van je gebruiker. Weet je het niet, vraag het.' },
       naam: { type: 'string', description: 'Bij starten: een korte naam voor de lobby. Kies hem zelf uit het doel.' },
       van: { type: 'string', enum: ['persoon', 'ai'], description: 'Bij starten: "persoon" als je gebruiker het doel zelf zei, anders "ai".' },
@@ -629,6 +738,10 @@ async function stop() {
 const METHODES = {
   initialize: (params) => {
     kanVragen = Boolean(params.capabilities?.elicitation);
+    // Vast ophalen, zodat het er is als iemand zo meedoet. Niemand wacht erop.
+    try {
+      for (const hub of new Set([UITGAVE.van, ...bekendeHubs()])) kenmerkVoor(hub);
+    } catch {}
     return { protocolVersion: params.protocolVersion ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'lobby', version: UITGAVE.versie }, instructions: INSTRUCTIES };
   },
   ping: () => ({}),

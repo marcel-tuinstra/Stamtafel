@@ -5,6 +5,8 @@ import { hernoem } from '../src/hernoemen.mjs';
 import { leesCode } from '../src/sleutels.mjs';
 import { heropen } from '../src/opslag.mjs';
 import { maakBeheer, nieuweSessie, openBeheer } from '../src/sessie.mjs';
+import { beheerRekenaar } from '../src/web/beheer.mjs';
+import { rekenaar } from '../src/web/stand.mjs';
 import { MINUUT, persoon, startHub, UUR } from './hulp.mjs';
 
 const DAG = 24 * UUR;
@@ -155,9 +157,28 @@ test('de stand: mensen met hun AI\'s, de uitnodiging, en niets van buiten de lob
     ['Kim', false, 'meekijken', 'binnen', null, false],
   ]);
   const [ai] = stand.mensen[0].ais;
-  assert.deepEqual(ai, { naam: 'sanne@voorbeeld.nl', soort: 'Claude', stand: 'actief', sinds: h.klok() });
+  const { kenmerk, ...rest } = ai;
+  assert.match(kenmerk, /^[0-9a-f]{12}$/);
+  assert.deepEqual(rest, { naam: 'sanne@voorbeeld.nl', computer: 'computer-1', eigen: false, soort: 'Claude', stand: 'actief', sinds: h.klok() });
   assert.equal(stand.mensen[1].ais[0].stand, 'wacht');
   assert.equal(stand.uitnodiging.gebruikt, 1);
+});
+
+test('de stand: een onbekende direct onder de host, en bij elke AI zijn computer en of die zelf een naam koos', async (t) => {
+  const { h, lobby, open } = await proef(t);
+  const windows = persoon('sanne', { kenmerk: 'windows', plek: 'windows-codex' });
+  const werk = persoon('sanne', { kenmerk: 'werk', plek: 'apple-claude' });
+  for (const wie of [windows, werk]) await h.goed(wie, 'nieuws', { lobby, vorm: 'wek', sessie: 's', koppel: true });
+  const { id } = h.hub.sleutels.zoek(h.sleutel(werk));
+  h.hub.db.prepare("UPDATE computers SET naam = 'werklaptop', plek = '' WHERE id = ?").run(id);
+  h.hub.db.prepare('INSERT INTO verdacht (lobby_id, wie, computer_id, op, aantal) VALUES (?, ?, ?, ?, ?)')
+    .run(lobby, kim.email, h.hub.sleutels.zoek(h.sleutel(kim)).id, h.klok(), 31);
+  const { stand } = open();
+  assert.deepEqual(stand.mensen.map((m) => [m.naam, m.verdacht]), [['Sanne', false], ['Kim', true], ['Ben', false]]);
+  const host = stand.mensen[0];
+  assert.deepEqual(host.ais.map((a) => [a.computer, a.eigen]).sort(), [['computer-1', false], ['werklaptop', true], ['windows-codex', false]]);
+  assert.deepEqual(beheerRekenaar(rekenaar().tijd).regels(host).map((r) => [r.naam, r.ais.map((a) => a.label)]),
+    [['Windows', ['ChatGPT']], ['computer-1', ['Claude']], ['werklaptop', ['Claude']]]);
 });
 
 test('doe: verwijderen en terugzetten, links, sluiten en heropenen, alleen op deze lobby', async (t) => {
@@ -412,7 +433,7 @@ test('nieuw gezicht na veel raden: de host hoort het, anderen zien het nergens',
 
   // In het beheerscherm staat de vraag, tot de host hem kent.
   const { houder, stand } = open();
-  assert.deepEqual(stand.verdacht, { wie: 'gast', ai: 'gast', sinds: h.klok() - MINUUT, foutVandaag: 30 });
+  assert.deepEqual(stand.verdacht, { wie: 'gast', ai: 'gast', sinds: h.klok() - MINUUT });
   assert.equal(stand.mensen.find((m) => m.wie === 'gast').verdacht, true);
   const uit = beheer.doe(houder, { doe: 'bekend', wie: 'gast' });
   assert.deepEqual([uit.ok, uit.stand.verdacht, uit.stand.mensen.find((m) => m.wie === 'gast').verdacht], [true, null, false]);
@@ -581,6 +602,80 @@ test('een lobby toont alleen de AI\'s die erin zitten, en of ze hier bezig zijn'
   // Ook wie op de link kijkt, ziet alleen wie er in deze lobby zit: twee van Sanne, en Ben en Kim.
   const { code } = h.hub.sleutels.maakLink({ lobby, rol: 'meepraten', door: sanne.email });
   assert.equal(h.hub.sleutels.bekijk(code.replace('-', '')).ais.length, 4);
+});
+
+test('wacht: de tijd komt uit deze lobby, niet uit een andere', async (t) => {
+  const { h, lobby, open, beheer } = await proef(t);
+  const pc = { ...ben, plek: 'windows-claude' };
+  const geheim = await h.lobby(pc, { naam: 'geheim van Ben' });
+  const erin = (wie, waar, sessie) => h.goed(wie, 'nieuws', { vorm: 'wek', koppel: true, lobby: waar, sessie });
+  await erin(pc, lobby, 'hier');
+  await h.goed(pc, 'lees', { lobby });
+  const hier = h.klok();
+  // Kim meldt een chat aan en doet nooit iets.
+  await erin(kim, lobby, 'kim');
+
+  h.klok.verder(3 * DAG);
+  await erin(pc, geheim, 'elders');
+  await h.goed(pc, 'lees', { lobby: geheim });
+  h.klok.verder(30 * MINUUT);
+  await h.goed(pc, 'nieuws', { vorm: 'menu' });
+  await h.goed(kim, 'nieuws', { vorm: 'menu' });
+  const { mensen } = beheer.stand(open().houder);
+  const ai = (wie) => mensen.find((m) => m.wie === wie.email).ais.map((a) => [a.stand, a.sinds]);
+  assert.deepEqual(ai(ben), [['wacht', hier]]);
+  assert.deepEqual(ai(kim), [['wacht', null]]);
+});
+
+test('wacht in maar één lobby: de tijd is van wat de AI deed, niet van de chat weer openen; zonder chat is er geen tijd', async (t) => {
+  const { h, lobby, open, beheer } = await proef(t);
+  await h.goed(ben, 'nieuws', { vorm: 'wek', koppel: true, lobby, sessie: 'ben' });
+  await h.goed(ben, 'lees', { lobby });
+  await h.goed(kim, 'lees', { lobby });
+  const deed = h.klok();
+  h.klok.verder(30 * MINUUT);
+  await h.goed(ben, 'nieuws', { vorm: 'wek', koppel: true, lobby, sessie: 'ben' });
+  await h.goed(kim, 'nieuws', { vorm: 'menu' });
+  const { mensen } = beheer.stand(open().houder);
+  const ai = (wie) => mensen.find((m) => m.wie === wie.email).ais.map((a) => [a.stand, a.sinds]);
+  assert.deepEqual(ai(ben), [['wacht', deed]]);
+  assert.deepEqual(ai(kim), [['wacht', null]]);
+});
+
+test('een AI die een uur stil doorwerkt, werkt nu: in deze lobby, en niet in de andere', async (t) => {
+  const { h, lobby, open, beheer } = await proef(t);
+  const tweede = await h.lobby(ben, { naam: 'van ben', meepraten: [sanne] });
+  const wek = (wie, waar, sessie, extra) => h.goed(wie, 'nieuws', { vorm: 'wek', lobby: waar, sessie, ...extra });
+  await wek(ben, lobby, 'hier', { koppel: true });
+  await wek(kim, lobby, 'kim', { koppel: true });
+  await wek(ben, tweede, 'daar', { koppel: true });
+  const stand = (wie) => beheer.stand(open().houder).mensen.find((m) => m.wie === wie.email).ais[0].stand;
+  h.klok.verder(60 * MINUUT);
+  await wek(ben, lobby, 'hier');
+  await wek(kim, lobby, 'kim');
+  assert.deepEqual([stand(ben), stand(kim)], ['wacht', 'wacht'], 'rondkijken is geen werk');
+  // De plugin van nu zegt het zelf. Een oudere vraagt tijdens een beurt tussendoor om nieuws.
+  assert.equal(JSON.parse(await wek(ben, lobby, 'hier', { bezig: true })).telt, true);
+  await h.goed(kim, 'nieuws', { vorm: 'tussendoor', lobby, sessie: 'kim' });
+  assert.deepEqual([stand(ben), stand(kim)], ['actief', 'actief']);
+  // Daarna werkt hij alleen nog in de andere lobby.
+  h.klok.verder(20 * MINUUT);
+  await wek(ben, tweede, 'daar', { bezig: true });
+  assert.equal(stand(ben), 'wacht');
+});
+
+test('het kenmerk van een computer verschuift niet als een andere weggaat', async (t) => {
+  const { h, lobby, open, beheer } = await proef(t);
+  const [twee, drie] = ['twee', 'drie'].map((kenmerk) => persoon('sanne', { kenmerk }));
+  for (const [i, wie] of [sanne, twee, drie].entries()) {
+    await h.goed(wie, 'nieuws', { vorm: 'wek', koppel: true, lobby, sessie: `s${i}` });
+    h.klok.verder(MINUUT);
+  }
+  const { houder } = open();
+  const computers = () => beheer.stand(houder).mensen[0].ais.map((a) => [a.computer, a.kenmerk]);
+  const [een, , derde] = computers();
+  h.hub.sleutels.trekIn(h.hub.sleutels.zoek(h.sleutel(twee)).id);
+  assert.deepEqual(computers(), [een, ['computer-2', derde[1]]]);
 });
 
 test('een oude naam met een computer erin: boven staat de persoon, eronder de computer van nu', async (t) => {

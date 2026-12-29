@@ -13,7 +13,7 @@ import { normaalIp } from './netwerk.mjs';
 import { VORM } from './bevestig.mjs';
 import { noteerProgramma, programmaVan } from './computers.mjs';
 import { leesPlek, zetPlek } from './plek.mjs';
-import { noteerVerbinding, openOpslag, STARTEN_MAG_NIET, tellingen, transactie } from './opslag.mjs';
+import { lobbyBij, noteerVerbinding, openOpslag, STARTEN_MAG_NIET, tellingen, transactie } from './opslag.mjs';
 import { maakPluginRepo } from './plugin-repo.mjs';
 import { leesCode, linkFout, maakSleutels } from './sleutels.mjs';
 import { maakBeheer } from './sessie.mjs';
@@ -22,6 +22,7 @@ import { maakToegang, netwerkTekst, startTekst } from './toegang.mjs';
 import { bestaatTool, instructies, roepTool, soortProgramma, TOOL_LIJST, vraagBevestiging } from './tools.mjs';
 import { aantalAnders, leesVersie, noteerVersie, vanCodex } from './uitgave.mjs';
 import { uitnodigingsPagina } from './uitnodiging.mjs';
+import { looptBeurt } from './wekken.mjs';
 
 const MAX_BODY = 64 * 1024;
 const VERSIES = ['2025-03-26', '2025-06-18', '2025-11-25'];
@@ -134,14 +135,16 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
   }
 
   function roep(name, invoer, ctx, bron, zelf, keuze) {
-    const grens = name === 'start' && ctx.host ? transactie(db, () => grenzen.lobby(bron, ctx.email)) : null;
+    const grens = name === 'start' && ctx.host ? transactie(db, () => grenzen.lobby(bron, ctx.email))
+      : name === 'herkennen' && /^[0-9a-f]{64}$/.test(invoer.kenmerk) ? grenzen.kenmerk(bron, ctx.computerId, invoer.kenmerk) : null;
     if (grens) {
       toegang.tel(grens, bron);
       return mislukt(GRENS_TEKST[grens]);
     }
     const uit = roepTool(name, invoer, { ...ctx, nu: klok() }, keuze);
-    // Alles behalve nieuws is iets doen (zie activiteit.mjs). Pas hierna: wie start of meedoet, zit dan in een lobby.
-    if (name !== 'nieuws') activiteit.noteer(ctx.computerId, zelf);
+    // Alles behalve nieuws en herkennen is iets doen (zie activiteit.mjs): die stuurt de plugin zelf. Pas hierna: wie start of meedoet, zit dan in een lobby.
+    // Behalve als de plugin zegt dat er een beurt loopt: dan werkt de AI, ook als hij in de lobby niets zegt.
+    if (name === 'nieuws' ? !uit.isError && looptBeurt(invoer) : name !== 'herkennen') activiteit.noteer(ctx.computerId, zelf, lobbyBij(ctx, invoer.lobby));
     if (name === 'start' && !uit.isError) grenzen.tel('lobbys', bron);
     return uit;
   }

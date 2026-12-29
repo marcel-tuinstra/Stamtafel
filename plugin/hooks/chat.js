@@ -115,6 +115,8 @@ export async function chatStopt($, sessie) {
 // Nieuws voor deze chat. Mag het niet meer, dan hoort de chat er niet meer bij en zeggen we dat één keer.
 export async function nieuws($, k, invoer, timeoutMs) {
   const uit = await roep($, k.hub, 'nieuws', { sessie: k.sessie, lobby: k.lobby, ...invoer }, timeoutMs);
+  // Ging de hub net terug naar een oudere versie, dan wijst hij alleen dat ene veld af. Zonder dat veld is te zien of de chat er nog bij hoort.
+  if (uit.isFout && invoer.bezig) return nieuws($, k, { ...invoer, bezig: undefined }, timeoutMs);
   if (uit.isFout) {
     await laatLos($);
     const reden = uit.reden === 'sleutel' ? GEEN_TOEGANG : NIET_MEER;
