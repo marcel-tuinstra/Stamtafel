@@ -57,7 +57,8 @@ Dit is de afspraak over de hub, de plugin en de tests. Tekst tussen `aanhalingst
 | `codex-plugin/skills/lobby/`, `.codex-plugin/plugin.json`, `.mcp.json` | de skill `lobby:lobby` en wat Codex nodig heeft om de plugin te laden |
 | `tests/` | §15 |
 | `meting/` | meting van het wekken: `opzet.md`, `uitslag.md`, `meet.mjs`, `controle.mjs` |
-| `README.md` | gebruik, starten en beheer |
+| `README.md` | wat het is en hoe je het probeert |
+| `docs/handleiding.md` | meedoen, gebruik, starten en beheer |
 | `package.json`, `.gitignore` | `"type":"module"`, `"private":true`, `scripts.start`, `scripts.test`; negeert `data/`, `*.env`, `*.pem`, `*.key`, `plugin/tsconfig.json` en `plugin/.claude-plugin/types/` |
 
 ### Exports (vast, tests gebruiken ze direct)
