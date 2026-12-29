@@ -117,6 +117,7 @@ function berichtTekst(g, email, lijst, namen, lobbyId) {
   if (g.soort === 'verdacht' || g.soort === 'stil') return `van de lobby zelf, alleen voor de host: ${g.tekst}`;
   if (g.soort === 'sessie') return `nieuwe sessie gestart door ${door}: wie niet is teruggehaald, doet niet meer mee`;
   if (g.soort === 'heropend') return `weer geopend door ${door}`;
+  if (g.soort === 'gesloten' && g.tekst === 'beheerder') return 'de lobby is gesloten door wie de hub beheert';
   if (g.soort === 'gesloten') return g.tekst === 'stil' ? 'de lobby is dicht gegaan: 30 dagen gebeurde er niets' : `gesloten door ${door}`;
   const los = namen.los(g.door, g.computer_id);
   const { voor, tekst } = bedoeld(g, email, namen, lobbyId);

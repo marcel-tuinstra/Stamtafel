@@ -163,6 +163,11 @@ export function leesInstellingen(env) {
     proxies,
     ipLijst,
     domeinen,
+    // Wat in lobby.env staat, wint van wat op /hubbeheer staat (zie lijsten.mjs). null: de regel staat er niet.
+    vast: {
+      wie: w.LOBBY_DOMEINEN ? domeinen : null,
+      net: ipLijst ? w.LOBBY_IP_ADRESSEN.split(',').map((deel) => deel.trim()).filter(Boolean) : null,
+    },
     merk: leesMerk(w),
     kopie: leesKopie(w),
     data: data === ':memory:' ? data : resolve(data),

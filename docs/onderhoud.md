@@ -2,7 +2,7 @@
 
 [Alle uitleg](handleiding.md)
 
-Gebruik hetzelfde `lobby.env` als de hub. Dit werkt terwijl de hub draait.
+Gebruik hetzelfde `lobby.env` als de hub. Dit werkt terwijl de hub draait. Veel kan ook in de browser, op [`/hubbeheer`](hubbeheer.md).
 
 Iemand is zijn computer kwijt, of krijgt er een tweede bij. Met een persoonlijke link houdt die persoon zijn eigen naam en zijn lobby's:
 
@@ -10,7 +10,7 @@ Iemand is zijn computer kwijt, of krijgt er een tweede bij. Met een persoonlijke
 node --env-file=lobby.env bin/lobby.mjs host daan
 ```
 
-De link werkt één keer, 24 uur lang. Stuur hem alleen naar die persoon: wie hem gebruikt, is `daan`. Kijk eerst met `lobby mensen` of dat echt de naam van die persoon is. Iedereen kiest zelf een naam, dus een ander kan hem ook hebben. Bestaat de naam al, dan zegt het commando dat erbij. Heb je `LOBBY_DOMEINEN` ingesteld, dan mag die persoon daarna ook lobby's starten.
+De link werkt één keer, 24 uur lang. Stuur hem alleen naar die persoon: wie hem gebruikt, is `daan`. Kijk eerst met `lobby mensen` of dat echt de naam van die persoon is. Iedereen kiest zelf een naam, dus een ander kan hem ook hebben. Bestaat de naam al, dan zegt het commando dat erbij. Is er een lijst van wie mag starten, dan mag die persoon daarna ook lobby's starten.
 
 Wie heeft er een sleutel?
 
@@ -28,9 +28,20 @@ De uitnodigingslinks van de lobby's van die persoon werken dan ook niet meer. De
 
 **Is de computer gestolen?** Trek dan eerst elke sleutel in die de dief kan hebben, ook van computers die hij er zelf bij zette. Maak daarna pas een nieuwe link met `lobby host`. Doe je het andersom, dan kan de dief de nieuwe computer er weer uit halen.
 
+De opdrachten voor het beheer van de hele hub:
+
+```sh
+node --env-file=lobby.env bin/lobby.mjs beheerder      # link om een apparaat in te loggen op /hubbeheer
+node --env-file=lobby.env bin/lobby.mjs beheerder weg  # alle beheerapparaten vergeten
+node --env-file=lobby.env bin/lobby.mjs toegang        # wie mag starten en vanaf welk netwerk
+node --env-file=lobby.env bin/lobby.mjs toegang open   # de netwerklijst van het scherm leegmaken
+```
+
 ## De hub bijwerken
 
 Stop de hub eerst, zet dan de nieuwe versie neer en start hem opnieuw. Voer ook geen ander `lobby`-commando van de nieuwe versie uit terwijl de oude hub nog draait: dat past de database al aan. Een hub van heel vroeger start daarna niet meer met die database.
+
+**Terug naar een hub van voor uitgave 15?** Die kent de lijsten van `/hubbeheer` niet: dan komt iedereen er weer in. Draai eerst `lobby toegang` en zet de regels die je krijgt in `lobby.env`. Losse e-mailadressen kent een oudere hub niet. Ga je later weer vooruit, draai dan `lobby beheerder weg`: anders komen oude beheerapparaten er weer in, ook als je tussendoor alles introk.
 
 **Terug naar een vorige versie** kan (gebruik je versleutelde kopieën, [haal dan eerst twee regels weg](kopieen.md#terug-naar-een-hub-van-voor-uitgave-14)): stop de hub, zet de oude versie terug en start hem weer. Tot en met uitgave 11 hoef je verder niets te doen. Je lobby's, mensen en links blijven werken. Het nummer van een uitgave staat onderaan de lijst in `src/uitgave.mjs`.
 
@@ -48,7 +59,7 @@ EINDE
 
 Dat haalt die berichten weg en trekt de ongebruikte links van een nieuwe sessie in. Wie net met zo'n link terugkwam en daarna niets meer deed, heeft een nieuwe link nodig.
 
-**Stond er `LOBBY_CODE_VERPLICHT` in je instellingen?** Haal die regel weg, anders start de hub niet. Iedereen mag nu een lobby starten, tenzij je `LOBBY_DOMEINEN` of `LOBBY_IP_ADRESSEN` instelt.
+**Stond er `LOBBY_CODE_VERPLICHT` in je instellingen?** Haal die regel weg, anders start de hub niet. Iedereen mag nu een lobby starten, tenzij je een lijst zet: op `/hubbeheer`, of met `LOBBY_DOMEINEN` of `LOBBY_IP_ADRESSEN`.
 
 **De plugin meldt zich vanzelf.** Heeft een computer een andere versie dan jouw hub uitdeelt, dan vertelt Claude dat één keer, bij het eerstvolgende bericht in een chat met een lobby. Daarna komt er een venster met `Ja, nu bijwerken` en `Nu niet`. Na een ja gebeurt het vanzelf. Je naam, je lobby's en je werk blijven. In een app typ je daarna zelf nog `/reload-plugins`, of je begint een nieuwe chat.
 

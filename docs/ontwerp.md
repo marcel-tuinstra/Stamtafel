@@ -12,6 +12,10 @@ Dit is de afspraak over de hub, de plugin en de tests. Tekst tussen `aanhalingst
 | `src/netwerk.mjs` | IP-adressen, lijsten, doorgestuurd IP (§4) |
 | `src/toegang.mjs` | keuring van elk verzoek, rem op raden, weigerteksten en telling (§5) |
 | `src/sleutels.mjs` | links en sleutels (§5) |
+| `src/lijsten.mjs` | wie mag starten en vanaf welk netwerk: `lobby.env` of wat op `/hubbeheer` staat (§14a) |
+| `src/hubbeheer.mjs` | het beheer van de hele hub: link, beheerapparaten, stand en handelingen (§14a) |
+| `src/hubbeheerpagina.mjs` | het scherm van `/hubbeheer` (§14a) |
+| `src/weigerpagina.mjs` | wat een browser ziet die niet op de netwerklijst staat (§14a) |
 | `src/adresboek.mjs` | mensen op e-mailadres op de lijst van een lobby (§5) |
 | `src/hernoemen.mjs` | een andere naam kiezen (§5) |
 | `src/koppelen.mjs` | nog een computer van dezelfde persoon erbij, en een computer weghalen (§5) |
@@ -83,7 +87,15 @@ sessie.mjs        openBeheer(ctx, verwijzing), nieuweSessie(ctx, verwijzing, mee
 sleutels.mjs      maakSleutels(db, { klok }) -> { zoek, maakLink, linkVan, trekLinksIn, bekijk, wissel, registreer, geef,
                     lijst, trekIn }
                     leesCode(tekst), linkFout(reden, max) -> { status, tekst }
-toegang.mjs       maakToegang({ instellingen, db, sleutels, klok, log }), startTekst(instellingen), netwerkTekst(instellingen)
+toegang.mjs       maakToegang({ instellingen, db, sleutels, klok, log, lijsten }), startTekst({ domeinen }), netwerkTekst({ ipLijst, bereik })
+lijsten.mjs       maakLijsten({ db, instellingen }) -> { vast(soort), regels(soort), zet(soort, regels), overgenomen(soort), neemOver(soort),
+                    magStarten(email), netwerk() }     soort: 'wie' | 'net'
+                    leesRegel(soort, tekst) -> string | null, MAX_REGELS
+hubbeheer.mjs     nieuweBeheerLink(db, nu) -> geheim, vergeetBeheerders(db) -> aantal,
+                  maakHubbeheer({ db, klok, toegang, lijsten, sleutels, instellingen }) -> { apparaat(geheim), link, onthoud, stand, doe }
+                    LINK_MINUTEN, DAGEN
+hubbeheerpagina.mjs  hubbeheerPagina({ merk }) -> { koppen, html }
+weigerpagina.mjs  weigerPagina({ reden, ip, merk }) -> { koppen, html }
 grenzen.mjs       GRENZEN, GRENS_TEKST, maakGrenzen({ db, klok, grenzen }) -> { sleutel(bron), lobby(bron, wie), tel(soort, bron) }
 opslag.mjs        openOpslag(map) -> db, STARTEN_MAG_NIET, LobbyFout, transactie en de lobbyregels
 tools.mjs         TOOL_LIJST, instructies(plugin), bestaatTool(naam), roepTool(naam, invoer, ctx)
@@ -103,7 +115,7 @@ lobby.js          register(on, options)
 
 `behandel`, `statusPagina`, `uitnodigingsPagina` en `beheerPagina` zijn synchroon. Hun `koppen` hebben `content-type` (een pagina ook CSP); de algemene koppen van §6 zet de hub op elk antwoord.
 
-`klok()` geeft milliseconden. Alle tijden en termijnen in de hub gebruiken `klok`; alleen het keuren van het certificaat bij het starten gebruikt de echte tijd. `Instellingen` = `{ adres, host, manier, bereik, luister, poort, tls: { cert, key } | null, proxies, ipLijst, domeinen: string[], merk: { naam, kleur }, data, waarschuwingen: string[] }`. `manier` is `lokaal`, `lan`, `certificaat` of `proxy`: met `LOBBY_PROXIES` is het `proxy`, met een certificaat `certificaat`, anders (http) `lokaal` of `lan` naar het bereik van het adres. `adres` is de origin zonder schuine streep. `proxies` en `ipLijst` zijn een IP-lijst of `null`. `ipLijst` is alleen `LOBBY_IP_ADRESSEN`; de reeksen voor het eigen netwerk (§3) past de hub zelf toe.
+`klok()` geeft milliseconden. Alle tijden en termijnen in de hub gebruiken `klok`; alleen het keuren van het certificaat bij het starten gebruikt de echte tijd. `Instellingen` = `{ adres, host, manier, bereik, luister, poort, tls: { cert, key } | null, proxies, ipLijst, domeinen: string[], merk: { naam, kleur }, data, waarschuwingen: string[] }`. `manier` is `lokaal`, `lan`, `certificaat` of `proxy`: met `LOBBY_PROXIES` is het `proxy`, met een certificaat `certificaat`, anders (http) `lokaal` of `lan` naar het bereik van het adres. `adres` is de origin zonder schuine streep. `proxies` en `ipLijst` zijn een IP-lijst of `null`. `ipLijst` is alleen `LOBBY_IP_ADRESSEN`; de reeksen voor het eigen netwerk (§3) past de hub zelf toe. `vast` = `{ wie, net }`: wat `LOBBY_DOMEINEN` en `LOBBY_IP_ADRESSEN` zeggen, of `null` als de regel er niet staat.
 
 ## 2. Commando's
 ```
@@ -111,6 +123,9 @@ lobby start
 lobby host <wie>
 lobby mensen
 lobby weg <id>
+lobby alles-intrekken [--ja]
+lobby beheerder [weg]
+lobby toegang [open]
 ```
 Instellingen komen uit de omgeving, dus uit een bestand met `node --env-file=lobby.env bin/lobby.mjs …`. De beheercommando's lezen dezelfde instellingen en werken terwijl de hub draait.
 
@@ -120,6 +135,8 @@ Instellingen komen uit de omgeving, dus uit een bestand met `node --env-file=lob
 | `host <wie>` | `Persoonlijke link voor {wie} (24 uur geldig, werkt één keer):` en de link. Wie de link gebruikt, is die naam of dat adres. Voor een verloren of tweede computer. Daarna `Let op: {wie} is er al, laatst gebruikt {tijd}. …` of `Er is nog niemand die {wie} heet.`, want iedereen kiest zelf een naam |
 | `mensen` | per sleutel één regel: id, wie, laatst gebruikt (of `-`), `geldig`/`ingetrokken`. Leeg: `Nog niemand.` |
 | `weg <id>` | `Sleutel {id} is ingetrokken, en ook de links van de lobby's van die persoon. De host kan een nieuwe maken.` |
+| `beheerder` | een link `{adres}/hubbeheer#{geheim}`, 15 minuten, één keer (§14a). `beheerder weg`: alle beheerapparaten en links weg |
+| `toegang` | de twee lijsten zoals ze nu gelden, waar ze vandaan komen, en de regels voor `lobby.env` van een oudere hub. `toegang open`: de netwerklijst van het scherm leegmaken |
 
 Fout: `Fout: …` op stderr, exitcode 1, geen stacktrace. Teksten: `Dit is geen naam of e-mailadres.` / `Er is geen geldige sleutel met id {id}.` / `Poort {poort} op {luister} is al in gebruik.` / `Dit commando ken ik niet.` en `Deze optie ken ik niet.`, met het gebruik eronder. SIGINT en SIGTERM sluiten netjes af.
 
@@ -140,7 +157,7 @@ Fout: `Fout: …` op stderr, exitcode 1, geen stacktrace. Teksten: `Dit is geen 
 
 **Bereik van een adres.** Lokaal: `localhost`, `*.localhost`, 127.0.0.0/8, `::1`. Eigen netwerk: 10/8, 172.16/12, 192.168/16, 169.254/16, fc00::/7, fe80::/10 en namen op `.local`. Al het andere is openbaar, ook elke andere naam: de hub zoekt niets op in DNS. IPv4-mapped telt als IPv4.
 
-**Wie mag starten.** Iedereen die de hub bereikt, ook op een openbaar adres. `LOBBY_DOMEINEN` en `LOBBY_IP_ADRESSEN` beperken dat, los of samen. Samen is aan allebei voldoen. Meedoen kan altijd alleen met een uitnodiging.
+**Wie mag starten.** Iedereen die de hub bereikt, ook op een openbaar adres. `LOBBY_DOMEINEN` en `LOBBY_IP_ADRESSEN` beperken dat, los of samen. Staat zo'n instelling er niet, dan gelden de lijsten van `/hubbeheer` (§14a), die ook losse e-mailadressen mogen hebben. Samen is aan allebei voldoen. Meedoen kan altijd alleen met een uitnodiging.
 
 **Eigen netwerk is ook echt eigen.** Is het bereik lokaal of eigen netwerk en is er geen IP-lijst, dan gelden de lokale en eigen reeksen hierboven als IP-lijst. Een doorgezette poort in de router opent de hub dan niet. Een ingestelde lijst vervangt deze lijst helemaal.
 
@@ -193,7 +210,7 @@ Een **link** laat iemand binnen. Een **sleutel** zegt daarna wie dat is.
 - **Anders heten** (tool `naam`). De naam verandert in één transactie in alle tabellen (`PLEKKEN` in `src/hernoemen.mjs`), dus lobby's, taken, rechten en het adresboek blijven van dezelfde persoon. Wat iemand in vrije tekst schreef, blijft staan. Een bezette naam mag niet, ook niet met een nummer erachter: dan hoort de gebruiker het en kiest die zelf. De oude naam blijft bezet (`hernoemd`) en alleen de eigenaar ervan mag hem terugnemen. Noemt iemand die hem kent de oude naam, dan komt het bij de goede persoon. Een vreemde hoort de nieuwe naam niet. Hooguit 5 keer per dag. De anderen in zijn open lobby's krijgen het bericht `{nieuw} heette eerst {oud}`; dat wekt niemand.
 - **Een persoon is een naam of een e-mailadres.** In de database en de code heet dit veld `email`.
 - **E-mail:** trimmen, kleine letters, hooguit 254 tekens, precies één `@`, `^[\p{L}\p{M}\p{N}._%+'&-]{1,64}@([a-z0-9-]+\.)+[a-z0-9-]{2,63}$`, geen onzichtbare tekens. Voor de `@` alleen gewone tekens: een adres komt ook in meldingen buiten de afbakening.
-- **Toegestaan domein:** is `LOBBY_DOMEINEN` leeg of `*`, dan elk domein; anders alleen een domein op de lijst. Heel domein vergelijken, dus geen subdomeinen. Dit geldt alleen voor een lobby starten (`/host`). Meedoen met een link vraagt geen domein.
+- **Toegestaan domein:** is `LOBBY_DOMEINEN` leeg of `*`, dan elk domein; anders alleen een domein op de lijst. Heel domein vergelijken, dus geen subdomeinen. Dit geldt alleen voor een lobby starten (`/host`). Meedoen met een link vraagt geen domein. Een lijst van `/hubbeheer` mag naast domeinen ook hele adressen hebben.
 
 ### Mensen op e-mailadres
 De eigenaar zet adressen op de lijst van zijn lobby (`start` met `mensen`, of `nodig_uit` met `wie`). De eerste keer heeft iemand een link nodig, daarna niet meer.
@@ -256,7 +273,7 @@ Sinds uitgave 13. Een adres is te verzinnen, dus dit is een voorstel dat een men
 Daarna: is de sleutel goed, dan komt er geen nieuwe en doet die persoon mee. Anders, of als de link bij een andere persoon hoort, komt er een nieuwe. Een lobbylink zet die persoon in de lobby (§8), een persoonlijke link geeft `host` aan al zijn sleutels. Alles gebeurt in één transactie, zodat niet iedereen tegelijk de laatste plek krijgt.
 
 ### Hosten
-Een lobby starten mag iedereen met een sleutel. Wie er nog geen heeft, haalt hem met `POST /host` en `{ naam }`. Is er een domeinlijst, dan moet de sleutel `host` hebben. Dat komt van `POST /host` met een `email` van een toegestaan domein, of van een persoonlijke link. De hub vraagt wat er mist, in deze volgorde:
+Een lobby starten mag iedereen met een sleutel. Wie er nog geen heeft, haalt hem met `POST /host` en `{ naam }`. Is er een lijst van wie mag starten, dan moet de sleutel `host` hebben. Dat komt van `POST /host` met een `email` dat op de lijst staat (zelf of zijn domein), of van een persoonlijke link. De hub vraagt wat er mist, in deze volgorde:
 - Domeinlijst, nog geen `host` en geen adres: `email`. Domein niet toegestaan of adres ongeldig: `domein`.
 - Geen goede sleutel: eerst de grenzen hieronder, dan zonder bruikbare naam `naam`.
 - Met een goede sleutel blijf je wie je was. Zo raakt een gast die zelf gaat starten zijn andere lobby's niet kwijt.
@@ -306,13 +323,14 @@ De hub keurt elke `tools/call` opnieuw, van boven naar beneden:
 | `GET /`, `GET /status.json` | statuspagina en dezelfde cijfers (§12) |
 | `GET /letter.woff2` | het lettertype uit `web/`, met `Cache-Control: public, max-age=31536000, immutable`; ontbreekt het bestand, dan 404 |
 | `GET /beheer`, `POST /beheer/open`, `/beheer/stand`, `/beheer/doe`, `/beheer/sluit` | het beheerscherm (§14) |
+| `GET /hubbeheer`, `POST /hubbeheer/link`, `/hubbeheer/onthoud`, `/hubbeheer/stand`, `/hubbeheer/doe` | het beheer van de hele hub (§14a) |
 | `GET /marketplace.json`, `GET /lobby.zip` | de plugin zonder git (§11) |
 | `GET /plugin.git/info/refs`, `POST /plugin.git/git-upload-pack` | de plugin met git (§11) |
 | iets anders | 404 `Niet gevonden.` |
 
 `/meedoen` en `/host` antwoorden met JSON: `{ ok: true, sleutel?, wie, lobby: { id, naam, rol } | null }` (`/meedoen` ook `host`) of `{ ok: false, reden, tekst }`, beide met status 200. `sleutel` staat er alleen als hij nieuw is. Een geweigerd IP geeft 403, geen JSON-object als inhoud 400 (`ongeldig`), een fout in de hub 500 (`hub`).
 
-Volgorde voor elk verzoek: Host, dan IP (regel 1 tot en met 3 van §5), dan de route. `/mcp` weigert zacht via §5, `/meedoen` en `/host` met 403 en JSON, andere routes met 403 en de weigerzin als `text/plain`.
+Volgorde voor elk verzoek: Host, dan IP (regel 1 tot en met 3 van §5), dan de route. `/mcp` weigert zacht via §5, `/meedoen` en `/host` met 403 en JSON, andere routes met 403 en de weigerzin als `text/plain`. Een `GET` van een browser (`Accept` met `text/html`) die op `ip` of `ip_onbekend` stuit, krijgt de weigerpagina (§14a). `/hubbeheer`, zijn routes en `/letter.woff2` volgen de IP-lijst niet.
 
 - **Host** (tegen DNS-rebinding): de naam moet de host van `LOBBY_ADRES` zijn, de poort telt niet. Is het adres lokaal, dan mogen ook `127.0.0.1`, `localhost` en `[::1]`. Anders 421 `Onbekende Host-kop. Gebruik {adres}. Achter een proxy: laat die de Host-kop doorgeven.`
 - **POST** op `/mcp`, `/meedoen` en `/host`: een `Origin` die niet gelijk is aan `LOBBY_ADRES` geeft 403 `Verzoek vanaf een andere website geweigerd.`; een andere methode 405 met `Allow: POST`; geen `content-type: application/json` 415. Nergens CORS-koppen.
@@ -367,6 +385,9 @@ Volgorde voor elk verzoek: Host, dan IP (regel 1 tot en met 3 van §5), dan de r
 | `raad_pogingen` | `uur` PK, `aantal`: hetzelfde met hooguit 10 per adres per dag, voor de drempel van `verdacht` |
 | `blijvend` | `naam` PK, `waarde`: `ingevoerd` (wanneer dit erbij kwam) en `lobbys` (hoeveel er gestart zijn) |
 | `hartslag` | één rij: `sinds`, `laatst` |
+| `hub_lijsten` | (`soort` `wie`/`net`, `regel`) PK: de lijsten van `/hubbeheer` |
+| `hub_links` | `hash` PK, `tot`, `gebruikt_op`, `apparaat`: beheerlinks |
+| `hub_apparaten` | `id` PK, `hash`, `naam`, `gemaakt_op`, `laatst_op`: onthouden beheerapparaten |
 | `verdacht` | (`lobby_id`, `wie`) PK, `computer_id`, `op`, `aantal`, `bekend` 0/1 |
 | `eruit` | (`lobby_id`, `wie`) PK, `rol`, `status`, `op`: wat iemand was, zodat de host hem kan terugzetten |
 | `sessies` | `lobby_id` PK, `nummer`, `begonnen_op`, `code`, `host_hash`, `tot`, `computer_id` |
@@ -924,7 +945,7 @@ Alleen als de computer nog geen geldige sleutel voor die hub heeft: `Onder welke
 | hub weg, in een chat met een lobby | één keer per storing een korte melding: `De lobby is even niet bereikbaar. Je kunt gewoon doorwerken.` |
 | sleutel ingetrokken | de zin van `sleutel` in §5 |
 | uit de lobby gehaald | `Je bent uit deze lobby gehaald. Deze chat gaat gewoon verder zonder. Klopt dat niet, vraag het dan aan de eigenaar.` Claude hoort het bij het volgende bericht ook, anders vertelt hij uit het gesprek van eerder dat je nog meedoet |
-| starten mag niet (alleen met een domeinlijst) | `Een lobby starten kan hier alleen met een e-mailadres van een bedrijf dat op de lijst staat. Vraag een collega met zo'n adres om de lobby te starten en jou uit te nodigen. Meedoen met een uitnodiging kan altijd.` |
+| starten mag niet (alleen met een domeinlijst) | `Een lobby starten kan hier alleen met een e-mailadres dat op de lijst staat. Vraag een collega met zo'n adres om de lobby te starten en jou uit te nodigen. Meedoen met een uitnodiging kan altijd.` |
 
 ## 14. Beheer en nieuwe sessie
 Alles geldt voor één lobby en alleen voor de eigenaar. Wat je in het scherm doet, volgt dezelfde regels als in de chat.
@@ -975,6 +996,17 @@ Voor als er iemand in zit die er niet hoort, of een link is uitgelekt. Een nieuw
 ### Heropenen
 `beheer` met `doe: "heropen"` of `Open weer` in het scherm zet een gesloten lobby weer open. De oude links blijven ingetrokken.
 
+## 14a. Beheer van de hele hub
+`/hubbeheer` is voor wie de hub draait. Uitleg voor die persoon: `hubbeheer.md`.
+
+- **De lijsten.** Staat `LOBBY_DOMEINEN` of `LOBBY_IP_ADRESSEN` in de omgeving, dan geldt die (`vast`). Anders de regels in `hub_lijsten`. De hub leest ze bij elk verzoek. Leeg `wie`: iedereen mag starten. Leeg `net`: overal, of bij een hub voor het eigen netwerk de eigen reeksen. Hooguit 100 regels per lijst; een regel is een e-mailadres of domein (`wie`), of een adres of reeks (`net`), en gaat door het filter van `geheim.mjs`.
+- **Erin.** `lobby beheerder` maakt een geheim van 32 tekens, 15 minuten, één keer. Het staat achter `#` in de link. Kijken (`/hubbeheer/link`) verbruikt niets; `/hubbeheer/onthoud` wel en zet het koekje: `HttpOnly; SameSite=Strict; Path=/hubbeheer`, 30 dagen na het laatste gebruik, op https `Secure` en `__Secure-hubbeheer`, anders `hubbeheer`. Van link en apparaat staat alleen de hash in de database. Foute links tellen niet mee bij het raden van codes (§5) en worden niet geremd: het geheim is niet te raden, en een rem zou de beheerder buiten kunnen houden.
+- **Routes.** `POST`, JSON, `Origin` verplicht en gelijk aan `LOBBY_ADRES`. Ze volgen de IP-lijst niet, ook niet die uit de omgeving; een hub voor het eigen netwerk houdt ze binnen de eigen reeksen. `GET /hubbeheer` is voor iedereen dezelfde pagina zonder gegevens; wie niet op de lijst staat en nog niet onthouden is, ziet hem zonder naam en kleur van de hub.
+- **Antwoorden.** `link` `{ geheim }` en `onthoud` `{ geheim }`: `{ ok }` of `{ ok: false, reden: "onbekend"|"gebruikt"|"verlopen"|"te_vaak", tekst }`. `stand` `{ mensen?: { zoek, tot }, lobbys?: { zoek, tot } }`: `{ ok, stand }`. `doe` `{ doe, … }`: `{ ok, stand }`, of met `reden` `kan_niet`, `eigen_adres` of `ongeldig`. Zonder geldig koekje: `reden: "slot"`.
+- **`stand`.** `{ nu, jij: { adres, net, opLijst }, wie: { vast, overgenomen, regels }, net: { …, thuis }, mensen: { totaal, computers, gevonden, rijen }, lobbys: { totaal, gevonden, rijen }, apparaten, kopie: null | { laatst }, geweigerd }`. Twintig mensen en lobby's per keer. Geen berichten, dossiers, codes of sleutels.
+- **`doe`.** `erbij {soort, regel, toch}`, `weg {soort, regel, toch}`, `neem_over {soort}`, `computer_weg {id}` (zoals `lobby weg`), `lobby_sluit {id}` (de gebeurtenis `gesloten` met tekst `beheerder`, van de hub), `vergeet {id}`, `alles {woord: "alles"}` (zoals `alles-intrekken`, maar dit apparaat blijft). Een netwerklijst die je eigen adres buitensluit, vraagt eerst om `toch`.
+- **Weigerpagina.** Status 403, met alleen het adres van de bezoeker (IPv6 als /64). Is het adres onbekend, dan zonder bericht om te sturen. Plugins en git houden de zin van §5.
+
 ## 15. Afspraken voor de tests
 `node --test tests/`.
 
@@ -990,6 +1022,7 @@ Voor als er iemand in zit die er niet hoort, of een link is uitgelekt. Een nieuw
 | `kort`, `nieuws`, `tussendoor`, `wekken` `.test.mjs` | dossier, nieuws, database van versie 1 en 2, §10 |
 | `computers`, `dicht`, `eigen-klaar`, `overdracht`, `zonder-plugin` `.test.mjs` | meer computers van één persoon (§5, §10) |
 | `activiteit`, `pagina` `.test.mjs` | §12: cijfers, stil en dicht, en wat de openbare pagina's tonen |
+| `hubbeheer.test.mjs` | §14a |
 | `sessie`, `beheer`, `beheer-tool` `.test.mjs` | §14: sleutels, koekje, routes, nieuwe sessie, de tool `beheer`, en wat de lijst en de bovenste kaart zeggen |
 | `schema-oud.sql` | het schema van uitgave 10, voor de proef met een oude database |
 | `plugin.test.mjs` | zip, `marketplace.json`, git en de ingevulde berichten |

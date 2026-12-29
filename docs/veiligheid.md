@@ -16,16 +16,16 @@ Klopt er iets niet, zeg dan "Kees is kim@voorbeeld.nl" of "dat is Daan niet". Ha
 
 **Een gast** kan alleen in de lobby waarvoor hij is uitgenodigd.
 
-**Een lobby starten** mag iedereen die de hub bereikt. Je ziet daarmee alleen je eigen lobby's, niet die van een ander. Wil je het beperken, zet dan een van deze instellingen, of allebei. Bij allebei moet iemand aan allebei voldoen.
+**Een lobby starten** mag iedereen die de hub bereikt. Je ziet daarmee alleen je eigen lobby's, niet die van een ander. Wil je het beperken, zet dan in de browser een [lijst op `/hubbeheer`](hubbeheer.md), of een van deze instellingen in `lobby.env`. Gebruik je allebei de soorten, dan moet iemand aan allebei voldoen. Wat in `lobby.env` staat, wint.
 
 | Instelling | Wat het doet |
 |---|---|
-| `LOBBY_IP_ADRESSEN` | Alleen deze IP-adressen en reeksen bereiken de hub, bijvoorbeeld `203.0.113.0/24`. Dat geldt ook voor gasten met een uitnodiging en voor het installeren. |
+| `LOBBY_IP_ADRESSEN` | Alleen deze IP-adressen en reeksen bereiken de hub, bijvoorbeeld `203.0.113.0/24`. Dat geldt ook voor gasten met een uitnodiging en voor het installeren. De uitzondering is [`/hubbeheer`](hubbeheer.md): die pagina volgt de lijst niet, zodat je jezelf niet buitensluit. Alleen een hub voor je eigen netwerk houdt hem binnen dat netwerk. |
 | `LOBBY_DOMEINEN` | Alleen wie een e-mailadres met zo'n domein opgeeft, mag een lobby starten, bijvoorbeeld `voorbeeld.nl`. Zet een komma tussen meer domeinen. Een gast met een uitnodiging mag van elk domein zijn. |
 
-**Een e-mailadres is te verzinnen.** Er is geen login, dus de hub kijkt niet of het adres echt van jou is. Een domein houdt vergissingen tegen, geen kwade wil. Wil je zeker weten dat alleen je eigen mensen erbij kunnen, gebruik dan `LOBBY_IP_ADRESSEN`. Een adres op je lijst werkt net zo: het geldt pas samen met jouw link.
+**Een e-mailadres is te verzinnen.** Er is geen login, dus de hub kijkt niet of het adres echt van jou is. Een domein houdt vergissingen tegen, geen kwade wil. Wil je zeker weten dat alleen je eigen mensen erbij kunnen, gebruik dan een lijst met netwerken. Een adres op je lijst werkt net zo: het geldt pas samen met jouw link.
 
-**Wanneer vraagt de plugin om je e-mailadres?** In twee gevallen, en het gaat pas naar de hub als je het kiest. Los daarvan leest de plugin het adres van je account op je eigen computer en stuurt er alleen een afdruk van, om een tweede computer van jou te herkennen (zie [Werken op meer computers](computers.md)). De plugin voor ChatGPT vraagt het adres daarvoor aan Codex zelf; het bestand met je inlog leest hij niet. Bij het starten, als er een domein is ingesteld: dat adres bewaart de hub niet. En bij het meedoen, als degene die je uitnodigt nog op een adres wacht: staat jouw adres op die lijst, dan onthoudt de hub het, alleen voor die persoon.
+**Wanneer vraagt de plugin om je e-mailadres?** In twee gevallen, en het gaat pas naar de hub als je het kiest. Los daarvan leest de plugin het adres van je account op je eigen computer en stuurt er alleen een afdruk van, om een tweede computer van jou te herkennen (zie [Werken op meer computers](computers.md)). De plugin voor ChatGPT vraagt het adres daarvoor aan Codex zelf; het bestand met je inlog leest hij niet. Bij het starten, als er een lijst is van wie mag starten: dat adres bewaart de hub niet. En bij het meedoen, als degene die je uitnodigt nog op een adres wacht: staat jouw adres op die lijst, dan onthoudt de hub het, alleen voor die persoon.
 
 Wie één keer een goed adres opgaf, mag blijven starten, ook als je de lijst later verandert. Haal zo iemand weg met `lobby weg`.
 

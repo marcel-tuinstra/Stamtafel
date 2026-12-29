@@ -409,8 +409,8 @@ test('alleen nieuwe tabellen: het versienummer van de database blijft gelijk, en
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, 4);
   db.close();
   const kaal = new DatabaseSync(join(map, 'lobby.db'), { readOnly: true });
-  const sql = kaal.prepare("SELECT sql FROM sqlite_master WHERE tbl_name IN ('kenmerken', 'aanvragen', 'afgewezen', 'herken_gemeld') AND sql IS NOT NULL").all();
-  assert.equal(sql.length, 5);
+  const sql = kaal.prepare("SELECT sql FROM sqlite_master WHERE tbl_name IN ('kenmerken', 'aanvragen', 'afgewezen', 'herken_gemeld') AND type = 'table'").all();
+  assert.equal(sql.length, 4);
   assert.ok(sql.every((r) => !/REFERENCES/.test(r.sql)));
   kaal.close();
 });

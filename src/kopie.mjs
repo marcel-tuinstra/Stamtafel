@@ -19,6 +19,18 @@ const EIGEN = /^lobby-\d{4}-\d{2}-\d{2}-\d{6}-\d{3}\.kopie$/;
 const HALF = /^lobby-\d{4}-\d{2}-\d{2}-\d{6}-\d{3}\.kopie\.deel$/;
 const TUSSEN = /^\.kopie-/;
 
+// Van wanneer is de nieuwste kopie? De naam draagt de tijd. null: er is er geen te zien.
+export function laatsteKopie(map) {
+  let namen;
+  try {
+    namen = readdirSync(map);
+  } catch {
+    return null;
+  }
+  const naam = namen.filter((n) => EIGEN.test(n)).sort().at(-1);
+  return naam ? Date.parse(naam.replace(/^lobby-(.{10})-(\d\d)(\d\d)(\d\d)-(\d{3})\.kopie$/, '$1T$2:$3:$4.$5Z')) : null;
+}
+
 const openbareSleutel = (x) => createPublicKey({ key: { kty: 'OKP', crv: 'X25519', x }, format: 'jwk' });
 const ruw = (sleutel) => Buffer.from(sleutel.export({ format: 'jwk' }).x, 'base64url');
 const geheimeSleutel = (geheim, openbaar, salt, efemeer, ontvanger) => Buffer.from(

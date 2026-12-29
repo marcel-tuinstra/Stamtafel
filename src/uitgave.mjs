@@ -64,6 +64,10 @@ export const WIJZIGINGEN = [
     'Komt er een computer bij op jouw naam, dan hoor je dat op je andere computers en in het beheerscherm.',
     'Een wachtwoord of sleutel komt niet meer in de lobby terecht: de hub weigert de tekst.',
   ] },
+  { nr: 15, wat: [
+    'Wie de hub beheert, regelt nu in de browser wie een lobby mag starten en vanaf welk netwerk. Daar is de pagina /hubbeheer voor, met een link die op de server gemaakt wordt.',
+    'Komt iemand met de browser niet in de hub, dan zegt een pagina wat die persoon kan doen.',
+  ] },
 ];
 export const NR = WIJZIGINGEN.at(-1).nr;
 // Sinds deze uitgave houdt de plugin de beheerlink bij de AI weg en vraagt hij eerst om een ja.

@@ -1,5 +1,6 @@
 // Wie mag erin: netwerk en sleutel, de rem op raden en de weigerteksten. Bij twijfel weigeren.
 import { createHash } from 'node:crypto';
+import { maakLijsten } from './lijsten.mjs';
 import { ipSleutel, klantIp, maakIpLijst, normaalIp, THUISREEKSEN } from './netwerk.mjs';
 
 const KWARTIER = 15 * 60 * 1000;
@@ -10,7 +11,11 @@ const TE_DRUK = 500;
 // Zo kan één buitenstaander niet de hele hub dichtzetten of elke nieuwkomer verdacht maken.
 const PER_ADRES = 10;
 
-export const startTekst = ({ domeinen }) => (domeinen.length ? 'Alleen met een e-mailadres van een vast domein' : 'Iedereen die hier kan komen');
+export function startTekst({ domeinen }) {
+  if (!domeinen.length) return 'Iedereen die hier kan komen';
+  // Op /hubbeheer mag de lijst ook losse adressen hebben.
+  return domeinen.some((regel) => regel.includes('@')) ? 'Alleen met een e-mailadres op de lijst' : 'Alleen met een e-mailadres van een vast domein';
+}
 
 export function netwerkTekst({ ipLijst, bereik }) {
   if (ipLijst) return 'Vaste lijst van IP-adressen';
@@ -30,10 +35,10 @@ const dagVan = (tijd) => {
   return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((deel) => String(deel).padStart(2, '0')).join('-');
 };
 
-export function maakToegang({ instellingen, db, sleutels, klok, log }) {
+export function maakToegang({ instellingen, db, sleutels, klok, log, lijsten = maakLijsten({ db, instellingen }) }) {
   const { adres, proxies, bereik } = instellingen;
   // Een hub voor het eigen netwerk blijft dicht, ook als de router een poort doorzet.
-  const ipLijst = instellingen.ipLijst ?? (bereik === 'openbaar' ? null : maakIpLijst(THUISREEKSEN));
+  const thuis = bereik === 'openbaar' ? null : maakIpLijst(THUISREEKSEN);
   const fouten = new Map();
   const perAdres = new Map();
   let proxyGemeld = false;
@@ -107,10 +112,20 @@ export function maakToegang({ instellingen, db, sleutels, klok, log }) {
         log('Let op: de proxy stuurt geen bruikbare X-Forwarded-For. Alle bezoekers tellen nu als één adres.');
       }
       let reden = null;
+      // Elke keer opnieuw: een wijziging op /hubbeheer werkt meteen.
+      const ipLijst = lijsten.netwerk() ?? thuis;
       if (proxies && !proxies.bevat(remote)) reden = 'proxy';
       else if (ipLijst && !ip) reden = 'ip_onbekend';
       else if (ipLijst && !ipLijst.bevat(ip)) reden = 'ip';
       return { ip, teller: ip ?? remote, reden };
+    },
+
+    // /hubbeheer en wat die pagina nodig heeft volgen de lijst niet: zo sluit de eigenaar zichzelf niet buiten.
+    // Een hub voor het eigen netwerk houdt ze wel daarbinnen. bron: uit ipVan.
+    zonderLijst(bron) {
+      if (bron.reden === 'proxy') return bron;
+      const reden = !thuis ? null : !bron.ip ? 'ip_onbekend' : thuis.bevat(bron.ip) ? null : 'ip';
+      return { ...bron, reden };
     },
 
     // Wie je bent, komt alleen uit de sleutel. Een foute telt mee bij het raden, maar een goede gaat altijd door.

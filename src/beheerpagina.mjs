@@ -8,7 +8,8 @@ const svg = (klas, dikte, paden) => `<svg class="${klas}" aria-hidden="true" wid
 const VINK = svg('i-goed', 3, '<path d="M5 12.5 10 17.5 19 7"/>');
 const RING = `${svg('i-nog', 2.2, '<circle cx="8" cy="15.5" r="4.5"/><path d="M11.3 12.2 20 3.5M16 7.5l3 3"/>')}${VINK}${svg('i-mis', 3.2, '<path d="M12 5v9M12 19v.1"/>')}`;
 
-const STIJL = `
+// Ook voor /hubbeheer: zelfde kaarten en knoppen.
+export const STIJL = `
 .sessiekop{display:flex;align-items:center;gap:16px;flex-wrap:wrap;font-size:16px}
 .slot{width:100%;max-width:580px;margin:26px auto 0;background:#FFFFFF;border-radius:20px;padding:28px 32px 24px;box-shadow:0 18px 50px rgba(6,18,22,.16);display:flex;flex-direction:column;gap:22px}
 .slot h1{margin:0;font-size:28px;line-height:1.25;font-weight:780;letter-spacing:-.02em;outline:none}

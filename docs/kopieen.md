@@ -41,6 +41,8 @@ Dat maakt een nieuw bestand. Het overschrijft nooit iets. Is de kopie veranderd 
 
 Gebruiken: stop de hub, zet de oude `lobby.db`, `lobby.db-wal` en `lobby.db-shm` in een andere map, zet `terug.db` neer als `lobby.db` in de map van `LOBBY_DATA`, en start de hub. Was er een hack, lees dan de [noodkaart](noodkaart.md): de oude sleutels staan in zo'n kopie weer aan.
 
+**Kijk daarna wie erin mag** met `lobby toegang`, en draai `lobby beheerder weg`. Een kopie van vóór uitgave 15 heeft geen lijsten: dan komt iedereen erin tot je ze op [`/hubbeheer`](hubbeheer.md) weer invult.
+
 ## Terug naar een hub van voor uitgave 14
 
 Een oudere hub kent `LOBBY_KOPIE_SLEUTEL` en `LOBBY_KOPIE_MAP` niet en start dan niet. Haal die twee regels eerst uit je instellingen. De database kun je gewoon blijven gebruiken.

@@ -14,7 +14,15 @@ Draai op de server, in de map van de hub:
 node --env-file=lobby.env bin/lobby.mjs alles-intrekken
 ```
 
-Typ `JA`. Vanaf nu werkt geen computersleutel, uitnodiging, koppelcode, terugkeerlink of beheersleutel meer. Het commando zegt hoeveel het er waren. Namen, lobby's, afspraken en vragen blijven. Werk dat vrijgegeven was, wacht weer op een ja.
+Typ `JA`. Vanaf nu werkt geen computersleutel, uitnodiging, koppelcode, terugkeerlink, beheersleutel of beheerapparaat meer. Het commando zegt hoeveel het er waren. Namen, lobby's, afspraken en vragen blijven. Werk dat vrijgegeven was, wacht weer op een ja.
+
+Kijk daarna wie erin mag, en haal weg wat jij er niet op zette:
+
+```sh
+node --env-file=lobby.env bin/lobby.mjs toegang
+```
+
+Je kunt de regels nakijken op [`/hubbeheer`](hubbeheer.md), met een nieuwe link van `lobby beheerder`.
 
 Lukt dit niet, zet de server dan uit.
 
@@ -26,7 +34,7 @@ Lukt dit niet, zet de server dan uit.
 - Kijk `lobby.env` na, regel voor regel. Staat er iets in wat jij niet zette, haal het weg. Gebruik je [versleutelde kopieën](kopieen.md), maak dan een nieuwe kopiesleutel.
 - Doet de hub zelf https, maak dan ook een nieuw certificaat.
 
-Vertrouw je de database niet meer, zet dan een kopie van vóór de hack terug ([hoe](kopieen.md)). **Draai daarna stap 2 nog een keer**: in een oude kopie staan de oude sleutels weer aan.
+Vertrouw je de database niet meer, zet dan een kopie van vóór de hack terug ([hoe](kopieen.md)). **Draai daarna stap 2 nog een keer**: in een oude kopie staan de oude sleutels, lijsten en beheerapparaten weer aan. Draai ook `lobby beheerder weg`.
 
 Start de hub.
 

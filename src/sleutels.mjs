@@ -265,7 +265,8 @@ export function maakSleutels(db, { klok = Date.now } = {}) {
     trekIn: (id) => transactie(db, () => Boolean(neemAf(db, klok(), String(id), true))),
 
     // Bij een hack: niets van wat er nu rondgaat werkt daarna nog. Namen, lobby's en taken blijven.
-    allesIntrekken: () => transactie(db, () => {
+    // behoud: het beheerapparaat dat dit vanuit /hubbeheer deed. Vanaf de server blijft er geen een.
+    allesIntrekken: ({ behoud = null } = {}) => transactie(db, () => {
       const nu = klok();
       const tel = (van, ...waarden) => db.prepare(`SELECT count(*) AS n FROM ${van}`).get(...waarden).n;
       const link = (welke) => tel(`links WHERE ingetrokken_op IS NULL AND verloopt_op > ? AND gebruikt < max AND ${welke}`, nu);
@@ -277,7 +278,10 @@ export function maakSleutels(db, { klok = Date.now } = {}) {
         terugkeerlinks: link('code IN (SELECT code FROM terug)'),
         persoonlijk: link('wie IS NOT NULL AND code NOT IN (SELECT code FROM koppels)'),
         beheer: tel('sessies WHERE host_hash IS NOT NULL AND tot > ?', nu),
+        apparaten: tel('hub_apparaten WHERE id IS NOT ?', behoud),
       };
+      db.prepare('DELETE FROM hub_apparaten WHERE id IS NOT ?').run(behoud);
+      db.prepare('DELETE FROM hub_links').run();
       for (const { id } of db.prepare('SELECT id FROM sleutels WHERE ingetrokken_op IS NULL').all()) neemAf(db, nu, id, true);
       db.prepare('UPDATE links SET ingetrokken_op = ? WHERE ingetrokken_op IS NULL').run(nu);
       db.prepare('UPDATE sessies SET host_hash = NULL, tot = 0').run();

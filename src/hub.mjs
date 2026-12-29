@@ -8,7 +8,10 @@ import { gunzipSync } from 'node:zlib';
 import { maakActiviteit } from './activiteit.mjs';
 import { beheerPagina } from './beheerpagina.mjs';
 import { GRENS_TEKST, maakGrenzen } from './grenzen.mjs';
-import { domeinToegestaan, isZin, naamUitZin, naamVan, nieuweNaam, noemtPlek, normaalEmail, PLEK_IN_NAAM, TE_LANG } from './namen.mjs';
+import { DAGEN, maakHubbeheer } from './hubbeheer.mjs';
+import { hubbeheerPagina } from './hubbeheerpagina.mjs';
+import { maakLijsten } from './lijsten.mjs';
+import { isZin, naamUitZin, naamVan, nieuweNaam, noemtPlek, normaalEmail, PLEK_IN_NAAM, TE_LANG } from './namen.mjs';
 import { normaalIp } from './netwerk.mjs';
 import { VORM } from './bevestig.mjs';
 import { noteerProgramma, programmaVan } from './computers.mjs';
@@ -23,6 +26,7 @@ import { maakToegang, netwerkTekst, startTekst } from './toegang.mjs';
 import { bestaatTool, instructies, roepTool, soortProgramma, TOOL_LIJST, vraagBevestiging } from './tools.mjs';
 import { aantalAnders, leesVersie, noteerVersie, vanCodex } from './uitgave.mjs';
 import { uitnodigingsPagina } from './uitnodiging.mjs';
+import { weigerPagina } from './weigerpagina.mjs';
 import { looptBeurt } from './wekken.mjs';
 
 const MAX_BODY = 64 * 1024;
@@ -36,6 +40,9 @@ const WACHTTIJD = 5 * 60_000;
 const TEKEN_VAN_LEVEN = 15_000;
 const VENSTERS = 3;
 const BEHEER = ['/beheer/open', '/beheer/stand', '/beheer/doe', '/beheer/sluit'];
+const HUBBEHEER = ['/hubbeheer/link', '/hubbeheer/onthoud', '/hubbeheer/stand', '/hubbeheer/doe'];
+// Dit volgt de IP-lijst niet (zie zonderLijst in toegang.mjs).
+const HUBPADEN = ['/hubbeheer', ...HUBBEHEER, '/letter.woff2'];
 
 function stuur(res, status, koppen, body = '') {
   res.writeHead(status, koppen);
@@ -68,14 +75,15 @@ function teGroot(req, res) {
 }
 
 export function maakHub(instellingen, { klok = Date.now, log = console.error, grenzen: eigenGrenzen, wachttijd = WACHTTIJD } = {}) {
-  const { adres, domeinen, merk } = instellingen;
+  const { adres, merk } = instellingen;
   const db = openOpslag(instellingen.data);
+  const lijsten = maakLijsten({ db, instellingen });
   const sleutels = maakSleutels(db, { klok });
   const repo = maakPluginRepo({
     adres, map: fileURLToPath(new URL('../plugin', import.meta.url)), codexMap: fileURLToPath(new URL('../codex-plugin', import.meta.url)), tools: TOOL_LIJST,
   });
   const versies = { claude: repo.versie, codex: repo.codex.versie };
-  const toegang = maakToegang({ instellingen, db, sleutels, klok, log });
+  const toegang = maakToegang({ instellingen, db, sleutels, klok, log, lijsten });
   const grenzen = maakGrenzen({ db, klok, grenzen: eigenGrenzen });
   const activiteit = maakActiviteit({ db, klok });
   const beheer = maakBeheer({ db, klok, toegang, adres });
@@ -85,9 +93,15 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
   });
   // Voor iedereen dezelfde pagina, zonder gegevens erin.
   const beheerScherm = beheerPagina({ merk });
+  const hubbeheer = maakHubbeheer({ db, klok, toegang, lijsten, sleutels, instellingen });
+  const hubScherm = hubbeheerPagina({ merk });
+  // Voor wie niet op de IP-lijst staat en nog niet onthouden is: dan ook niet de naam en kleur van de hub.
+  const hubSlot = hubbeheerPagina({});
   // Op https mag het koekje alleen van deze hub komen en alleen versleuteld mee.
   const veiligKoekje = adres.startsWith('https:');
   const KOEKJE = veiligKoekje ? '__Host-beheer' : 'beheer';
+  // Dit koekje gaat alleen mee naar /hubbeheer. Met een eigen pad mag het niet __Host- heten.
+  const HUBKOEKJE = veiligKoekje ? '__Secure-hubbeheer' : 'hubbeheer';
 
   // Eén schrijfwijze per naam, ook voor IPv6.
   const hostNaam = (naam) => (naam.startsWith('[') ? `[${normaalIp(naam.slice(1, -1))}]` : naam.toLowerCase());
@@ -105,8 +119,8 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
       ...tellingen(db, klok()),
       anderePlugin: aantalAnders(db, versies, klok()),
       geweigerdVandaag: toegang.geweigerdVandaag(),
-      starten: startTekst(instellingen),
-      netwerk: netwerkTekst(instellingen),
+      starten: startTekst({ domeinen: lijsten.regels('wie') }),
+      netwerk: netwerkTekst({ ipLijst: lijsten.netwerk(), bereik: instellingen.bereik }),
       verbinding: adres.startsWith('https:') ? 'Versleuteld (https)' : 'Niet versleuteld (http)',
       ...activiteit.cijfers(),
     };
@@ -122,8 +136,8 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
       return { geweigerd: mislukt(toegang.weigertekst(keuring.reden), { _meta: { 'lobby/reden': keuring.reden } }) };
     }
     const { email, computerId } = keuring;
-    // Zonder domeinlijst mag iedereen starten.
-    const host = !domeinen.length || keuring.host;
+    // Zonder lijst mag iedereen starten.
+    const host = !lijsten.regels('wie').length || keuring.host;
     const nu = klok();
     const hier = leesVersie(koppen['x-lobby-versie']);
     // hub: de versie die bij deze computer hoort.
@@ -192,7 +206,8 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
     && programmaVan({ db, computerId })?.venster === 1
     && [...wachtend.values()].filter((v) => v.computerId === computerId).length < VENSTERS;
 
-  async function voerUit(res, { id, method, params }, bron, koppen) {
+  async function voerUit(req, res, { id, method, params }, bron) {
+    const koppen = req.headers;
     const goed = (result) => json(res, 200, { jsonrpc: '2.0', id, result });
     if (method === 'initialize') {
       // De plugin stuurt zijn versie mee. Een oudere niet, maar die stuurt ook geen clientInfo, en dat moet elk ander programma volgens MCP wel.
@@ -224,8 +239,8 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
     let keuze = await vraagMens(res, ctx.computerId, bericht);
     // De hub is intussen gestopt.
     if (!db.isOpen || res.destroyed) return undefined;
-    // Opnieuw kijken wie dit is: de computer kan intussen afgekoppeld zijn.
-    const nu = toelating(bron, koppen);
+    // Opnieuw kijken wie dit is en vanwaar: de computer kan intussen afgekoppeld zijn, of zijn netwerk van de lijst.
+    const nu = toelating(toegang.ipVan(req), koppen);
     if (keuze === 'ja' && nu.ctx && vraagBevestiging(params.name, invoer, nu.ctx) !== bericht) keuze = 'veranderd';
     const result = nu.geweigerd ?? roep(params.name, invoer, nu.ctx, bron, zelf, keuze ?? 'geen');
     res.end(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id, result })}\n\n`);
@@ -266,7 +281,7 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
         ontvang(bericht, bron, req.headers);
         return stuur(res, 202, {});
       }
-      return await voerUit(res, bericht, bron, req.headers);
+      return await voerUit(req, res, bericht, bron);
     } catch (e) {
       log(`Fout in de hub: ${e.message}`);
       if (res.headersSent) return res.destroy();
@@ -312,7 +327,7 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
     return nee(uit.reden, uit.max);
   }
 
-  // Een sleutel om zelf een lobby te starten. Iedereen mag dat, tenzij de hub een lijst met e-maildomeinen heeft.
+  // Een sleutel om zelf een lobby te starten. Iedereen mag dat, tenzij de hub een lijst heeft van wie mag starten.
   // Het adres telt alleen voor die lijst en wordt nergens bewaard. Mist er nog iets, dan vraagt de plugin dat en komt terug.
   function beginnen({ naam, email }, bron, koppen) {
     const nee = (reden, tekst) => {
@@ -321,17 +336,18 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
     };
     const sleutel = koppen['x-lobby-sleutel'];
     const houder = sleutels.zoek(sleutel);
-    if (domeinen.length && !houder?.host) {
+    const metLijst = lijsten.regels('wie').length > 0;
+    if (metLijst && !houder?.host) {
       if (email === undefined) return geweigerd('email', 'Welk e-mailadres heb je?');
       const gelezen = normaalEmail(email);
-      if (!gelezen || !domeinToegestaan(domeinen, gelezen)) return nee('domein', STARTEN_MAG_NIET);
+      if (!gelezen || !lijsten.magStarten(gelezen)) return nee('domein', STARTEN_MAG_NIET);
     }
     if (!houder) {
       const grens = transactie(db, () => grenzen.sleutel(bron));
       if (grens) return nee(grens, GRENS_TEKST[grens]);
       if (typeof naam !== 'string' || !naamVan(naam) || isZin(naam) || noemtPlek(nieuweNaam(naam))) return vraagNaam(naam);
     }
-    const uit = sleutels.registreer({ naam, sleutel, host: domeinen.length > 0 });
+    const uit = sleutels.registreer({ naam, sleutel, host: metLijst });
     if (uit.sleutel) grenzen.tel('sleutels', bron);
     return { ok: true, ...uit, lobby: null };
   }
@@ -362,8 +378,8 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
     }
   }
 
-  const koekjeUit = ({ headers }) => (headers.cookie ?? '').split(';').map((deel) => deel.trim())
-    .find((deel) => deel.startsWith(`${KOEKJE}=`))?.slice(KOEKJE.length + 1) ?? null;
+  const koekjeUit = ({ headers }, naam = KOEKJE) => (headers.cookie ?? '').split(';').map((deel) => deel.trim())
+    .find((deel) => deel.startsWith(`${naam}=`))?.slice(naam.length + 1) ?? null;
   const zetKoekje = (res, waarde, seconden) => res.setHeader('set-cookie',
     `${KOEKJE}=${waarde}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${seconden}${veiligKoekje ? '; Secure' : ''}`);
 
@@ -385,10 +401,32 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
       : geweigerd('slot', 'Je beheer is gesloten. De tijd is om, of er is een nieuwe link of sessie gemaakt. Open de nieuwste link uit je chat, of vul beide sleutels opnieuw in.');
   }
 
+  // Het beheer van de hele hub (zie hubbeheer.mjs). Ook hier zegt alleen het koekje wie het is.
+  function hubDoe(pad, invoer, bron, req, res) {
+    const geheim = koekjeUit(req, HUBKOEKJE);
+    const apparaat = hubbeheer.apparaat(geheim);
+    const zet = (waarde, seconden) => res.setHeader('set-cookie',
+      `${HUBKOEKJE}=${waarde}; HttpOnly; SameSite=Strict; Path=/hubbeheer; Max-Age=${seconden}${veiligKoekje ? '; Secure' : ''}`);
+    if (pad === '/hubbeheer/link') return hubbeheer.link(invoer, apparaat);
+    if (pad === '/hubbeheer/onthoud') {
+      const uit = hubbeheer.onthoud(invoer, req.headers['user-agent']);
+      if (!uit.ok) return uit;
+      zet(uit.geheim, DAGEN * 24 * 60 * 60);
+      return { ok: true };
+    }
+    if (!apparaat) {
+      if (geheim) zet('', 0);
+      return geweigerd('slot', 'De hub kent dit apparaat niet meer.');
+    }
+    // Elk gebruik telt opnieuw 30 dagen, ook voor de browser.
+    zet(geheim, DAGEN * 24 * 60 * 60);
+    return pad === '/hubbeheer/stand' ? { ok: true, stand: hubbeheer.stand(apparaat, bron, invoer) } : hubbeheer.doe(apparaat, bron, invoer);
+  }
+
   // Alleen vanaf onze eigen pagina. Een browser stuurt Origin bij elke POST mee: ontbreekt hij, dan weigeren.
-  function beheerVraag(req, res, bron, pad) {
+  function beheerVraag(req, res, bron, pad, doe = beheerDoe) {
     if (!bron.reden && req.headers.origin === undefined) return platte(res, 403, 'Verzoek vanaf een andere website geweigerd.');
-    return inwisselen(req, res, bron, pad, (invoer) => beheerDoe(pad, invoer, bron, req, res));
+    return inwisselen(req, res, bron, pad, (invoer) => doe(pad, invoer, bron, req, res));
   }
 
   // Kijken verbruikt niets, maar telt wel mee bij het raden.
@@ -410,7 +448,8 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
       return platte(res, 421, `Onbekende Host-kop. Gebruik ${adres}. Achter een proxy: laat die de Host-kop doorgeven.`);
     }
     const [pad, ...rest] = req.url.split('?');
-    const bron = toegang.ipVan(req);
+    const gezien = toegang.ipVan(req);
+    const bron = HUBPADEN.includes(pad) ? toegang.zonderLijst(gezien) : gezien;
     try {
       activiteit.opruim();
     } catch (e) {
@@ -421,8 +460,14 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
     if (pad === '/meedoen') return inwisselen(req, res, bron, pad, meedoen);
     if (pad === '/host') return inwisselen(req, res, bron, pad, beginnen);
     if (BEHEER.includes(pad)) return beheerVraag(req, res, bron, pad);
+    if (HUBBEHEER.includes(pad)) return beheerVraag(req, res, bron, pad, hubDoe);
     if (bron.reden) {
       toegang.tel(bron.reden, bron);
+      // Een mens in een browser krijgt een pagina die zegt wat er kan. Een plugin houdt de zin.
+      if (bron.reden !== 'proxy' && req.method === 'GET' && /text\/html/.test(req.headers.accept ?? '')) {
+        const { koppen, html } = weigerPagina({ reden: bron.reden, ip: bron.ip });
+        return stuur(res, 403, koppen, html);
+      }
       return platte(res, 403, toegang.weigertekst(bron.reden));
     }
     if (req.method === 'GET' && pad.startsWith('/u/')) {
@@ -440,6 +485,11 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
       return stuur(res, 200, { 'content-type': 'font/woff2', 'Cache-Control': 'public, max-age=31536000, immutable' }, readFileSync(LETTER));
     }
     if (req.method === 'GET' && pad === '/beheer') return stuur(res, 200, beheerScherm.koppen, beheerScherm.html);
+    if (req.method === 'GET' && pad === '/hubbeheer') {
+      const bekend = !gezien.reden || hubbeheer.apparaat(koekjeUit(req, HUBKOEKJE));
+      const { koppen, html } = bekend ? hubScherm : hubSlot;
+      return stuur(res, 200, koppen, html);
+    }
     if (req.method === 'GET' && pad === '/') {
       const { koppen, html } = statusPagina(cijfers(), repo, merk, klok());
       return stuur(res, 200, koppen, html);
@@ -474,6 +524,7 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
     activiteit,
     db,
     toegang,
+    lijsten,
     kopieen,
     luister: () => new Promise((klaar, mislukt) => {
       server.once('error', mislukt);

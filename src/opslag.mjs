@@ -13,8 +13,8 @@ const DAG = 24 * 60 * 60 * 1000;
 const VERSIE = 4;
 const NIVEAU = { meekijken: 1, meepraten: 2, eigenaar: 3 };
 const LINK_TEKENS = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-// Alleen als de hub een lijst met e-maildomeinen heeft.
-export const STARTEN_MAG_NIET = 'Een lobby starten kan hier alleen met een e-mailadres van een bedrijf dat op de lijst staat. Vraag een collega met zo\'n adres om de lobby te starten en jou uit te nodigen. Meedoen met een uitnodiging kan altijd.';
+// Alleen als de hub een lijst heeft van wie mag starten.
+export const STARTEN_MAG_NIET = 'Een lobby starten kan hier alleen met een e-mailadres dat op de lijst staat. Vraag een collega met zo\'n adres om de lobby te starten en jou uit te nodigen. Meedoen met een uitnodiging kan altijd.';
 
 export class LobbyFout extends Error {
   name = 'LobbyFout';
@@ -198,6 +198,12 @@ CREATE TABLE IF NOT EXISTS terug (
 -- Een nieuwe sleutel die nog niet gebruikt is (zie sleutels.mjs), en van vervangen sleutels de hash.
 CREATE TABLE IF NOT EXISTS wissels (computer_id TEXT PRIMARY KEY, hash BLOB NOT NULL UNIQUE, op INTEGER NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS oude_sleutels (hash BLOB PRIMARY KEY) STRICT;
+-- Beheer van de hele hub (zie lijsten.mjs en hubbeheer.mjs). Van de link en het apparaat alleen de hash.
+CREATE TABLE IF NOT EXISTS hub_lijsten (soort TEXT NOT NULL CHECK (soort IN ('wie', 'net')), regel TEXT NOT NULL, PRIMARY KEY (soort, regel)) STRICT;
+CREATE TABLE IF NOT EXISTS hub_links (hash BLOB PRIMARY KEY, tot INTEGER NOT NULL, gebruikt_op INTEGER, apparaat TEXT) STRICT;
+CREATE TABLE IF NOT EXISTS hub_apparaten (
+  id TEXT PRIMARY KEY, hash BLOB NOT NULL UNIQUE, naam TEXT NOT NULL, gemaakt_op INTEGER NOT NULL, laatst_op INTEGER NOT NULL
+) STRICT;
 -- Herkennen aan het account (zie herkennen.mjs). Per computer hooguit één kenmerk; van wie het is, zegt de sleutel.
 CREATE TABLE IF NOT EXISTS kenmerken (computer_id TEXT PRIMARY KEY, kenmerk TEXT NOT NULL) STRICT;
 CREATE INDEX IF NOT EXISTS kenmerken_kenmerk ON kenmerken (kenmerk);
@@ -223,6 +229,15 @@ CREATE INDEX IF NOT EXISTS gelezen_lobby ON gelezen (lobby_id);
 CREATE INDEX IF NOT EXISTS wekkers_lobby ON wekkers (lobby_id);
 CREATE INDEX IF NOT EXISTS wekplekken_lobby ON wekplekken (lobby_id);
 CREATE INDEX IF NOT EXISTS via_lobby ON via (lobby_id);
+-- Een computer weghalen zoekt hierop. Zonder deze staat een volle hub seconden stil bij alles intrekken.
+CREATE INDEX IF NOT EXISTS wekkers_computer ON wekkers (computer_id);
+CREATE INDEX IF NOT EXISTS wekplekken_computer ON wekplekken (computer_id);
+CREATE INDEX IF NOT EXISTS getoond_computer ON getoond (computer_id);
+CREATE INDEX IF NOT EXISTS taakpost_computer ON taakpost (computer_id);
+CREATE INDEX IF NOT EXISTS koekjes_computer ON koekjes (computer_id);
+CREATE INDEX IF NOT EXISTS aanvragen_computer ON aanvragen (computer_id);
+CREATE INDEX IF NOT EXISTS herken_gemeld_computer ON herken_gemeld (computer_id);
+CREATE INDEX IF NOT EXISTS eigen_werk_email ON eigen_werk (email);
 CREATE INDEX IF NOT EXISTS hernoemd_nu ON hernoemd (nu);
 CREATE INDEX IF NOT EXISTS lijst_adres ON lijst (adres);
 CREATE UNIQUE INDEX IF NOT EXISTS adresboek_adres ON adresboek (eigenaar, adres) WHERE adres <> '';

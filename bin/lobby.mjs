@@ -2,8 +2,10 @@
 import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
+import { LINK_MINUTEN, nieuweBeheerLink, vergeetBeheerders } from '../src/hubbeheer.mjs';
 import { leesInstellingen } from '../src/instellingen.mjs';
 import { herstel, maakKopie, maakKopieSleutel } from '../src/kopie.mjs';
+import { maakLijsten } from '../src/lijsten.mjs';
 import { linkNaar, persoonVan } from '../src/namen.mjs';
 import { openOpslag } from '../src/opslag.mjs';
 import { maakSleutels } from '../src/sleutels.mjs';
@@ -15,12 +17,16 @@ const GEBRUIK = `Gebruik:
   lobby mensen
   lobby weg <id>
   lobby alles-intrekken [--ja]
+  lobby beheerder [weg]
+  lobby toegang [open]
   lobby kopiesleutel <bestand>
   lobby kopie
   lobby herstel <kopie> <sleutelbestand> <nieuw bestand>`;
 
 // Hoeveel woorden er na het commando horen.
-const WOORDEN = { start: 0, mensen: 0, host: 1, weg: 1, 'alles-intrekken': 0, kopiesleutel: 1, kopie: 0, herstel: 3 };
+const WOORDEN = { start: 0, mensen: 0, host: 1, weg: 1, 'alles-intrekken': 0, kopiesleutel: 1, kopie: 0, herstel: 3, beheerder: 0, toegang: 0 };
+// En het ene woord dat er ook achter mag.
+const MAG_OOK = { beheerder: 'weg', toegang: 'open' };
 
 const datumTijd = (tijd) => {
   const d = new Date(tijd);
@@ -38,7 +44,8 @@ function leesCommando() {
   }
   const [doe, ...rest] = positionals;
   if (values.ja && doe !== 'alles-intrekken') throw new Error(`Deze optie ken ik niet.\n${GEBRUIK}`);
-  if (Object.hasOwn(WOORDEN, doe ?? '') && rest.length === WOORDEN[doe]) return { doe, wat: rest[0], rest, ja: values.ja };
+  const ook = rest.length === 1 && Object.hasOwn(MAG_OOK, doe ?? '') && rest[0] === MAG_OOK[doe];
+  if (Object.hasOwn(WOORDEN, doe ?? '') && (rest.length === WOORDEN[doe] || ook)) return { doe, wat: rest[0], rest, ja: values.ja };
   throw new Error(`Dit commando ken ik niet.\n${GEBRUIK}`);
 }
 
@@ -57,7 +64,7 @@ async function start(instellingen) {
   for (const signaal of ['SIGINT', 'SIGTERM']) process.once(signaal, () => hub.sluit().then(() => process.exit(0)));
   console.log(`Stamtafel draait op ${instellingen.adres}`);
   console.log(`Luistert op ${instellingen.luister}:${poort}`);
-  console.log(`Een lobby starten: ${startTekst(instellingen)}`);
+  console.log(`Een lobby starten: ${startTekst({ domeinen: hub.lijsten.regels('wie') })}`);
   for (const waarschuwing of instellingen.waarschuwingen) console.error(`Let op: ${waarschuwing}`);
 }
 
@@ -89,6 +96,7 @@ async function allesIntrekken(instellingen, { ja }) {
       `- ${aantal(uit.terugkeerlinks, 'terugkeerlink', 'terugkeerlinks')}`,
       `- ${aantal(uit.persoonlijk, 'persoonlijke link', 'persoonlijke links')}`,
       `- ${aantal(uit.beheer, 'beheersleutel', 'beheersleutels')}`,
+      `- ${aantal(uit.apparaten, 'beheerapparaat', 'beheerapparaten')}`,
       'Geef daarna elke persoon een nieuwe link met: lobby host <wie>. Zie docs/noodkaart.md.',
     ].join('\n'));
   } finally {
@@ -104,6 +112,31 @@ async function kopie(instellingen) {
   } finally {
     db.close();
   }
+}
+
+// De lijsten zoals ze nu gelden, en dezelfde regels voor lobby.env. open: het netwerk weer open, als je jezelf buitensloot.
+function toegang(instellingen, db, open) {
+  const lijsten = maakLijsten({ db, instellingen });
+  const overal = instellingen.bereik === 'openbaar' ? 'overal' : 'alleen vanuit je eigen netwerk';
+  if (open) {
+    lijsten.zet('net', []);
+    console.log(lijsten.vast('net')
+      ? 'De netwerklijst van het scherm is leeg. Maar LOBBY_IP_ADRESSEN staat in lobby.env en wint: haal die regel weg en herstart de hub.'
+      : `De netwerklijst is leeg. Je komt er nu ${overal} in. Dit werkt meteen.`);
+    return;
+  }
+  const waar = (soort, naam) => (lijsten.vast(soort) ? `vast in lobby.env, ${naam}` : 'van /hubbeheer');
+  const toon = (soort, leeg) => (lijsten.regels(soort).length ? lijsten.regels(soort) : [leeg]).map((regel) => `  ${regel}`);
+  const domeinen = lijsten.regels('wie').filter((regel) => !regel.includes('@'));
+  const adressen = lijsten.regels('wie').filter((regel) => regel.includes('@'));
+  const net = lijsten.regels('net');
+  console.log([
+    `Wie mag een lobby starten (${waar('wie', 'LOBBY_DOMEINEN')}):`, ...toon('wie', 'iedereen'),
+    `Vanaf welk netwerk (${waar('net', 'LOBBY_IP_ADRESSEN')}):`, ...toon('net', overal),
+    ...(domeinen.length || net.length ? ['', 'Dit zet je in lobby.env voor een hub van voor uitgave 15:',
+      domeinen.length && `LOBBY_DOMEINEN=${domeinen.join(',')}`, net.length && `LOBBY_IP_ADRESSEN=${net.join(',')}`] : []),
+    adressen.length && `Let op: een oudere hub kent losse adressen niet (${adressen.join(', ')}).${domeinen.length ? '' : ' Daar mag dan iedereen starten.'}`,
+  ].filter((regel) => typeof regel === 'string').join('\n'));
 }
 
 function beheer(instellingen, { doe, wat }) {
@@ -122,6 +155,15 @@ function beheer(instellingen, { doe, wat }) {
       console.log(eigen.length
         ? `Let op: ${wie} is er al, laatst gebruikt ${datumTijd(Math.max(...eigen.map((s) => s.laatstGebruiktOp)))}. Wie deze link gebruikt, wordt dezelfde persoon, met dezelfde lobby's. Vraag eerst na of dat klopt: een ander kan die naam ook gekozen hebben.`
         : `Er is nog niemand die ${wie} heet.`);
+    } else if (doe === 'toegang') {
+      toegang(instellingen, db, wat === 'open');
+    } else if (doe === 'beheerder' && wat) {
+      const n = vergeetBeheerders(db);
+      console.log(`${aantal(n, 'beheerapparaat', 'beheerapparaten')} vergeten. Een open link werkt niet meer.`);
+    } else if (doe === 'beheerder') {
+      const geheim = nieuweBeheerLink(db, Date.now());
+      console.log(`Link voor het beheer van de hub (${LINK_MINUTEN} minuten geldig, werkt één keer):\n${instellingen.adres}/hubbeheer#${geheim}`);
+      console.log('Open hem op je eigen laptop of telefoon en tik op "Onthoud dit apparaat". Een eerdere link werkt niet meer.');
     } else if (doe === 'mensen') {
       const lijst = sleutels.lijst();
       if (!lijst.length) console.log('Nog niemand.');

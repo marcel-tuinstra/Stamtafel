@@ -411,3 +411,17 @@ test('beheer uit Codex zonder plugin gebeurt pas na een ja in het venster', asyn
   assert.match(dicht.tekst, /koos nee/);
   assert.match((await beheer({ doe: 'heropen' })).tekst, /weer open/);
 });
+
+test('gaat het netwerk dicht terwijl er een venster openstaat, dan schrijft dat verzoek niets meer', async (t) => {
+  const { h, codex, besluit } = await samen(t, { wachttijd: 200 });
+  const regels = () => h.hub.db.prepare('SELECT count(*) AS n FROM gebeurtenissen').get().n;
+  let voor;
+  const uit = await besluit(codex, 'we nemen blauw', () => {
+    h.hub.db.prepare("INSERT INTO hub_lijsten (soort, regel) VALUES ('net', '203.0.113.0/24')").run();
+    voor = regels();
+    return null;
+  });
+  assert.equal(uit.isFout, true);
+  assert.match(uit.tekst, /bepaalde netwerken/);
+  assert.equal(regels(), voor);
+});

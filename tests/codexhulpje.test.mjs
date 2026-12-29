@@ -695,7 +695,10 @@ async function tussenstation(t, o, c, { zelf = () => undefined, na = (_, tekst) 
       tekst = JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text: eigen.replace(/^Fout: /, '') }], ...(eigen.startsWith('Fout: ') && { isError: true }) } });
     } else {
       const { host, connection, 'content-length': _, ...koppen } = vraag.headers;
-      tekst = await (await fetch(o.adres + vraag.url, { method: vraag.method, headers: koppen, ...(body && { body }) })).text();
+      // Net als hierboven: na de test is de hub al dicht.
+      const uit = await fetch(o.adres + vraag.url, { method: vraag.method, headers: koppen, ...(body && { body }) }).catch(() => null);
+      if (!uit) return void antwoord.destroy();
+      tekst = await uit.text();
       if (name === 'nieuws') {
         const uit = JSON.parse(tekst);
         uit.result.content[0].text = na(invoer, uit.result.content[0].text);
