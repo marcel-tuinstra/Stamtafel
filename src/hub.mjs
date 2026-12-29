@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { maakActiviteit } from './activiteit.mjs';
 import { beheerPagina } from './beheerpagina.mjs';
+import { GEEN_BEELD, maakBeelden } from './beelden.mjs';
 import { GRENS_TEKST, maakGrenzen } from './grenzen.mjs';
 import { DAGEN, maakHubbeheer } from './hubbeheer.mjs';
 import { hubbeheerPagina } from './hubbeheerpagina.mjs';
@@ -24,7 +25,7 @@ import { maakBeheer } from './sessie.mjs';
 import { statusPagina } from './status.mjs';
 import { maakToegang, netwerkTekst, startTekst } from './toegang.mjs';
 import { bestaatTool, instructies, roepTool, soortProgramma, TOOL_LIJST, vraagBevestiging } from './tools.mjs';
-import { aantalAnders, leesVersie, noteerVersie, vanCodex } from './uitgave.mjs';
+import { aantalAnders, leesVersie, noteerVersie, oudVoorBeelden, vanCodex } from './uitgave.mjs';
 import { uitnodigingsPagina } from './uitnodiging.mjs';
 import { weigerPagina } from './weigerpagina.mjs';
 import { looptBeurt } from './wekken.mjs';
@@ -43,6 +44,9 @@ const BEHEER = ['/beheer/open', '/beheer/stand', '/beheer/doe', '/beheer/sluit']
 const HUBBEHEER = ['/hubbeheer/link', '/hubbeheer/onthoud', '/hubbeheer/stand', '/hubbeheer/doe'];
 // Dit volgt de IP-lijst niet (zie zonderLijst in toegang.mjs).
 const HUBPADEN = ['/hubbeheer', ...HUBBEHEER, '/letter.woff2'];
+// Beelden delen (zie beelden.mjs).
+const DRUK = 'Er gaan nu te veel beelden tegelijk over de lijn. Probeer het zo nog eens.';
+const BEELD = ['/beeld', '/beeld/begin', '/beeld/stuk', '/beeld/klaar', '/beeld/zoek'];
 
 function stuur(res, status, koppen, body = '') {
   res.writeHead(status, koppen);
@@ -52,17 +56,17 @@ const platte = (res, status, tekst, koppen = {}) => stuur(res, status, { 'conten
 const json = (res, status, inhoud) => stuur(res, status, { 'content-type': 'application/json' }, JSON.stringify(inhoud));
 const rpcFout = (res, status, id, code, message) => json(res, status, { jsonrpc: '2.0', id, error: { code, message } });
 
-// Leest hooguit MAX_BODY. Is het meer, dan komt er null en is het antwoord al verstuurd.
-async function leesBody(req, res) {
+// Leest hooguit max. Is het meer, dan komt er null en is het antwoord al verstuurd.
+async function leesBody(req, res, max = MAX_BODY) {
   const delen = [];
   let grootte = 0;
-  if (!(Number(req.headers['content-length']) > MAX_BODY)) {
+  if (!(Number(req.headers['content-length']) > max)) {
     for await (const deel of req.iterator({ destroyOnReturn: false })) {
       grootte += deel.length;
-      if (grootte > MAX_BODY) break;
+      if (grootte > max) break;
       delen.push(deel);
     }
-    if (grootte <= MAX_BODY) return Buffer.concat(delen);
+    if (grootte <= max) return Buffer.concat(delen);
   }
   teGroot(req, res);
   return null;
@@ -74,7 +78,7 @@ function teGroot(req, res) {
   req.resume();
 }
 
-export function maakHub(instellingen, { klok = Date.now, log = console.error, grenzen: eigenGrenzen, wachttijd = WACHTTIJD } = {}) {
+export function maakHub(instellingen, { klok = Date.now, log = console.error, grenzen: eigenGrenzen, wachttijd = WACHTTIJD, beeldSchrijf } = {}) {
   const { adres, merk } = instellingen;
   const db = openOpslag(instellingen.data);
   const lijsten = maakLijsten({ db, instellingen });
@@ -86,6 +90,32 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
   const toegang = maakToegang({ instellingen, db, sleutels, klok, log, lijsten });
   const grenzen = maakGrenzen({ db, klok, grenzen: eigenGrenzen });
   const activiteit = maakActiviteit({ db, klok });
+  const beelden = maakBeelden({ db, klok, instellingen, log, grenzen: eigenGrenzen, schrijf: beeldSchrijf });
+  const ruimFout = (e) => log(`Fout in de hub bij opruimen: ${e.code ?? e.name}`);
+  // Stukken van beelden die nu onderweg zijn, per computer. Elk houdt geheugen vast tot het antwoord weg is.
+  const onderweg = { haal: new Map(), stuur: new Map() };
+  // Is er plek voor dit verzoek? Dan telt het mee tot het antwoord echt weg is of de lijn dicht. Neemt niemand het af, dan breekt de lijn.
+  function neemPlek(plekken, computerId, req, res) {
+    const { tegelijk, tegelijkHub, afneemTijd } = beelden.grenzen;
+    const eigen = plekken.get(computerId) ?? 0;
+    const samen = [...plekken.values()].reduce((som, n) => som + n, 0);
+    const { socket } = req;
+    if (socket.destroyed || eigen >= tegelijk || samen >= tegelijkHub) return false;
+    plekken.set(computerId, eigen + 1);
+    const klaar = () => {
+      clearTimeout(wacht);
+      // Een antwoord dat achter een ander in de rij staat, hoort zelf niet dat de lijn dicht is: dus ook daarop letten.
+      res.off('close', klaar);
+      socket.off('close', klaar);
+      const n = plekken.get(computerId) - 1;
+      if (n) plekken.set(computerId, n);
+      else plekken.delete(computerId);
+    };
+    const wacht = setTimeout(() => socket.destroy(), afneemTijd);
+    res.once('close', klaar);
+    socket.once('close', klaar);
+    return true;
+  }
   const beheer = maakBeheer({ db, klok, toegang, adres });
   // De tussenstap van een kopie staat naast de database: daar staat al hetzelfde.
   const kopieen = instellingen.kopie && maakKopieKlok(db, instellingen.kopie, {
@@ -141,7 +171,7 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
     const nu = klok();
     const hier = leesVersie(koppen['x-lobby-versie']);
     // hub: de versie die bij deze computer hoort.
-    const plugin = { hier, hub: vanCodex(hier) ? versies.codex : versies.claude, ...versies };
+    const plugin = { hier, hub: vanCodex(hier) ? versies.codex : versies.claude, ...versies, oudVoorBeelden: oudVoorBeelden(hier) };
     // Waar dit verzoek vandaan komt, zoals windows-claude. Iets anders telt niet.
     const plek = leesPlek(koppen['x-lobby-plek']);
     transactie(db, () => {
@@ -150,7 +180,7 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
       if (plek) zetPlek({ db, nu, email, computerId }, plek);
     });
     // Wat dit verzoek over zichzelf zegt, voor welk AI-programma het was.
-    return { ctx: { db, nu, email, computerId, host, adres, plugin }, koppen: { versie: hier, plek: plek ?? undefined } };
+    return { ctx: { db, nu, email, computerId, host, adres, plugin, beelden }, koppen: { versie: hier, plek: plek ?? undefined } };
   }
 
   function roep(name, invoer, ctx, bron, zelf, keuze) {
@@ -234,7 +264,11 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
     const { ctx, geweigerd: nee, koppen: zelf } = toelating(bron, koppen);
     if (nee) return goed(nee);
     const bericht = kanVragen(ctx.computerId, koppen) ? vraagBevestiging(params.name, invoer, ctx) : null;
-    if (bericht === null) return goed(roep(params.name, invoer, ctx, bron, zelf));
+    if (bericht === null) {
+      // Ook een antwoord met de plaatjes zelf kost veel geheugen.
+      if (params.name === 'beeld' && invoer.doe === 'haal' && !neemPlek(onderweg.haal, ctx.computerId, req, res)) return goed(mislukt(DRUK, { _meta: { 'lobby/reden': 'druk' } }));
+      return goed(roep(params.name, invoer, ctx, bron, zelf));
+    }
 
     let keuze = await vraagMens(res, ctx.computerId, bericht);
     // De hub is intussen gestopt.
@@ -429,6 +463,85 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
     return inwisselen(req, res, bron, pad, (invoer) => doe(pad, invoer, bron, req, res));
   }
 
+  // Beelden: dezelfde controle als bij /mcp, en bij elk verzoek opnieuw of je in die lobby zit. Nooit een koekje.
+  async function beeldVraag(req, res, bron, pad, zoek) {
+    const { origin } = req.headers;
+    const methode = pad === '/beeld' ? 'GET' : 'POST';
+    const type = pad === '/beeld/stuk' ? 'application/octet-stream' : 'application/json';
+    if (origin !== undefined && origin !== adres) return platte(res, 403, 'Verzoek vanaf een andere website geweigerd.');
+    if (req.method !== methode) return platte(res, 405, 'Deze methode mag hier niet.', { allow: methode });
+    if (methode === 'POST') {
+      if ((req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase() !== type) return platte(res, 415, `Stuur ${type}.`);
+      if ((req.headers['content-encoding'] ?? 'identity') !== 'identity') return platte(res, 415, 'Deze codering ken ik niet.');
+    }
+    try {
+      const { ctx, geweigerd: nee, koppen: zelf } = toelating(bron, req.headers);
+      if (nee) {
+        req.resume();
+        return json(res, 403, geweigerd(nee._meta['lobby/reden'], nee.content[0].text));
+      }
+      // Een verzoek kan even duren. Intussen afgekoppeld, of het netwerk van de lijst: dan alsnog niet.
+      const nogSteeds = () => {
+        const nu = toegang.keur(toegang.ipVan(req), req.headers);
+        return nu.ok && nu.email === ctx.email && nu.computerId === ctx.computerId;
+      };
+      const noteer = (lobbyId) => lobbyId && activiteit.noteer(ctx.computerId, zelf, lobbyId);
+      const getal = (naam) => (/^\d{1,12}$/.test(zoek.get(naam) ?? '0') ? Number(zoek.get(naam) ?? 0) : -1);
+
+      // Vóór er iets gelezen wordt.
+      const plekken = pad === '/beeld' ? onderweg.haal : pad === '/beeld/stuk' ? onderweg.stuur : null;
+      if (plekken && !neemPlek(plekken, ctx.computerId, req, res)) {
+        req.resume();
+        return json(res, 429, geweigerd('druk', DRUK));
+      }
+
+      if (pad === '/beeld') {
+        const uit = await beelden.lees(ctx, zoek.get('id'), getal('van'), nogSteeds);
+        if (!uit) return json(res, 404, geweigerd('niet_gevonden', GEEN_BEELD));
+        noteer(uit.rij.lobby_id);
+        return stuur(res, 200, {
+          'content-type': uit.rij.soort,
+          'content-length': uit.data.length,
+          'x-beeld-grootte': uit.rij.grootte,
+          'x-beeld-sha256': uit.rij.sha256,
+          'content-disposition': 'attachment',
+          'content-security-policy': 'sandbox',
+        }, uit.data);
+      }
+      if (pad === '/beeld/stuk') {
+        const id = zoek.get('id');
+        const uit = await beelden.stuk(ctx, id, getal('van'), () => leesBody(req, res, beelden.stukGrootte), nogSteeds);
+        if (!uit) return undefined;
+        if (!req.complete) req.resume();
+        if (uit.ok) noteer(beelden.lobbyVanBeeld(id));
+        return json(res, 200, uit);
+      }
+
+      const body = await leesBody(req, res);
+      if (!body) return undefined;
+      let invoer = null;
+      try {
+        invoer = JSON.parse(body.toString('utf8'));
+      } catch {
+        // Hieronder geweigerd, zonder te zeggen wat erin stond.
+      }
+      if (typeof invoer !== 'object' || invoer === null || Array.isArray(invoer)) {
+        return json(res, 400, geweigerd('ongeldig', 'Dit verzoek klopt niet.'));
+      }
+      if (!db.isOpen || !nogSteeds()) return json(res, 403, geweigerd('sleutel', toegang.weigertekst('sleutel')));
+      const nu = { ...ctx, nu: klok() };
+      const uit = pad === '/beeld/klaar' ? await beelden.klaar(nu, invoer, nogSteeds) : pad === '/beeld/begin' ? beelden.begin(nu, invoer) : beelden.zoek(nu, invoer);
+      if (uit.ok) noteer(uit.lobby?.id ?? lobbyBij(ctx, invoer.lobby));
+      return json(res, 200, uit);
+    } catch (e) {
+      // Een afgebroken verbinding is geen fout van de hub.
+      if (req.destroyed && !req.complete) return undefined;
+      log(`Fout in de hub bij ${pad}: ${e.code ?? e.name}`);
+      if (res.headersSent) return res.destroy();
+      return json(res, 500, geweigerd('hub', MCP_FOUT));
+    }
+  }
+
   // Kijken verbruikt niets, maar telt wel mee bij het raden.
   function uitnodiging(res, code, bron) {
     const gelezen = leesCode(code);
@@ -454,13 +567,16 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
       activiteit.opruim();
     } catch (e) {
       // Lukt opruimen niet, dan gaat het verzoek gewoon door.
-      log(`Fout in de hub bij opruimen: ${e.code ?? e.name}`);
+      ruimFout(e);
     }
+    // Na de lobby's, want daar kan er net een dicht zijn gegaan. De bestanden volgen op de achtergrond.
+    beelden.opruim().catch(ruimFout);
     if (pad === '/mcp') return mcp(req, res, bron);
     if (pad === '/meedoen') return inwisselen(req, res, bron, pad, meedoen);
     if (pad === '/host') return inwisselen(req, res, bron, pad, beginnen);
     if (BEHEER.includes(pad)) return beheerVraag(req, res, bron, pad);
     if (HUBBEHEER.includes(pad)) return beheerVraag(req, res, bron, pad, hubDoe);
+    if (BEELD.includes(pad)) return beeldVraag(req, res, bron, pad, new URLSearchParams(rest.join('?')));
     if (bron.reden) {
       toegang.tel(bron.reden, bron);
       // Een mens in een browser krijgt een pagina die zegt wat er kan. Een plugin houdt de zin.
@@ -526,12 +642,14 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
     toegang,
     lijsten,
     kopieen,
+    beelden,
     luister: () => new Promise((klaar, mislukt) => {
       server.once('error', mislukt);
       server.listen({ port: instellingen.poort, host: instellingen.luister }, () => {
         server.off('error', mislukt);
         // Meteen kijken of er vandaag al een is. Het antwoord hierop wacht daar niet op.
         kopieen?.kijk();
+        beelden.opruim().catch(ruimFout);
         klaar({ poort: server.address().port });
       });
     }),
@@ -541,6 +659,7 @@ export function maakHub(instellingen, { klok = Date.now, log = console.error, gr
       const dicht = async () => {
         await kopieen?.stop();
         if (db.isOpen) db.close();
+        beelden.stop();
         klaar();
       };
       if (!server.listening) return dicht();

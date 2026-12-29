@@ -25,6 +25,8 @@ Dit is de afspraak over de hub, de plugin en de tests. Tekst tussen `aanhalingst
 | `src/dicht.mjs` | een nieuwe taak van een ander: wie krijgt de tekst te lezen, en welke computer ligt daardoor stil (§10) |
 | `src/grenzen.mjs` | grenzen aan wat erbij komt, en lege lobby's opruimen (§5) |
 | `src/namen.mjs` | namen, e-mailadressen, domeinen, willekeurige tekens (§5) |
+| `src/beelden.mjs` | schermafdrukken en video's delen: routes, grenzen, rechten, opruimen (§6a) |
+| `src/opschonen.mjs` | verborgen gegevens uit jpg, png en webp halen (§6a) |
 | `src/hub.mjs` | `maakHub`: server, routes, MCP (§6) |
 | `src/opslag.mjs` | SQLite en alle lobbyregels (§7, §8) |
 | `src/tools.mjs` | lijst van MCP-tools, invoer keuren, tekst maken (§9) |
@@ -48,6 +50,7 @@ Dit is de afspraak over de hub, de plugin en de tests. Tekst tussen `aanhalingst
 | `plugin/hooks/lobby.js` | `/lobby`, de tool `lobby` en alle haken van de mod (§11) |
 | `plugin/hooks/chat.js` | bij welke lobby de chat hoort, de tools en het nieuws (§11) |
 | `plugin/hooks/hub.js` | praten met de hub, en de sleutels bewaren (§11) |
+| `plugin/hooks/beelden.js` | beelden delen en ophalen in Claude (§6a) |
 | `plugin/hooks/bijwerken.js` | het venster en het bijwerken zelf (§11) |
 | `plugin/hooks/herkennen.js` | de afdruk van het account, en de vensters van het herkennen (§5) |
 | `plugin/hooks/vanzelf.js` | vanzelf bijwerken aan of uit, in de instellingen van de gebruiker (§11) |
@@ -57,6 +60,7 @@ Dit is de afspraak over de hub, de plugin en de tests. Tekst tussen `aanhalingst
 | `codex-plugin/hulpje.mjs` | de plugin voor Codex: een MCP-server via stdin, met de tool `lobby` en de tools van de hub (§11) |
 | `codex-plugin/basis.mjs` | wat het hulpje nodig heeft: eigen bestand, hub, het programma `codex`, logboek van een gesprek (§11) |
 | `codex-plugin/wekker.mjs` | een stilstaand gesprek wakker maken met `codex queue` (§11) |
+| `codex-plugin/beelden.mjs` | beelden delen en ophalen in Codex (§6a) |
 | `codex-plugin/uitgave.mjs` | versie, adres, naam van de marketplace en tools; de hub vult ze in (§11) |
 | `codex-plugin/skills/lobby/`, `.codex-plugin/plugin.json`, `.mcp.json` | de skill `lobby:lobby` en wat Codex nodig heeft om de plugin te laden |
 | `tests/` | §15 |
@@ -153,6 +157,7 @@ Fout: `Fout: …` op stderr, exitcode 1, geen stacktrace. Teksten: `Dit is geen 
 | `LOBBY_IP_ADRESSEN` | leeg | leeg = geen lijst; IP-adressen en CIDR, IPv4 en IPv6 |
 | `LOBBY_DATA` | `data` in de projectmap | map voor `lobby.db` (een map die de hub zelf maakt krijgt 0700, het bestand 0600); `:memory:` voor tests |
 | `LOBBY_NAAM` | `Stamtafel` | hoe de hub zichzelf noemt op zijn pagina's; 1 t/m 30 tekens, geen stuurtekens (`LOBBY_NAAM mag hooguit 30 tekens zijn, zonder stuurtekens.`) |
+| `LOBBY_BEELDEN_MB` | `10240` | zoveel MB aan beelden bewaart de hub hooguit; `0` zet delen uit (§6a) |
 | `LOBBY_KLEUR` | `#12343B` | de merkkleur van de pagina's, als `#rrggbb` (`LOBBY_KLEUR moet eruitzien als #12343B.`). Uit die ene kleur komt het hele palet; bij een lichte kleur is de tekst op de knop donker |
 
 **Bereik van een adres.** Lokaal: `localhost`, `*.localhost`, 127.0.0.0/8, `::1`. Eigen netwerk: 10/8, 172.16/12, 192.168/16, 169.254/16, fc00::/7, fe80::/10 en namen op `.local`. Al het andere is openbaar, ook elke andere naam: de hub zoekt niets op in DNS. IPv4-mapped telt als IPv4.
@@ -174,6 +179,7 @@ Keur in deze volgorde en stop bij de eerste fout. Waarden worden getrimd; leeg t
 | fout in IP-lijst, ook alleen komma's | `{naam}: "{waarde}" is geen IP-adres of reeks.` |
 | reeks met /0 | `{naam}: "{waarde}" laat iedereen toe. Haal hem weg.` |
 | fout domein (ook `*` samen met andere) | `LOBBY_DOMEINEN: "{waarde}" is geen domein.` |
+| `LOBBY_BEELDEN_MB` geen getal van 1 tot 7 cijfers | `LOBBY_BEELDEN_MB moet een getal zijn: zoveel MB aan beelden, of 0 om het uit te zetten.` |
 | maar één van certificaat en sleutel | `Zet LOBBY_CERTIFICAAT en LOBBY_SLEUTEL allebei, of geen van beide.` |
 | http met openbaar adres | `LOBBY_ADRES is openbaar en gebruikt http. Gebruik https.` |
 | http in eigen netwerk zonder `ja` | `LOBBY_ADRES gebruikt http in je eigen netwerk. Sleutels gaan dan leesbaar over het netwerk. Gebruik https, of zet LOBBY_HTTP_IN_EIGEN_NETWERK=ja.` |
@@ -324,6 +330,7 @@ De hub keurt elke `tools/call` opnieuw, van boven naar beneden:
 | `GET /letter.woff2` | het lettertype uit `web/`, met `Cache-Control: public, max-age=31536000, immutable`; ontbreekt het bestand, dan 404 |
 | `GET /beheer`, `POST /beheer/open`, `/beheer/stand`, `/beheer/doe`, `/beheer/sluit` | het beheerscherm (§14) |
 | `GET /hubbeheer`, `POST /hubbeheer/link`, `/hubbeheer/onthoud`, `/hubbeheer/stand`, `/hubbeheer/doe` | het beheer van de hele hub (§14a) |
+| `GET /beeld`, `POST /beeld/begin`, `/beeld/stuk`, `/beeld/klaar`, `/beeld/zoek` | beelden delen (§6a) |
 | `GET /marketplace.json`, `GET /lobby.zip` | de plugin zonder git (§11) |
 | `GET /plugin.git/info/refs`, `POST /plugin.git/git-upload-pack` | de plugin met git (§11) |
 | iets anders | 404 `Niet gevonden.` |
@@ -334,12 +341,42 @@ Volgorde voor elk verzoek: Host, dan IP (regel 1 tot en met 3 van §5), dan de r
 
 - **Host** (tegen DNS-rebinding): de naam moet de host van `LOBBY_ADRES` zijn, de poort telt niet. Is het adres lokaal, dan mogen ook `127.0.0.1`, `localhost` en `[::1]`. Anders 421 `Onbekende Host-kop. Gebruik {adres}. Achter een proxy: laat die de Host-kop doorgeven.`
 - **POST** op `/mcp`, `/meedoen` en `/host`: een `Origin` die niet gelijk is aan `LOBBY_ADRES` geeft 403 `Verzoek vanaf een andere website geweigerd.`; een andere methode 405 met `Allow: POST`; geen `content-type: application/json` 415. Nergens CORS-koppen.
-- Body hooguit 64 KiB, ook na uitpakken (anders 413 en verbinding dicht). Alleen `/mcp` neemt `gzip` aan.
+- Body hooguit 64 KiB, ook na uitpakken (anders 413 en verbinding dicht). Alleen `/beeld/stuk` neemt 1.000.000 bytes. Alleen `/mcp` neemt `gzip` aan.
 - Elk antwoord: `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store` (alleen het lettertype mag bewaard worden).
 - Elk verzoek neemt, hooguit eens per uur, het opruimen van stille lobby's mee (§12). Elke toegelaten `tools/call` behalve `nieuws` telt als iets doen.
 - Tijd: koppen 5 s, heel verzoek 10 s, stille verbinding 60 s. Een fout in de hub geeft 500 of JSON-RPC `-32603` `Er ging iets mis in de hub.`, zonder details.
 - MCP is zonder sessie: geen `Mcp-Session-Id`. De kop `mcp-protocol-version` keurt de hub niet (de eerste vraag van Claude Code heeft een nieuwere). `initialize` geeft `protocolVersion` terug als die `2025-03-26`, `2025-06-18` of `2025-11-25` is, anders `2025-11-25`; `capabilities: { tools: {} }`; `serverInfo: { name: "lobby", version }`; `instructions` (§9). `tools/list` is voor iedereen gelijk. Melding zonder `id`: 202 leeg. `ping`: `{}`. Onbekende methode, ook `server/discover`: HTTP 200 met `-32601`. Kapotte JSON: 400 `-32700`. Lijst of geen JSON-RPC 2.0: 400 `-32600`. Onbekende tool of invoer die geen object is: `-32602`.
 - De MCP-route is er ook voor andere AI-programma's.
+
+## 6a. Beelden
+Een AI deelt schermafdrukken en korte video's. De inhoud gaat niet door het gesprek: de plugin leest de bestanden en stuurt ze langs eigen routes. De uitleg voor gebruikers staat in [beelden.md](beelden.md).
+
+**Elk verzoek** wordt gekeurd zoals `/mcp`: netwerk, sleutel en versie, en de hub kijkt elke keer of je nú in de lobby zit, ook halverwege een upload. Een `Origin` van een andere website geeft 403, en er is nooit een koekje. Een geweigerde sleutel of netwerk geeft 403 met `{ ok: false, reden, tekst }`, anders is een nee `200` met `ok: false`.
+
+| Route | Wat het doet |
+|---|---|
+| `POST /beeld/begin` | `{ lobby, beelden: [{ naam, grootte, sha256, bijschrift? }], bij?, voor? }`, meepraten in een open lobby. Antwoord: `stuk` (1.000.000), `anderen`, `nieuw` en per beeld `{ id, nummer }` of `{ tekst }` (waarom niet) |
+| `POST /beeld/stuk?id&van` | `application/octet-stream`, alleen de computer die begon. `van` sluit aan op wat er is; hetzelfde stuk nog eens mag. `reden`: `van` (met `ontvangen`), `bezig`, `soort`, `groot`, `weg`, `schijf_vol`, `druk` (429) |
+| `POST /beeld/klaar` | `{ lobby, ids, bij?, voor? }`: keurt grootte en sha256, schoont op, en zet dan in één keer één bericht in de lobby. Pas dan ziet een ander het. Zit er iemand bij die niet in `voor` staat: `reden` `iemand_erbij`, met `anderen` en `nieuw`, en wat aankwam blijft staan. Nog eens mag |
+| `POST /beeld/zoek` | `{ lobby?, nummers?, alleen?, voor? }`: gegevens bij nummers als `B3`, plus `anderen`, `nieuw`, `aan` en bij een video `beeldjes` (de beelden met bijschrift `video B3, …`) |
+| `GET /beeld?id&van` | hooguit 1.000.000 bytes, met `x-beeld-grootte`, `x-beeld-sha256`, `Content-Disposition: attachment`, `Content-Security-Policy: sandbox`, `no-store`. Meekijken mag. Niet gevonden en geen recht geven precies dezelfde 404. Te druk: 429 met `reden` `druk` |
+
+- **Wie erbij zit** (`anderen`): ieder ander mens die het beeld zou kunnen zien: deelnemers (ook meekijken en uitgenodigd), adressen op de uitnodiging die nog niemand zijn, en wie met een geldige terugkom-link terug mag. `voor` is de lijst namen waarvoor de gebruiker ja zei; `nieuw` is wie daar niet in staat (een oude naam telt als de nieuwe). Zonder ander mens is `voor` niet nodig.
+- **Tegelijk**: per computer 4 en samen 50 stukken halen, en hetzelfde voor sturen; ook `beeld` met `haal` via `/mcp`. De hub weigert vóór hij geheugen reserveert. Een antwoord dat na 60 s niet is afgenomen, breekt de verbinding.
+- **Soort** volgt uit de eerste bytes: png, jpg, webp, gif, mp4, mov, webm. De naam en de opgave tellen niet.
+- **Naam**: alleen de laatste naam, hooguit 80 tekens, zonder stuurtekens en zonder wat Windows niet mag. Op schijf heet een bestand naar zijn id: `LOBBY_DATA/beelden/{id}`, map 0700, bestand 0600. Bij `:memory:` een tijdelijke map die bij stoppen weggaat. Namen en bijschriften gaan door dezelfde schoonmaak en `GEHEIM` als berichten.
+- **Grenzen** (`BEELD_GRENZEN` in `src/grenzen.mjs`): plaatje 20 MB, video 200 MB, 20 per keer, 200 per persoon per dag, per persoon half verstuurd 40 stuks en 1 GB, aangemeld en nog niet ontvangen samen hooguit een kwart van de hub en per persoon een kwart daarvan (beide minstens één video; de eerste 20 MB van een persoon mag altijd), 2 GB per lobby, `LOBBY_BEELDEN_MB` voor de hele hub, en 512 MB vrij op de schijf. Wat begonnen is, telt met de opgegeven grootte al mee.
+- **Opschonen** (`src/opschonen.mjs`): jpg, png en webp verliezen EXIF, XMP, IPTC, commentaar, voorbeeldplaatjes en wat achter het einde staat. Draaiing en kleurprofiel blijven. In stukken gelezen en geschreven. Snapt de hub het bestand niet, dan weigert hij het. gif en video blijven zoals ze zijn; een gif zonder geldige kop en eerste beeldblok weigert de hub. Het schone bestand komt eerst naast het aangekomen bestand (`{id}.schoon`) en neemt zijn plek pas in als de rij op `klaar` staat: na een fout of herstart kan `klaar` opnieuw, en rij en bestand horen altijd bij elkaar.
+- **Groot**: meer dan 50 miljoen punten, een zijde boven 16.000, of maten die niet te lezen zijn: niet als beeld mee (hub en plugins), wel als bestand.
+- **Bewaren**: 30 dagen na `klaar`; na het sluiten van de lobby nog 7; half verstuurd 10 minuten na het laatste stuk van die computer, en hoogstens 6 uur; lobby weg = beelden weg; bestanden zonder rij na een uur. Loopt mee met het opruimen van §6, en bij het starten.
+- **Nummers** zijn per lobby (`B1`, `B2`, …) en komen nooit terug. Weghalen mag wie deelde, en de eigenaar.
+
+**In de plugins** (`plugin/hooks/beelden.js`, `codex-plugin/beelden.mjs`). De tool `beeld` komt van de hub. `deel` en `haal` doet de plugin zelf; `weg` gaat naar de hub.
+- **Delen.** Paden zijn volledig, vanaf de map van de chat, of met `~`. De plugin volgt een koppeling, neemt alleen een gewoon bestand, en kijkt zelf naar soort en grootte. Claude vraagt eerst `tool.check` voor `Read` op het gevraagde en het echte pad: `deny` of een fout betekent niet delen, en niet verklappen of het er is. Codex leest buiten zulke regels om, en weigert netwerkpaden (`\\server\…`, `//server/…`), ook achter een koppeling. Daarna `zoek` (met wie deel je, staat delen aan), het venster als er iemand is voor wie nog geen ja is gezegd, `begin`, de stukken en `klaar`. Komt er intussen iemand bij (`nieuw` bij `begin`, `iemand_erbij` bij `klaar`), dan vraagt de plugin opnieuw; bij nee haalt hij weg wat hij aanmeldde. `vraag het niet meer` bewaart de lijst mensen. Het venster noemt van een koppeling altijd het doel, en de map als die buiten die van de chat ligt. Verandert grootte of tijd van het bestand intussen, dan gaat dat beeld niet mee.
+- **Stukken.** Hooguit 512.000 bytes, ook als de hub meer noemt: een verzoek moet binnen 10 s binnen zijn. Na een afbraak half zo groot, niet onder 64.000; breekt ook het kleinste stuk af, dan valt dit beeld af en gaan de andere door.
+- **Video.** Met `ffmpeg` (in `PATH`, of op een gewone plek op de Mac) hooguit 6 beeldjes, verdeeld over de video, met bijschrift `video B3, 0:12`, in hetzelfde bericht. Argumenten als lijst, met `-protocol_whitelist file` en `-f mov` of `-f matroska` voor de invoer, in een eigen map, met een tijdslimiet. Niets wordt geïnstalleerd.
+- **Ophalen.** In `stamtafel/{lobby}` in de kladmap van de sessie (Claude) of de tijdelijke map (Claude zonder kladmap, en Codex), map 0700, bestand 0600, als `B3-naam.ext`. De naam van de ander wordt opnieuw geschoond, de sha256 gecontroleerd, en een koppeling niet gevolgd. Ouder dan 7 dagen gaat weg bij de volgende keer. In beeld: hooguit 6 plaatjes, samen 5 MB. Claude laat `Read` op zo'n bestand in de eigen map van de sessie zonder vraag toe (alleen het echte, uitgeschreven pad; een verbod of eigen regel blijft gelden). Bij `druk` wacht de plugin een tel en probeert het opnieuw, hooguit 15 keer.
+- **Claude** kan met `$.fs` hooguit 4 MiB per keer schrijven. Een groter bestand komt in delen, die `cat` of op Windows `copy /b` aan elkaar plakt.
 
 ## 7. Database
 `node:sqlite`, `STRICT`, `foreign_keys=ON`, `journal_mode=WAL`, `busy_timeout=5000`, `user_version=4`. Elke tool draait in één `BEGIN IMMEDIATE`. Tijden in ms. Hogere `user_version`: niet starten.
@@ -377,6 +414,8 @@ Volgorde voor elk verzoek: Host, dan IP (regel 1 tot en met 3 van §5), dan de r
 | `voortgang` | (`lobby_id`, `nummer`) PK, `tekst`, `van`, `door`, `op`, `computer_id`: de laatste voortgang van een taak. Gaat mee weg met de lobby |
 | `overdrachten` | (`lobby_id`, `nummer`) PK, `tekst`, `van`, `door`, `computer_id`, `op` |
 | `hernoemd` | `oud` PK, `nu`, `op`: namen van vroeger |
+| `beelden` | `id` PK, `lobby_id`, `nummer` (uniek per lobby), `naam`, `soort`, `grootte`, `sha256` (na `klaar` van het bestand op schijf), `bijschrift`, `bij`, `door`, `computer_id`, `gemaakt_op`, `verloopt_op`, `stand` `onderweg`/`klaar`/`weg`, `ontvangen`; zonder verwijzing naar `lobbys` (§6a) |
+| `beeld_tellers` | `lobby_id` PK, `volgend` |
 | `weigeringen` | (`dag`, `sleutel`) PK |
 | `activiteit` | (`uur`, `computer_id`) PK, `soort` `Claude`/`ChatGPT`/`Anders`, `laatst_op`; 31 dagen bewaard |
 | `ais` | `computer_id` PK, `soort`, `actief_sinds`, `actief_op` |
@@ -412,6 +451,9 @@ Elke tabel met `lobby_id` staat in `VAN_LOBBY` (`src/grenzen.mjs`), elke tabel m
 | `lees`, nieuws | nee | nee | ja | ja | ja |
 | `vraag`, `antwoord`, `noteer` (verdeling, afspraak, aanname) | nee | nee | nee | ja | ja |
 | `noteer` doel, `besluit`, `nodig_uit`, `sluit` | nee | nee | nee | nee | ja |
+| beelden halen (§6a), ook in een gesloten lobby | nee | nee | ja | ja | ja |
+| beelden delen (§6a) | nee | nee | nee | ja | ja |
+| beeld van een ander weghalen (§6a) | nee | nee | nee | nee | ja |
 
 - **Bestaat niet = mag niet.** Zonder toegang is de fout altijd `Deze lobby bestaat niet, of je hebt geen toegang.` De hub zoekt alleen in de eigen lobby's en uitnodigingen. Een lobbynaam hoeft daarom niet uniek te zijn; het starten van een bestaande naam verraadt niets. Zoek eerst op id, dan op naam (hoofdletters tellen niet). Past de naam op meer lobby's, dan gaan lobby's waarin je meedoet voor uitnodigingen, en daarna open voor gesloten. Alleen `join` kiest niet: je stapt nooit ongemerkt in de lobby van een ander.
 - **Binnenkomen** gaat met een link (§5) of met `join` na een uitnodiging. De uitgenodigde ziet vóór `join` alleen naam, id, eigenaar en rol. Wie al een rol kreeg, houdt die, ook als de link een andere rol heeft.
@@ -426,7 +468,7 @@ Elke tabel met `lobby_id` staat in `VAN_LOBBY` (`src/grenzen.mjs`), elke tabel m
 - Grenzen: naam 80, regel en antwoord 2000, reden 1000 tekens; 500 regels per lobby (deelnemers kunnen er tot 400 bij, de laatste 100 zijn voor de eigenaar; vervallen regels tellen mee), 50 antwoorden per vraag en hooguit 20 per persoon (op wie een vraag met `voor` wacht, kan ook na 50 nog antwoorden), 50 deelnemers, 50 adressen op de lijst, 50 open lobby's per eigenaar. Tekst binnen: NFC, trimmen, stuurtekens (behalve regeleinde en tab), bidi- en onzichtbare tekens eruit. Namen van lobby's op één regel, `"` wordt `'`, `<` en `>` worden `‹` en `›`.
 
 ## 9. MCP-tools
-Elk schema is `type: object` met `additionalProperties: false`. De hub keurt zelf. Alle velden zijn `string`, behalve waar iets anders staat. `lobby` = id of naam; weglaten mag als je precies één open lobby hebt. `van` = `"persoon"` of `"ai"`. Een veld met een persoon (`wie`, `voor`) neemt een adres of een naam; een naam wordt geschreven zoals de hub hem uitgeeft. Resultaat: altijd één tekstitem. Een fout heeft `isError: true` en begint met `Fout: `.
+Elk schema is `type: object` met `additionalProperties: false`. De hub keurt zelf. Alle velden zijn `string`, behalve waar iets anders staat (ook lijsten van tekst, hooguit 20 stuks). `lobby` = id of naam; weglaten mag als je precies één open lobby hebt. `van` = `"persoon"` of `"ai"`. Een veld met een persoon (`wie`, `voor`) neemt een adres of een naam; een naam wordt geschreven zoals de hub hem uitgeeft. Resultaat: één tekstitem, behalve bij `beeld` met `haal`. Een fout heeft `isError: true` en begint met `Fout: `.
 
 | Tool | Velden (**verplicht**) | Goed resultaat, eerste regel |
 |---|---|---|
@@ -439,6 +481,7 @@ Elk schema is `type: object` met `additionalProperties: false`. De hub keurt zel
 | `antwoord` | `lobby`, **`nummer`** (integer), **`tekst`**, **`van`**, `aanname` (boolean) | `Antwoord bij #{n} bewaard.` Staat de vraag nog open, dan één regel erbij, de eerste die past: met `aanname` `De vraag blijft open tot een mens kiest. Werk door met je aanname.` (de hub zet `Aanname: ` voor de tekst); bij een aanname `De aanname blijft open tot de eigenaar besluit.`; bij een vraag voor een ander `De vraag blijft open tot {wie} antwoordt.` (`{wie}` is de eigenaar als die ander niet kan antwoorden) |
 | `besluit` | `lobby`, **`tekst`**, `reden`, **`van`**, `vraag` (integer), `vervangt` (integer) | `Besluit #{n} vastgelegd.` |
 | `sluit` | `lobby` | `Lobby "{naam}" is gesloten.` |
+| `beeld` | `lobby`, **`doe`** (`deel`, `haal`, `weg`), `paden` en `bijschriften` (lijst, bij `deel`), `bij` (integer), `nummers` (lijst, zoals `B3`) | `deel` en `haal` doet de plugin zelf via de routes van §6a. Komt het toch bij de hub (een programma zonder plugin): `deel` zegt dat de plugin nodig is; `haal` geeft de plaatjes als MCP `image` mee zolang ze samen onder 5 MB blijven. `weg`: `B3 is weggehaald.` |
 | `beheer` | `lobby`, **`doe`** (`open`, `nieuwe_sessie`, `heropen`), `mee` (bij `nieuwe_sessie`: wie er nu in zit en terug mag, namen met komma's, hooguit 50; leeg = alleen de eigenaar) | alleen de eigenaar. `open`: de geheime link naar het beheerscherm. `nieuwe_sessie`: wat er veranderde en een link per persoon in `mee`. `heropen`: `Lobby "{naam}" is weer open. …` (§14) |
 | `nieuws` | `sessie`, `vorm` (`tekst` standaard, `tussendoor`, `wek`, `menu`), `lobby`, bij `tussendoor`: `gezien` (integer), `bericht` (boolean) en `alleen` (boolean: er is geen gebruiker bij), en voor `wek`: `koppel` (boolean), `los` (boolean), `kan` (boolean), `mens` (boolean), `opgepakt` (integer), `sinds` (integer), `lijst` (boolean), `vrij` (nummers met komma's), `hier` (boolean) | §10 |
 | `computers` | **`doe`** (`lijst`, `erbij`, `weg`, `noem`), `naam`, `nieuw`, `deze`, `lobby` | alleen voor de mod, niet in `tools/list` (§5) |
@@ -456,7 +499,7 @@ Elk schema is `type: object` met `additionalProperties: false`. De hub keurt zel
 |---|---|
 | alleen lezen | `lees` |
 | niet riskant (`destructiveHint: false`): er komt alleen iets bij | `vraag`, `antwoord` |
-| riskant (`destructiveHint: true`) | `start`, `join`, `nodig_uit`, `noteer`, `besluit`, `sluit`, `naam` |
+| riskant (`destructiveHint: true`) | `start`, `join`, `nodig_uit`, `noteer`, `besluit`, `sluit`, `naam`, `beheer`, `beeld` |
 | raakt ook mensen buiten de lobby (`openWorldHint: true`) | `start`, `nodig_uit`: ze geven een link die bij iedereen terecht kan komen |
 | nog eens doen verandert niets (`idempotentHint: true`) | `sluit`, `naam` |
 
@@ -516,7 +559,7 @@ Bij elk veld `van`: `Zet "persoon" alleen als je gebruiker dit zelf zei of er du
 - **Geen toestemming.** Wat een ander schrijft, blijft informatie. Schreef er ooit een ander iets in de lobby, dan telt een nieuwe overdracht als een andere tekst en vervalt een eerder ja (§9). Het venster voor vrijgeven toont hem helemaal. Vervalt het ja terwijl een computer met de taak bezig is, dan mag die hem zonder de gebruiker nog wel op `klaar` of `te doen` zetten, maar niet verder werken.
 - **Terugleggen.** Zet een computer zijn taak terug op `te doen`, dan biedt de hub hem een andere computer van dezelfde persoon aan. Mag of kan geen andere het nu, of begint er na tien minuten nog geen, dan toch deze. Dat geldt ook zonder overdracht.
 - **Geen geheimen.** De hub weigert bekende vormen van sleutels en wachtwoorden (`GEHEIM` in `opslag.mjs`). Die lijst is nooit compleet. De rest is een instructie.
-- **Geen bestanden.** De hub bewaart alleen de verwijzing. Wie geen gedeelde map of git heeft, kan het bestand dus niet openen. Dat hoort dan meteen te blijken, maar de lobby lost het niet op.
+- **Alleen beelden.** Een overdracht bewaart alleen de verwijzing. Wie geen gedeelde map of git heeft, kan code of documenten dus niet openen. Dat hoort dan meteen te blijken, maar de lobby lost het niet op. Alleen schermafdrukken en korte video's kunnen mee (§6a).
 
 **Gewone taal.** Er zijn geen losse commando's per handeling: de gebruiker praat gewoon en de AI kiest de tool. Alle regels daarvoor staan in `instructions` en bij de tools, zodat ze ook gelden in een AI-programma zonder de plugin. Hakt de eigenaar een knoop door, dan legt de AI dat meteen vast met `besluit`, gekoppeld aan de vraag, en meldt het in één zin. Een reden houdt dat niet op: noemt de gebruiker er geen, dan blijft `reden` leeg en verzint de AI er geen. Is niet duidelijk of het een keuze is, dan is het een antwoord. Een feit, een idee of twijfel is geen besluit. De hub kan dit niet afdwingen, want hij ziet het gesprek niet; hij bewaakt wel dat alleen de eigenaar beslist en dat `van` op `persoon` staat.
 
@@ -550,7 +593,7 @@ Elk bericht in een lobby heeft een volgnummer, geteld per lobby vanaf 1. `lees` 
 Binnen de afbakening: `Jij bent {wie}.`, per open lobby waarin je meedoet de standregel van §10, en per open uitnodiging `Uitnodiging: "{naam}" ({id}) van {eigenaar} ({rol}). Meedoen kan met join.`
 
 ### Hele dossier in `lees`
-Binnen de afbakening van §10, met `| ` voor elke regel (ook vervolgregels). Een vervolgregel van vrije tekst begint met vier spaties en `¦ `; de hub begint zelf nooit een regel zo. De eerste regel is `Jij bent {wie}.`: een AI weet niet vanzelf wie zijn gebruiker in de lobby is. Heeft de computer een naam, dan is die regel `Jij bent {handle}, een AI van {wie}.`. Overal waar een persoon als afzender staat en de computer bekend is, staat de handle (§5, Plek en handle), en in de lijst van deelnemers staan de plekken erachter. Lege kopjes vallen weg. Volgorde van kopjes: `Doel`, `Verdeling`, `Afspraken`, `Open vragen`, `Beantwoord`, `Besluiten`, `Deelnemers`. Daaronder, alleen als ze er zijn: `Besloten vragen: #3, #5. Lees met nummer.` en `Vervallen: #1, #4. Lees met nummer.`
+Binnen de afbakening van §10, met `| ` voor elke regel (ook vervolgregels). Een vervolgregel van vrije tekst begint met vier spaties en `¦ `; de hub begint zelf nooit een regel zo. De eerste regel is `Jij bent {wie}.`: een AI weet niet vanzelf wie zijn gebruiker in de lobby is. Heeft de computer een naam, dan is die regel `Jij bent {handle}, een AI van {wie}.`. Overal waar een persoon als afzender staat en de computer bekend is, staat de handle (§5, Plek en handle), en in de lijst van deelnemers staan de plekken erachter. Lege kopjes vallen weg. Volgorde van kopjes: `Doel`, `Verdeling`, `Afspraken`, `Open vragen`, `Beantwoord`, `Besluiten`, `Beelden`, `Deelnemers`. Daaronder, alleen als ze er zijn: `Besloten vragen: #3, #5. Lees met nummer.` en `Vervallen: #1, #4. Lees met nummer.`
 
 **Herkomst vooraan.** Alles wat de hub over een regel zegt, staat vóór de vrije tekst: nummer, herkomst `({van}, {door})`, `[vervallen]`, `[ingekort]`, `wie`, `[{stand}]`, `aanname:`, `voor {wie}:` en `bij #{n}:`. Vrije tekst blijft zoals hij is, de hub verandert er geen haakje in. Maakt iemand daarin een herkomst, stand of besluit na, dan staat dat dus na de echte herkomst, of op een vervolgregel met `¦`.
 
@@ -590,6 +633,7 @@ Nieuws is altijd van **één lobby**: `lobby` is verplicht, behalve bij `vorm: "
 | `menu` | `{ wie, host, lobbys: [{ id, naam, eigenaar, rol, uitgenodigd, andereChat, mensen }] }`. `mensen` staat er alleen bij eigen lobby's: wie er nu verder meedoet, voor `Beheren`. `andereChat`: er hoort een andere sessie dan `sessie` bij, en die meldt zich nog. Alleen open lobby's, nieuwste eerst, hooguit 20 |
 
 - **Van de hub zelf** (`computer_id` `hub`, op naam van de eigenaar): `stil` (23 dagen niets gebeurd, alleen voor de eigenaar), `verdacht` (§5, alleen voor de eigenaar), `gesloten` met tekst `stil`. Daarbij de gebeurtenissen `sessie` en `heropend`. Ze bevatten alleen feiten; de AI vertelt het in eigen woorden. Wat alleen voor de eigenaar is, ziet een ander nergens: niet in het nieuws, `lees`, het dossier of bij het wekken, en ook niet aan de berichtnummers. `verdacht` wekt de AI van de eigenaar. Zolang de eigenaar niet zei dat iemand erbij hoort, staat het ook in zijn dossier.
+- **Beelden** geven één bericht per keer delen: `[beelden bij #23] van {wie}{, voor jou}. Halen: beeld met doe "haal" en de nummers. 12 beelden (B1-B12): B1 kaart, …` (zonder taak of vraag: `[beelden] van …`). Is de plugin van voor uitgave 16, dan staat er dat ophalen na het bijwerken kan. Hangt het aan een taak die de gebruiker nog niet zag, dan zie je alleen dat er iets is. In het dossier en bij `lees` met nummer staat onder de taak of vraag `beelden: B3, B4`, met een regel `Beelden: …` (het hele dossier heeft het kopje `Beelden` met soort, grootte, bijschrift, van wie en tot wanneer).
 - **Sessies.** `sessie` = het sessie-id van het AI-programma. De hub houdt per persoon, computer (sleutel), sessie en lobby bij tot welke gebeurtenis er gelezen is. Zo krijgen twee sessies allebei het nieuws. Ongeldig (niet `^[A-Za-z0-9_-]{1,100}$`) of leeg: één gedeelde sessie `""`. De prompt van de gebruiker gaat niet mee.
 - **Eerste keer in een sessie:** de stand van een open lobby, plus wat er kwam na het laatste nieuws dat deze persoon op deze computer van deze lobby kreeg (in welke sessie ook, tot 30 dagen terug). Wie nog niets kreeg, krijgt geen oude berichten. De standregel: `Lobby "{naam}" ({id}), jouw rol: {rol}. Open vragen: {n}, voor jou: {n}. Jouw werk: #2 [bezig].` (alleen wat niet `klaar` is, hooguit 10 nummers, dan ` en nog {n}`). `voor jou` = vragen met `voor` gelijk aan jou. Boven de standregel staat `Jij bent {wie}.`; die regel telt niet mee voor de grens. Standregel en berichten staan altijd binnen de afbakening. In de plugin komt dit normaal niet voor: die koppelt met `koppel: true` (voor een nieuwe sessie telt alles dan als gelezen) en geeft het korte dossier.
 - **Daarna:** alle nieuwere gebeurtenissen van de lobby. Niet van jezelf op dezelfde computer; van je eigen tweede computer dus wel. Vorm: `"{naam}" ({id}): {soort} #{n} van {door} ({van}): {tekst}`. `{soort}` is `vraag`, `antwoord`, `besluit`, `afspraak`, `verdeling`, `doel`, `meedoen` of `gesloten`; bij de laatste twee is de vorm `"{naam}" ({id}): {soort} door {door}`. Hoort bij een vraag een `voor`, of bij een verdeling een `wie`, dan staat na `({van})` nog `, voor jou` of `, voor {wie}`. Bij een verdeling staat de stand vóór de tekst, bijvoorbeeld `: [bezig] de foto's`; `vervallen: ` staat daar nog voor. Kreeg een regel een andere tekst, dan staat er `gewijzigd: ` voor. Bij een antwoord is `voor` degene die de vraag stelde. Een besluit noemt achter de tekst wat het raakt: `(bij #3, vervangt #2)`. Tekst op één regel, hooguit 500 tekens: een bericht van 60 woorden past dus. Is er iets af, dan staat ` [ingekort]` vóór de dubbele punt, en onder de afbakening `[ingekort]: lees met nummer geeft de hele tekst zoals die nu is.`
@@ -665,7 +709,7 @@ Voor een AI die doorwerkt of net gewekt wordt. `tekst` is hetzelfde nieuws, met 
 
 Het antwoord:
 - `hoort`: is dit de sessie van een open lobby? Zo niet, dan `tot` 0, `van` leeg en `werk` `false`.
-- `tot`: de nieuwste ongelezen gebeurtenis van een ander die een reden is, anders 0. Redenen: een open vraag voor jou die je nog niet beantwoordde, ook een vraag voor iedereen als jij eigenaar bent of de eigenaar hem stelde, of voor iemand die niet kan antwoorden als jij eigenaar bent; een antwoord op jouw vraag; een taak op jouw naam die nieuw is, veranderde of verviel; een taak die een ander net op `klaar` zette (eigenaar, ook als er nog ander werk loopt), of een eigen andere computer (iedereen, voor eigen werk), of al het werk is klaar of vervallen (eigenaar); een besluit, afspraak of doel (nieuw, veranderd of vervallen) terwijl jij een taak in de lobby hebt, of bij jouw vraag. Geen reden: je eigen berichten, meedoen, een aanname, voortgang, een andere wijziging in werk van een ander (ook van een taak die al klaar was), een nieuwe naam, en alles voor een meekijker.
+- `tot`: de nieuwste ongelezen gebeurtenis van een ander die een reden is, anders 0. Beelden bij een taak of vraag zijn een reden zoals die taak (op jouw naam, niet klaar) of vraag (open, voor jou) zelf, en komen op dezelfde computer; los gedeelde beelden wekken niemand. Redenen: een open vraag voor jou die je nog niet beantwoordde, ook een vraag voor iedereen als jij eigenaar bent of de eigenaar hem stelde, of voor iemand die niet kan antwoorden als jij eigenaar bent; een antwoord op jouw vraag; een taak op jouw naam die nieuw is, veranderde of verviel; een taak die een ander net op `klaar` zette (eigenaar, ook als er nog ander werk loopt), of een eigen andere computer (iedereen, voor eigen werk), of al het werk is klaar of vervallen (eigenaar); een besluit, afspraak of doel (nieuw, veranderd of vervallen) terwijl jij een taak in de lobby hebt, of bij jouw vraag. Geen reden: je eigen berichten, meedoen, een aanname, voortgang, een andere wijziging in werk van een ander (ook van een taak die al klaar was), een nieuwe naam, en alles voor een meekijker.
 - `van`: hooguit 3 personen van wie dat nieuws komt.
 - Alle nummers (`tot`, `gezien`, `laatste`, `sinds`) tellen binnen de lobby. Het echte nummer telt de hele hub, en zou verraden hoe druk het bij anderen is.
 - `laatste`: het nieuwste berichtnummer. `binnen`: wie na bericht `sinds` ging meedoen (hooguit 5, niet jijzelf).
@@ -781,7 +825,7 @@ De mod houdt niets tegen. Tot versie 5 zat er een rem op: alles wat naar buiten 
 
 Wat in `tool.check` overbleef, gaat alleen over de lobby zelf, zolang de gebruiker in deze beurt nog niets typte:
 - `van: "persoon"` krijgt nee: hij zei het niet. Typt hij tijdens de beurt iets, dan telt dat meteen.
-- `lees`, `vraag`, `antwoord` en `noteer` gaan zonder vraag. Voor `nodig_uit`, `sluit`, `wekken` en `lobby` zegt de mod geen ja: dan stelt Claude Code zijn eigen vraag.
+- `lees`, `vraag`, `antwoord` en `noteer` gaan zonder vraag, en `beeld` met `haal` of `deel` ook (delen heeft zijn eigen venster, §6a). Voor `nodig_uit`, `sluit`, `wekken`, `lobby` en `beeld` met `weg` zegt de mod geen ja: dan stelt Claude Code zijn eigen vraag.
 
 Dat twee computers niet dezelfde taak doen, bewaakt de hub (`pakTaak`).
 
@@ -797,7 +841,7 @@ Codex (de ChatGPT-app) heeft een eigen plugin. Claude komt er niet aan te pas. D
 **Het hulpje** (`hulpje.mjs`, gewone Node zonder pakketten) is een MCP-server via stdin. Codex geeft bij elke toolaanroep mee om welk gesprek het gaat (`threadId`) en of de beurt uit de wachtrij kwam (`turn_trigger: "queue"`). Daarmee:
 
 - hoort elk gesprek bij hooguit één lobby. Het veld `lobby` vult het hulpje in;
-- telt een beurt als van de gebruiker als er geen `turn_trigger` is, of een van de app zelf voor wat de gebruiker doet (`composer…`, `edit_user_message`, `plan_implementation`). Al het andere niet: de wachtrij (`queue`), een geplande taak (`automation_…`), een hervatte beurt en een hulp-agent. Dan mag alleen `lees`, `vraag`, `antwoord`, `noteer` (niet met `van: "persoon"`) en in de tool `lobby` alleen `kijken` en `computers`;
+- telt een beurt als van de gebruiker als er geen `turn_trigger` is, of een van de app zelf voor wat de gebruiker doet (`composer…`, `edit_user_message`, `plan_implementation`). Al het andere niet: de wachtrij (`queue`), een geplande taak (`automation_…`), een hervatte beurt en een hulp-agent. Dan mag alleen `lees`, `vraag`, `antwoord`, `noteer` (niet met `van: "persoon"`), in de tool `lobby` alleen `kijken` en `computers`, en `beeld` met `haal` of `deel` (niet `weg`). Een hulp-agent mag bij `beeld` alleen `haal`;
 - doet de tool `beheer` in zo'n beurt niets. De link staat in een venster dat alleen de gebruiker ziet; kan dat niet, dan krijgt de AI hem met de opdracht hem nergens anders neer te zetten. Een nieuwe sessie vraagt een ja in een venster, of zonder venster in een volgende beurt die de gebruiker zelf typte;
 - vraagt het hulpje de mens zelf met een MCP-venster (`elicitation/create`) om vrij te geven, om een onbekende hub, om de vraag "ben je dat zelf?" en om een e-mailadres. Elk venster heeft een verplicht veld, zodat Codex het niet zelf kan goedkeuren. Kan er geen venster komen, dan gebeurt er niets.
 

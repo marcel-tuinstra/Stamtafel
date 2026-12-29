@@ -65,9 +65,14 @@ export function onveilig(adres) {
 // Een andere hub deelt een andere plugin uit, en gaat dus niet over deze versie.
 const versieVoor = (hub) => (hub === UITGAVE.van ? UITGAVE.versie : 'los');
 
-async function haal($, hub, pad, invoer, timeoutMs) {
+async function koppen($, hub) {
   const eigen = await sleutelVoor($, hub);
   const waar = await dezePlek($);
+  return { 'X-Lobby-Versie': versieVoor(hub), ...(waar && { 'X-Lobby-Plek': waar }), ...(eigen && { 'X-Lobby-Sleutel': eigen.sleutel }) };
+}
+
+async function haal($, hub, pad, invoer, timeoutMs) {
+  const mee = await koppen($, hub);
   let antwoord;
   let waarom;
   try {
@@ -75,7 +80,7 @@ async function haal($, hub, pad, invoer, timeoutMs) {
       timeoutMs,
       redirect: 'manual', // de sleutel gaat alleen naar de hub zelf
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Lobby-Versie': versieVoor(hub), ...(waar && { 'X-Lobby-Plek': waar }), ...(eigen && { 'X-Lobby-Sleutel': eigen.sleutel }) },
+      headers: { 'Content-Type': 'application/json', ...mee },
       body: JSON.stringify(invoer),
     });
     const inhoud = JSON.parse(antwoord.text);
@@ -127,4 +132,60 @@ export async function bewaardeTools($, hub) {
     if (oud) return oud;
     throw fout;
   });
+}
+
+// --- De routes voor beelden, naast /mcp. Dezelfde sleutel, en ook hier volgen we niet door naar een ander adres.
+
+// null: een oudere hub kent de route niet. Een weigering komt terug zoals de hub hem zegt.
+function uitslag(status, tekst) {
+  let inhoud;
+  try {
+    inhoud = JSON.parse(tekst);
+  } catch {}
+  const onze = typeof inhoud?.ok === 'boolean';
+  if (status === 404 && !onze) return null;
+  if (status === 413) throw new HubWeg('De hub, of een server ervoor, neemt zulke stukken niet aan.');
+  if (!onze || EVEN_NIET.includes(inhoud.reden) || status >= 500) throw new HubWeg(inhoud?.tekst);
+  return inhoud;
+}
+
+// json: een gewone vraag. base64: een stuk van een bestand.
+export async function beeldRoep($, hub, pad, { json, base64 }) {
+  const mee = await koppen($, hub);
+  let antwoord;
+  try {
+    antwoord = await $.http.fetch(hub + pad, {
+      timeoutMs: 120_000,
+      redirect: 'manual',
+      method: 'POST',
+      headers: { 'Content-Type': json ? 'application/json' : 'application/octet-stream', ...mee },
+      body: json ? JSON.stringify(json) : { base64 },
+    });
+  } catch {
+    throw new HubWeg();
+  }
+  return uitslag(antwoord.status, antwoord.text);
+}
+
+// Een stuk van een beeld ophalen. $.http.fetch geeft alleen tekst, daarom als stroom van bytes.
+export async function beeldStuk($, hub, id, van) {
+  const mee = await koppen($, hub);
+  const delen = [];
+  let status;
+  try {
+    const stroom = $.http.stream(`${hub}/beeld?id=${encodeURIComponent(id)}&van=${van}`, { timeoutMs: 120_000, redirect: 'manual', headers: mee }, { as: 'bytes' });
+    for await (const { base64 } of stroom) delen.push(Uint8Array.fromBase64(base64));
+    ({ status } = await stroom.result);
+  } catch {
+    throw new HubWeg();
+  }
+  const bytes = new Uint8Array(delen.reduce((n, d) => n + d.length, 0));
+  let vanaf = 0;
+  for (const d of delen) {
+    bytes.set(d, vanaf);
+    vanaf += d.length;
+  }
+  if (status === 200) return { status, bytes };
+  const uit = uitslag(status, new TextDecoder().decode(bytes));
+  return uit && { status, bytes: new Uint8Array(), reden: uit.reden, tekst: uit.tekst };
 }

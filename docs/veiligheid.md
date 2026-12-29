@@ -39,6 +39,7 @@ Wie één keer een goed adres opgaf, mag blijven starten, ook als je de lijst la
 | Mensen met een geldige sleutel in de hele hub | 20.000 |
 | Open lobby's in de hele hub, van iemand met een geldige sleutel | 10.000 |
 | Grootte van de database | vanaf 1 GB geen nieuwe mensen en lobby's meer, bij 2 GB stopt het schrijven |
+| Gedeelde [beelden](beelden.md) | 2 GB per lobby en 10 GB in de hele hub (`LOBBY_BEELDEN_MB`) |
 
 Is een grens bereikt, dan krijgt alleen iets nieuws een nette weigering. Lobby's die er al zijn, werken door. Pas bij 2 GB geldt dat niet meer. Achter een proxy telt de hub het echte IP-adres van de bezoeker, als de proxy `X-Forwarded-For` doorgeeft. De tellers per IP-adres beginnen opnieuw als je de hub herstart.
 
@@ -62,6 +63,8 @@ Zit de hub vol, kijk dan met `lobby mensen` wie er een sleutel heeft en haal met
 | `verbonden`, `lobbysOpen`, `vragenOpen`, `anderePlugin`, `geweigerdVandaag`, `starten`, `netwerk`, `verbinding` | aantallen en hoe de toegang is ingesteld |
 
 De database (`data/lobby.db`) is niet versleuteld. Kopieën ervan kun je wel [versleuteld laten maken](kopieen.md).
+
+**Gedeelde beelden** staan als gewone, onversleutelde bestanden in `data/beelden`, en niet in de kopieën. Alleen wie nu in de lobby zit, kan ze ophalen. De hub haalt verborgen gegevens uit jpg, png en webp, niet uit video en gif, en kijkt niet wat erop staat. De plugin stuurt alleen wat van binnen echt een plaatje of video is. Zit er een ander mens in de lobby, dan vraagt hij eerst, en de hub zet niets in de lobby zolang er iemand bij zit voor wie nog geen ja is gezegd. Met alleen je eigen computers, of na `vraag het niet meer` voor dezelfde mensen, deelt je AI zonder vraag. Claude deelt niets wat hij van jouw instellingen niet mag lezen. De plugin voor Codex leest bestanden buiten de leesregels van Codex om. Zie [Beelden delen](beelden.md).
 
 **Wachtwoorden en sleutels** horen niet in een lobby. Herkent de hub er een in een bericht, dan weigert hij de tekst. Hij kent alleen de bekende vormen, dus let zelf ook op.
 

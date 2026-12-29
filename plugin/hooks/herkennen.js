@@ -40,10 +40,10 @@ async function hubHerken($, hub, invoer) {
 }
 
 // Zolang dit venster openstaat, komt er geen ander bij (zie magVenster in wekker.js). null: weggeklikt.
-export async function venster($, vraag, options) {
+export async function venster($, vraag, options, header = 'Computer') {
   bijwerking.venster += 1;
   try {
-    return await $.ui.ask(vraag, { header: 'Computer', options }).catch(() => null);
+    return await $.ui.ask(vraag, { header, options }).catch(() => null);
   } finally {
     bijwerking.venster -= 1;
     naVenster($);

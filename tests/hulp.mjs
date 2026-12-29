@@ -59,10 +59,10 @@ export function verzoek(poort, { methode = 'GET', pad = '/', koppen = {}, body, 
   });
 }
 
-export async function startHub(t, env = {}, { klok = maakKlok(), tls, grenzen, wachttijd } = {}) {
+export async function startHub(t, env = {}, { klok = maakKlok(), tls, grenzen, wachttijd, beeldSchrijf } = {}) {
   const logregels = [];
   const instellingen = leesInstellingen({ LOBBY_POORT: '0', LOBBY_DATA: ':memory:', ...env });
-  const hub = maakHub(instellingen, { klok, grenzen, wachttijd, log: (...delen) => logregels.push(delen.map(String).join(' ')) });
+  const hub = maakHub(instellingen, { klok, grenzen, wachttijd, beeldSchrijf, log: (...delen) => logregels.push(delen.map(String).join(' ')) });
   const { poort } = await hub.luister();
   let dicht = false;
   const sluit = async () => {
@@ -211,7 +211,7 @@ export function sectie(dossier, kop) {
   if (begin < 0) return '';
   const rest = regels.slice(begin + 1);
   const eind = rest.findIndex((r) =>
-    !r.startsWith('| ') || /^\| (Doel|Verdeling|Afspraken|Open vragen|Beantwoord|Besluiten|Deelnemers|(Deelnemers|Vervallen|Besloten vragen): .*)$/.test(r));
+    !r.startsWith('| ') || /^\| (Doel|Verdeling|Afspraken|Open vragen|Beantwoord|Besluiten|Beelden|Deelnemers|(Deelnemers|Vervallen|Besloten vragen): .*)$/.test(r));
   return rest.slice(0, eind < 0 ? undefined : eind).join('\n');
 }
 

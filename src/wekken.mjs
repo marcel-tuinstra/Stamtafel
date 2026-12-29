@@ -146,11 +146,16 @@ const WERD_KLAAR = `${KLAAR('g')} AND NOT coalesce((SELECT ${KLAAR('v')} FROM ge
 
 // Eerst kijken of het nog speelt: een beantwoorde vraag is geen reden meer. Iets dat verviel, juist wel.
 // Een vraag voor iemand die er niet is, wacht op de eigenaar: dezelfde regel als bij antwoord.
-const REDENEN = `CASE
-  WHEN g.soort = 'vraag' THEN r.vervallen = 0 AND r.status = 'open' AND r.aanname = 0
+const VRAAG_VOOR_MIJ = `r.vervallen = 0 AND r.status = 'open' AND r.aanname = 0
     AND (r.voor = :email OR (r.voor IS NULL AND (l.eigenaar = :email OR r.gemaakt_door = l.eigenaar))
       OR (r.voor IS NOT NULL AND l.eigenaar = :email AND NOT ${KAN_MEEPRATEN('r.voor')}))
-    AND NOT EXISTS (SELECT 1 FROM antwoorden a WHERE a.lobby_id = g.lobby_id AND a.vraag_nummer = g.nummer AND a.door = :email)
+    AND NOT EXISTS (SELECT 1 FROM antwoorden a WHERE a.lobby_id = g.lobby_id AND a.vraag_nummer = g.nummer AND a.door = :email)`;
+
+// Beelden bij een taak of vraag wekken zoals die taak of vraag zelf. Los gedeeld wekt niemand: daar hoort geen regel bij.
+const REDENEN = `CASE
+  WHEN g.soort = 'vraag' THEN ${VRAAG_VOOR_MIJ}
+  WHEN g.soort = 'beelden' THEN (r.soort = 'verdeling' AND r.vervallen = 0 AND r.wie = :email AND r.stand <> 'klaar' AND ${VAN_LID('r')})
+    OR (r.soort = 'vraag' AND ${VRAAG_VOOR_MIJ})
   WHEN g.soort = 'antwoord' THEN g.voor_email = :email AND r.vervallen = 0
   WHEN g.soort = 'verdeling' THEN (r.wie = :email AND (r.vervallen = 1 OR (r.stand <> 'klaar' AND ${VAN_LID('r')})))
     OR (l.eigenaar = :email AND r.stand = 'klaar' AND r.vervallen = 0 AND ${WERD_KLAAR})
@@ -223,6 +228,7 @@ function computerVoor(ctx, lobby, wie, g, actief) {
   if (uitProgramma(ctx, g) || g.computer_id === HUB) beste = laatstGetypt(ctx, lobby, niet);
   else if (g.soort === 'vraag') beste = gerichtAan(db, lobby, g.nummer) ?? (g.taak && bezigMet(db, lobby, g.taak));
   else if (g.soort === 'verdeling') beste = bezigMet(db, lobby, g.nummer);
+  else if (g.soort === 'beelden') beste = bezigMet(db, lobby, g.nummer) ?? gerichtAan(db, lobby, g.nummer);
   else if (g.soort === 'antwoord') {
     beste = db.prepare("SELECT computer_id FROM gebeurtenissen WHERE lobby_id = ? AND nummer = ? AND soort = 'vraag' AND door = ? ORDER BY id LIMIT 1")
       .get(lobby.id, g.nummer, email)?.computer_id;
@@ -330,7 +336,7 @@ const NIEUW = `SELECT ${KAN_MEEPRATEN(':email')} AND EXISTS (
     WHERE e.lobby_id = l.id AND e.soort = 'verdeling' AND e.door <> :email AND e.id > :mens
       AND NOT EXISTS (SELECT 1 FROM eigen_werk o WHERE o.lobby_id = l.id AND o.nummer = x.nummer AND o.email = :email)) AS veranderd,
   EXISTS (SELECT 1 FROM gebeurtenissen e WHERE e.lobby_id = l.id AND e.door <> :email AND e.id > max(:mens, w.vanaf_id)
-    AND e.soort IN ('vraag', 'antwoord', 'doel', 'verdeling', 'afspraak', 'besluit')) AS nieuw
+    AND e.soort IN ('vraag', 'antwoord', 'doel', 'verdeling', 'afspraak', 'besluit', 'beelden')) AS nieuw
   FROM lobbys l JOIN wekplekken w ON w.lobby_id = l.id AND w.email = :email AND w.computer_id = :computer AND w.sessie = :sessie
   WHERE l.id = :lobby`;
 
@@ -387,7 +393,7 @@ export function wek(ctx, sessie, lobby, sinds, kan, lijst) {
     const actief = actieve(ctx, lobby, wie);
     redenen = redenen.filter((g) => !(g.soort === 'vraag' && g.voor === ctx.email) && computerVoor(ctx, lobby, wie, g, actief) === wie.computer);
     const los = new Set(taken.nieuw.filter(wektNog).map((n) => n.nummer));
-    redenen = redenen.filter((g) => !(g.soort === 'verdeling' && los.has(g.nummer)));
+    redenen = redenen.filter((g) => !(['verdeling', 'beelden'].includes(g.soort) && los.has(g.nummer)));
     const vragen = [...(vragenHier(ctx, sessie, lobby) ?? []), ...(lobby.rol === 'meekijken' ? [] : takenHier(ctx, lobby, taken, actief))];
     open = vragen.map((g) => g.nummer);
     // Gaat deze computer zo zelf verder met eigen werk, dan leest hij daarbij wat er af is. Een aparte beurt zou dat werk ophouden.

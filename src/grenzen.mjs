@@ -18,6 +18,32 @@ export const GRENZEN = {
   bytes: 1024 ** 3,
 };
 
+const MB = 1024 * 1024;
+
+// Beelden (zie beelden.mjs). Wat half verstuurd is, telt al mee: anders zet iemand met lege beloftes de hub dicht.
+// Het totaal voor de hele hub is een instelling (LOBBY_BEELDEN_MB).
+export const BEELD_GRENZEN = {
+  // Een gewone nginx laat standaard 1 MiB per verzoek door.
+  stuk: 1_000_000,
+  plaatje: 20 * MB,
+  video: 200 * MB,
+  perKeer: 20,
+  perDag: 200,
+  perLobby: 2048 * MB,
+  // Half verstuurd, per persoon.
+  onderweg: 40,
+  onderwegBytes: 1024 * MB,
+  // Zoveel mag altijd nog beloofd worden, ook als anderen al veel beloofden: zo komen schermafdrukken er altijd door.
+  beloofdVrij: 20 * MB,
+  // Stukken tegelijk heen of weer, per computer en samen. Elk kost tot 1 MB geheugen.
+  tegelijk: 4,
+  tegelijkHub: 50,
+  // Zo lang mag het duren voor zo'n antwoord is afgenomen.
+  afneemTijd: 60_000,
+  // Zoveel blijft er op de schijf vrij voor de database.
+  schijfVrij: 512 * MB,
+};
+
 export const GRENS_TEKST = {
   ip_druk: 'Vanaf jouw netwerk is dit vandaag al heel vaak gedaan. Probeer het morgen nog eens.',
   persoon_druk: "Je hebt vandaag al heel veel lobby's gestart. Probeer het morgen nog eens, of ga verder in een lobby die je al hebt.",
@@ -39,7 +65,7 @@ const LEEG = `SELECT l.id FROM lobbys l WHERE l.gemaakt_op < :voor
   AND NOT EXISTS (SELECT 1 FROM links k WHERE k.wie = l.eigenaar AND k.verloopt_op >= :voor)
   AND NOT EXISTS (SELECT 1 FROM links k WHERE k.lobby_id = l.id AND k.verloopt_op >= :voor)
   LIMIT 1000`;
-const VAN_LOBBY = ['gelezen', 'wekkers', 'eigen_werk', 'links', 'antwoorden', 'gebeurtenissen', 'regels', 'deelnemers', 'lijst', 'voortgang', 'wekplekken', 'werk', 'via', 'getoond', 'taakpost', 'overdrachten', 'verdacht', 'eruit', 'sessies', 'koekjes', 'terug'];
+const VAN_LOBBY = ['gelezen', 'wekkers', 'eigen_werk', 'links', 'antwoorden', 'gebeurtenissen', 'regels', 'deelnemers', 'lijst', 'voortgang', 'wekplekken', 'werk', 'via', 'getoond', 'taakpost', 'overdrachten', 'verdacht', 'eruit', 'sessies', 'koekjes', 'terug', 'beelden', 'beeld_tellers'];
 
 // Een sleutel van iemand die nooit in een lobby zat, en die al 30 dagen niets deed. Intrekken, niet wissen: zijn naam mag nooit bij een ander terechtkomen.
 const ONGEBRUIKT = `UPDATE sleutels AS s SET ingetrokken_op = :nu WHERE s.ingetrokken_op IS NULL AND s.host = 0

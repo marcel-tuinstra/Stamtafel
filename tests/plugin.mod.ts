@@ -8,7 +8,9 @@ const TOOLS = ['start', 'join', 'lees', 'nodig_uit', 'noteer', 'vraag', 'antwoor
 }))
 
 // Een nagemaakte chat met een nagemaakte hub. `beurten` is wat Claude te lezen krijgt, `vragen` wat er naar de hub ging.
-async function opzet($: any, on: any, { lobby = true, sleutel = true, noteer = '', gesprek = [] as any[], tools = undefined as any, hubWeg = false, env = {} as Record<string, string> } = {}) {
+async function opzet($: any, on: any, { lobby = true, sleutel = true, noteer = '', gesprek = [] as any[], tools = undefined as any, hubWeg = false, env = {} as Record<string, string>,
+  // Voor beelden: de bestanden op schijf, en wat de hub op /beeld zegt.
+  schijf = new Map<string, any>(), beeld = undefined as any } = {}) {
   const clock = mock.clock(on)
   mock.env(on, { HOME: '/thuis', ...env })
   const s = {
@@ -24,10 +26,10 @@ async function opzet($: any, on: any, { lobby = true, sleutel = true, noteer = '
     groepen: undefined as any, nieuweComputer: undefined as any,
     uitgave: undefined as any, // de hub meldt erbij dat hij een andere versie uitdeelt
     bestanden: new Map<string, string>(), beleid: {} as any, schrijfFout: false, houdVast: undefined as any, versieVan: 7, // wat er op schijf staat
-    oud: false, check: 'allow', menuElders: null as any,
+    oud: false, check: 'allow', toets: undefined as any, menuElders: null as any,
     // Herkennen aan het account: wat de hub zegt (undefined: een oudere hub), en welk adres er op de computer staat.
     herken: ((_: any) => ({})) as (a: any) => any, adres: 'sanne@voorbeeld.nl' as string | undefined,
-    kast: new Map<string, any>(sleutel ? [[`sleutel ${HUB}`, { sleutel: 'lob_geheim' }]] : []), koppeling: undefined as any, afgehandeld: undefined as any, nieuw: undefined as any, gesprek,
+    kast: new Map<string, any>(sleutel ? [[`sleutel ${HUB}`, { sleutel: 'lob_geheim' }]] : []), koppeling: undefined as any, afgehandeld: undefined as any, nieuw: undefined as any, magDelen: undefined as any, gesprek,
   }
   const rpc = (body: any) => {
     if (body.method === 'tools/list') return { tools: TOOLS }
@@ -60,14 +62,25 @@ async function opzet($: any, on: any, { lobby = true, sleutel = true, noteer = '
     await s.houdVast
     if (s.hubWeg) throw new Error('hub weg')
     const pad = e.url.slice(HUB.length)
+    if (pad.startsWith('/beeld')) return { value: beeld(pad, e.init) }
     const body = e.init?.body ? JSON.parse(e.init.body) : null
     if (!e.url.startsWith(`${HUB}/`)) return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ result: { content: [{ type: 'text', text: JSON.stringify(s.menuElders) }] } }) } }
     if (s.weiger) return { value: { status: 403, ok: false, headers: {}, text: JSON.stringify(s.weiger) } }
     const uit = pad === '/mcp' ? { result: rpc(body) } : pad === '/host' ? s.host(body) : s.meedoen(body)
     return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(uit) } }
   })
-  on('fs.stat', (_: any, e: any) => { if (!s.bestanden.has(e.path)) throw new Error('weg'); return { value: { kind: 'file', size: 1, mtimeMs: 1, isLink: false, version: s.versieVan } } })
+  on('fs.stat', (_: any, e: any) => {
+    const op = schijf.get(e.path)
+    if (op) {
+      const echt = op.naar ? schijf.get(op.naar) : op
+      return { value: { kind: echt.kind ?? 'file', size: echt.size ?? echt.data.length, mtimeMs: echt.mtimeMs ?? 1, isLink: Boolean(op.naar), ...(e.resolve && { realPath: op.naar ?? e.path }) } }
+    }
+    if (!s.bestanden.has(e.path)) throw new Error('weg'); return { value: { kind: 'file', size: 1, mtimeMs: 1, isLink: false, version: s.versieVan } } })
   on('fs.write', (_: any, e: any) => {
+    if (e.base64 !== undefined || e.path.includes('/stamtafel/')) {
+      schijf.set(e.path, { data: e.base64 !== undefined ? Uint8Array.fromBase64(e.base64) : new TextEncoder().encode(e.text), mtimeMs: clock.now() })
+      return { value: undefined }
+    }
     if (s.schrijfFout) throw new Error('mag niet')
     if (e.ifVersion === undefined) { s.bestanden.set(e.path, e.text); return { value: undefined } }
     if (e.ifVersion !== s.versieVan) return { value: { isSet: false, version: s.versieVan } }
@@ -75,9 +88,15 @@ async function opzet($: any, on: any, { lobby = true, sleutel = true, noteer = '
     return { value: { isSet: true, version: ++s.versieVan } }
   })
   on('fs.exists', (_: any, e: any) => ({ value: s.bestanden.has(e.path) }))
-  on('fs.remove', (_: any, e: any) => { if (!s.bestanden.delete(e.path)) throw new Error('weg'); return { value: undefined } })
+  on('fs.remove', (_: any, e: any) => { if (schijf.delete(e.path)) return { value: undefined }; if (!s.bestanden.delete(e.path)) throw new Error('weg'); return { value: undefined } })
   on('settings.read', () => ({ value: s.beleid }))
   on('fs.read', (_: any, e: any) => {
+    const op = schijf.get(e.path)
+    if (op && e.as === 'bytes') {
+      const data = (op.naar ? schijf.get(op.naar) : op).data
+      const van = e.offset ?? 0
+      return { value: { base64: data.subarray(van, van + (e.length ?? data.length)).toBase64() } }
+    }
     if (s.bestanden.has(e.path)) return { value: s.bestanden.get(e.path) }
     if (!e.path.endsWith('.claude.json')) throw new Error('weg')
     return { value: JSON.stringify({ oauthAccount: { displayName: 'Sanne', fullName: 'Sanne de Vries', emailAddress: s.adres } }) }
@@ -86,7 +105,7 @@ async function opzet($: any, on: any, { lobby = true, sleutel = true, noteer = '
   on('session.end', (_: any, e: any) => ({ sessionId: e.sessionId }))
   on('session.id', () => ({ value: s.id }))
   on('session.compact', (_: any, e: any) => ({ messages: e.messages }))
-  const veld = (e: any) => (JSON.stringify(e).includes('"gevraagd"') ? 'afgehandeld' : JSON.stringify(e).includes('"nieuweComputer"') ? 'nieuw' : 'koppeling')
+  const veld = (e: any) => (JSON.stringify(e).includes('"gevraagd"') ? 'afgehandeld' : JSON.stringify(e).includes('"nieuweComputer"') ? 'nieuw' : JSON.stringify(e).includes('"delen"') ? 'magDelen' : 'koppeling')
   on('state.get', (_: any, e: any) => ({ value: { value: (s as any)[veld(e)] } }))
   on('state.set', (_: any, e: any) => { (s as any)[veld(e)] = e.value; return { value: undefined } })
   on('session.messages', () => ({ value: s.gesprek }))
@@ -125,7 +144,7 @@ async function opzet($: any, on: any, { lobby = true, sleutel = true, noteer = '
     if (antwoord === 'BLIJFT OPEN') return new Promise(() => {})
     return { result: { questions: e.questions, answers: { [vraag.question]: antwoord } } }
   })
-  on('tool.check', () => ({ decision: s.check }))
+  on('tool.check', (_: any, e: any) => s.toets?.(e) ?? { decision: s.check })
   if (tools) s.kast.set(`tools ${HUB}`, tools)
   if (lobby) s.koppeling = { hub: HUB, lobby: 'abcd2345', naam: 'Folder', sessie: 's1' }
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -1968,4 +1987,507 @@ test('zonder of met een vreemde soort computer staat er: een van je eigen AI\'s'
   await mens()
   await verder(150)
   expect(s.beurten[0]).toStartWith('Er staat werk klaar: #5, klaargezet door een van je eigen AI\'s. Dit bericht')
+})
+
+// --- Beelden.
+
+const BEELD = 'mcp__lobby__beeld'
+const tekens = (tekst: string) => new TextEncoder().encode(tekst)
+// Een GIF van 2 bij 2 in gewone letters en nullen: zo komt hij ook door de nagemaakte verbinding, die alleen tekst geeft.
+const gif = (n = 20, vul = 'x') => tekens(`GIF89a\x02\0\x02\0\0\0\0,\0\0\0\0\x02\0\x02\0\0\x02${vul.repeat(n)}`)
+const mp4 = () => Uint8Array.from([0, 0, 0, 24, ...tekens('ftypisom'), 1, 2, 3, 4])
+const sha = async (data: any) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data))).map((b) => b.toString(16).padStart(2, '0')).join('')
+
+// Een schijf, een ffmpeg en het plakken door het systeem, en een hub met de routes voor beelden.
+async function beeldOpzet($: any, on: any, { platform = 'macos', ffmpeg = true, lobby = true } = {}) {
+  const schijf = new Map<string, any>()
+  const b = {
+    schijf, anderen: [] as string[], aan: true, oud: false, breek: 0, maxStuk: Infinity, pogingen: [] as number[], bijStuk: undefined as any, begin: [] as any[], stukken: [] as any[], klaar: [] as any[],
+    zoek: [] as any[], gehaald: [] as string[], koppen: [] as any[], commandos: [] as any[], beelden: [] as any[], volgende: 1,
+    bijBegin: undefined as any, bijKlaar: undefined as any, druk: 0,
+    zet: async (nummer: string, naam: string, soort: string, data: any, extra: any = {}) => {
+      b.beelden.push({ id: `id-${nummer}`, nummer, naam, soort, data, grootte: data.length, sha256: await sha(data), bijschrift: '', van: 'daan', beeldjes: [], ...extra })
+    },
+  }
+  const antwoord = (inhoud: any, status = 200) => ({ status, ok: status === 200, headers: {}, text: JSON.stringify(inhoud) })
+  const beeld = (pad: string, init: any) => {
+    b.koppen.push(init.headers)
+    if (b.oud) return { status: 404, ok: false, headers: {}, text: 'Niet gevonden.' }
+    const [route, vraag = ''] = pad.split('?')
+    const zoek = new URLSearchParams(vraag)
+    if (b.druk > 0 && (route === '/beeld' || route === '/beeld/stuk')) {
+      b.druk -= 1
+      return antwoord({ ok: false, reden: 'druk', tekst: 'TE DRUK' }, 429)
+    }
+    if (route === '/beeld') {
+      b.gehaald.push(pad)
+      const x = b.beelden.find((y) => y.id === zoek.get('id'))
+      const van = Number(zoek.get('van'))
+      return { status: 200, ok: true, headers: { 'x-beeld-sha256': x.sha256 }, text: new TextDecoder().decode((x.verstuur ?? x.data).subarray(van, van + 1_000_000)) }
+    }
+    if (route === '/beeld/stuk') {
+      b.bijStuk?.(Number(zoek.get('van')))
+      if (b.breek > 0) { b.breek -= 1; throw new Error('weg') }
+      const x = b.beelden.find((y) => y.id === zoek.get('id'))
+      const stuk = typeof init.body === 'string' ? tekens(init.body) : Uint8Array.fromBase64(init.body.base64)
+      b.pogingen.push(stuk.length)
+      if (stuk.length > b.maxStuk) throw new Error('te lang onderweg')
+      const heel = new Uint8Array(x.data.length + stuk.length)
+      heel.set(x.data)
+      heel.set(stuk, x.data.length)
+      x.data = heel
+      b.stukken.push([x.nummer, Number(zoek.get('van')), stuk.length])
+      return antwoord({ ok: true, ontvangen: heel.length })
+    }
+    const invoer = JSON.parse(init.body)
+    if (route === '/beeld/zoek') {
+      b.zoek.push(invoer)
+      const nummers = invoer.nummers ?? []
+      return antwoord({
+        ok: true, stuk: 1_000_000, aan: b.aan, lobby: { id: 'abcd2345', naam: 'Folder', open: true }, anderen: b.anderen,
+        beelden: b.beelden.filter((x) => nummers.includes(x.nummer)).map(({ data, verstuur, ...x }) => x),
+        mislukt: nummers.filter((n: string) => !b.beelden.some((x) => x.nummer === n)).map((nummer: string) => ({ nummer, tekst: `${nummer} is er niet (meer).` })),
+      })
+    }
+    if (route === '/beeld/begin') {
+      b.begin.push(invoer)
+      b.bijBegin?.()
+      return antwoord({
+        ok: true, stuk: 1_000_000, anderen: b.anderen,
+        beelden: invoer.beelden.map((x: any) => {
+          const nummer = `B${b.volgende++}`
+          b.beelden.push({ ...x, id: `id-${nummer}`, nummer, data: new Uint8Array() })
+          return { id: `id-${nummer}`, nummer }
+        }),
+      })
+    }
+    b.klaar.push(invoer)
+    const nee = b.bijKlaar?.()
+    if (nee) return antwoord({ ok: false, reden: 'iemand_erbij', tekst: 'ER ZIT IEMAND', anderen: b.anderen, nieuw: nee })
+    return antwoord({ ok: true, tot: '2027-02-14', beelden: invoer.ids.map((id: string) => b.beelden.find((x) => x.id === id)).map((x: any) => ({ id: x.id, nummer: x.nummer, naam: x.naam, grootte: x.data.length })) })
+  }
+  on('session.info', () => ({ value: { platform, scratchpadDir: '/kladje' } }))
+  on('session.cwd', () => ({ value: '/werk' }))
+  on('fs.list', (_: any, e: any) => {
+    const namen = new Map<string, any>()
+    for (const [pad, op] of schijf) {
+      if (!pad.startsWith(`${e.path}/`)) continue
+      const [naam, ...dieper] = pad.slice(e.path.length + 1).split('/')
+      namen.set(naam, dieper.length ? { name: naam, kind: 'dir', size: 0, mtimeMs: 0, isLink: false } : { name: naam, kind: 'file', size: op.data?.length ?? 0, mtimeMs: op.mtimeMs ?? 1, isLink: false })
+    }
+    return { value: [...namen.values()] }
+  })
+  on('process.run', (_: any, e: any) => {
+    const [programma, ...args] = e.argv
+    b.commandos.push({ argv: e.argv, cwd: e.init?.cwd })
+    const uit = (exitCode = 0, stderr = '') => ({ value: { exitCode, stdout: '', stderr, isStdoutTruncated: false, isStderrTruncated: false } })
+    if (programma.endsWith('ffmpeg')) {
+      if (!ffmpeg) throw new Error('niet te starten')
+      if (args[0] === '-version') return uit()
+      if (!args.includes('-y')) return uit(1, '  Duration: 00:01:00.00, start: 0')
+      schijf.set(args.at(-1), { data: Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 1]), mtimeMs: 1 })
+      return uit()
+    }
+    // Aan elkaar plakken: cat op de Mac, copy op Windows.
+    const plak = args[1]?.includes('cat --') ? { naam: args[2], delen: args.slice(3) }
+      : args.includes('copy') ? { naam: args.at(-1), delen: args.slice(args.indexOf('/y') + 1, -1).filter((a: string) => a !== '+') } : null
+    if (plak) {
+      const stukken = plak.delen.map((d: string) => schijf.get(`${e.init.cwd}/${d}`).data)
+      const heel = new Uint8Array(stukken.reduce((n: number, d: any) => n + d.length, 0))
+      let plek = 0
+      for (const d of stukken) { heel.set(d, plek); plek += d.length }
+      schijf.set(`${e.init.cwd}/${plak.naam}`, { data: heel, mtimeMs: 1 })
+    }
+    return uit()
+  })
+  const o = await opzet($, on, { lobby, schijf, beeld, env: { HOME: '/thuis' } })
+  const roep = (invoer: any, extra: any = {}) => $.tool.call({ tool: BEELD, ...invoer, ...extra })
+  const deel = async (paden: string[], extra: any = {}) => (await roep({ doe: 'deel', paden, ...extra })).result
+  const bestand = (pad: string, data: any, extra: any = {}) => schijf.set(pad, { data, mtimeMs: 1, ...extra })
+  return { ...o, b, roep, deel, bestand }
+}
+
+test('beelden delen: in stukken, met de sha256 van het bestand, en alleen eigen computers vraagt niets', async ($, on) => {
+  const { s, b, deel, bestand } = await beeldOpzet($, on)
+  const groot = Uint8Array.from({ length: 4_500_123 }, (_, i) => (i < 6 ? 'GIF89a'.charCodeAt(i) : 97 + (i % 23)))
+  bestand('/werk/kaart.gif', groot)
+  bestand('/thuis/plein.gif', gif())
+  const uit = await deel(['/werk/kaart.gif', '~/plein.gif'], { bijschriften: ['de kaart'], bij: 23 })
+  expect(uit).toContain('Gedeeld bij #23:\n- B1 kaart.gif (4,5 MB)\n- B2 plein.gif')
+  expect(uit).toContain('Te zien tot 2027-02-14.')
+  expect(s.gevraagd).toEqual([])
+  expect(b.begin).toEqual([{ lobby: 'abcd2345', voor: [], bij: 23, beelden: [
+    { naam: 'kaart.gif', grootte: groot.length, sha256: await sha(groot), bijschrift: 'de kaart' },
+    { naam: 'plein.gif', grootte: gif().length, sha256: await sha(gif()) },
+  ] }])
+  expect(b.stukken.filter((x) => x[0] === 'B1')).toEqual([...Array.from({ length: 8 }, (_, i) => ['B1', i * 512_000, 512_000]), ['B1', 4_096_000, 404_123]])
+  expect(await sha(b.beelden[0].data)).toBe(await sha(groot))
+  expect(b.klaar).toEqual([{ lobby: 'abcd2345', ids: ['id-B1', 'id-B2'], voor: [], bij: 23 }])
+  expect(b.koppen.every((k) => k['X-Lobby-Sleutel'] === 'lob_geheim' && k['X-Lobby-Versie'])).toBe(true)
+  expect(JSON.stringify([uit, s.logs, s.toasts])).not.toContain('lob_geheim')
+})
+
+test('beelden: een verkeerd bestand verlaat de computer niet, ook niet via een koppeling', async ($, on) => {
+  const { b, deel, bestand } = await beeldOpzet($, on)
+  bestand('/werk/nep.gif', tekens('mijn wachtwoord'))
+  bestand('/werk/id_rsa', tekens('heel geheim'))
+  bestand('/werk/link.gif', gif(), { naar: '/werk/id_rsa' })
+  bestand('/werk/map.gif', gif(), { kind: 'dir' })
+  bestand('/werk/groot.gif', gif(), { size: 21 * 1024 * 1024 })
+  bestand('/werk/foto.heic', Uint8Array.from([0, 0, 0, 24, ...tekens('ftypheic0000')]))
+  bestand('/werk/goed.gif', gif())
+  const uit = await deel(['/werk/nep.gif', '/werk/link.gif', '/werk/map.gif', '/werk/groot.gif', '/werk/foto.heic', '/werk/weg.gif', '/werk/goed.gif'])
+  expect(uit).toContain('- B1 goed.gif')
+  expect(uit).toContain('nep.gif: dit is geen plaatje')
+  expect(uit).toContain('link.gif: dit is geen plaatje')
+  expect(uit).toContain('map.gif: dat is geen gewoon bestand')
+  expect(uit).toContain('groot.gif: te groot: 22,0 MB, hooguit 20 MB')
+  expect(uit).toContain('foto.heic: dit is geen plaatje')
+  expect(uit).toContain('weg.gif: dat bestand is er niet')
+  expect(b.begin[0].beelden.map((x: any) => x.naam)).toEqual(['goed.gif'])
+  expect(b.stukken).toHaveLength(1)
+})
+
+test('beelden: zit er een ander mens in de lobby, dan eerst een venster', async ($, on) => {
+  const { s, b, deel, bestand } = await beeldOpzet($, on)
+  b.anderen = ['daan', 'noor']
+  bestand('/werk/kaart.gif', gif())
+  bestand('/werk/snel.gif', gif(), { naar: '/werk/kaart.gif' })
+  expect(await deel(['/werk/kaart.gif'])).toContain('Niet gedeeld. Er zit een ander in de lobby, en het venster')
+  s.keuzes = ['Niet delen']
+  expect(await deel(['/werk/kaart.gif', '/werk/snel.gif'])).toBe('Niet gedeeld: je gebruiker zei geen ja.')
+  expect(s.gevraagd.at(-1)).toEqual(['Delen met daan en noor? 2 beelden: kaart.gif, snel.gif (wijst naar kaart.gif). Kijk of er geen wachtwoord, sleutel of privégesprek op staat.', 'Deel', 'Deel, en vraag het niet meer in deze chat', 'Niet delen'])
+  expect([b.begin, b.stukken]).toEqual([[], []])
+  s.keuzes = ['Deel']
+  expect(await deel(['/werk/kaart.gif'])).toContain('Gedeeld')
+  s.keuzes = ['Deel, en vraag het niet meer in deze chat']
+  expect(await deel(['/werk/kaart.gif'])).toContain('Gedeeld')
+  const aantal = s.gevraagd.length
+  expect(await deel(['/werk/kaart.gif'])).toContain('Gedeeld')
+  expect(s.gevraagd).toHaveLength(aantal)
+  // Een andere chat vraagt het opnieuw.
+  s.id = 's2'
+  s.koppeling = { hub: HUB, lobby: 'abcd2345', naam: 'Folder', sessie: 's2' }
+  expect(await deel(['/werk/kaart.gif'])).toContain('Niet gedeeld')
+})
+
+test('beelden: een hulp-AI mag halen en niet delen; zonder mens erbij gaat halen en delen zonder vraag van Claude Code', async ($, on) => {
+  const { s, b, roep, verder, mag, bestand } = await beeldOpzet($, on)
+  await b.zet('B1', 'kaart.gif', 'image/gif', gif())
+  bestand('/werk/kaart.gif', gif())
+  expect((await roep({ doe: 'deel', paden: ['/werk/kaart.gif'] }, { agentId: 'a1' })).result).toContain('Alleen het hoofdgesprek kan dit.')
+  expect((await roep({ doe: 'weg', nummers: ['B1'] }, { agentId: 'a1' })).result).toContain('Alleen het hoofdgesprek kan dit.')
+  expect(b.zoek).toEqual([])
+  expect((await roep({ doe: 'haal', nummers: ['B1'] }, { agentId: 'a1' })).result).toContain('Opgehaald:')
+  s.check = 'ask'
+  expect(await mag(BEELD, { doe: 'haal' }, { agentId: 'a1' })).toBe('allow')
+  expect(await mag(BEELD, { doe: 'deel' }, { agentId: 'a1' })).toBe('deny')
+  expect(await mag(BEELD, { doe: 'weg' }, { agentId: 'a1' })).toBe('deny')
+  // Gewekt: ophalen is meelezen, delen heeft zijn eigen venster, weghalen niet vanzelf.
+  s.tot = 5
+  await verder(60)
+  expect(s.beurten.length).toBeGreaterThan(0)
+  expect([await mag(BEELD, { doe: 'haal' }), await mag(BEELD, { doe: 'deel' }), await mag(BEELD, { doe: 'weg' })]).toEqual(['allow', 'allow', 'ask'])
+  await roep({ doe: 'haal', nummers: ['B1'] })
+  expect(b.zoek.at(-1).alleen).toBe(true)
+})
+
+test('beelden: hapert de verbinding, dan nog een keer; verandert het bestand, dan niet delen', async ($, on) => {
+  const { b, deel, bestand } = await beeldOpzet($, on)
+  bestand('/werk/een.gif', gif(1_200_000))
+  bestand('/werk/twee.gif', gif())
+  b.breek = 1
+  expect(await deel(['/werk/een.gif'])).toContain('- B1 een.gif')
+  // Na een haperend stuk gaat het met kleinere stukken verder.
+  expect(b.stukken[0]).toEqual(['B1', 0, 256_000])
+  b.breek = 4
+  const uit = await deel(['/werk/een.gif', '/werk/twee.gif'])
+  expect(uit).toContain('- B3 twee.gif')
+  expect(uit).toContain('een.gif: de verbinding viel weg')
+  expect(b.klaar.at(-1).ids).toEqual(['id-B3'])
+  b.bijStuk = (van: number) => { if (van >= 1_000_000) b.schijf.get('/werk/een.gif').mtimeMs = 2 }
+  expect(await deel(['/werk/een.gif'])).toContain('een.gif: het bestand veranderde tijdens het versturen')
+  expect(b.klaar).toHaveLength(2)
+})
+
+test('beelden: een trage lijn: na een afbraak half zo groot, en niet onder 64 kB', async ($, on) => {
+  const { b, deel, bestand } = await beeldOpzet($, on)
+  bestand('/werk/groot.gif', gif(600_000 - gif(0).length))
+  b.maxStuk = 100_000
+  expect(await deel(['/werk/groot.gif'])).toContain('- B1 groot.gif')
+  expect(b.pogingen.slice(0, 4)).toEqual([512_000, 256_000, 128_000, 64_000])
+  expect(b.beelden[0].data.length).toBe(600_000)
+  b.maxStuk = 60_000
+  b.pogingen.length = 0
+  expect(await deel(['/werk/groot.gif'])).toContain('groot.gif: de verbinding viel weg')
+  expect(b.pogingen).toEqual([512_000, 256_000, 128_000, 64_000])
+})
+
+test('beelden: van een video gaan er zes beeldjes mee in hetzelfde bericht', async ($, on) => {
+  const { s, b, deel, bestand } = await beeldOpzet($, on)
+  b.anderen = ['daan']
+  s.keuzes = ['Deel']
+  bestand('/werk/opname.mp4', mp4())
+  const uit = await deel(['/werk/opname.mp4'])
+  expect(s.gevraagd[0][0]).toContain('Van een video gaan er ook losse beeldjes mee.')
+  expect(uit).toContain('- B7 opname-0m55.jpg')
+  expect(uit).toContain('beeldje van B1')
+  expect(b.begin[1].beelden.map((x: any) => x.bijschrift)).toEqual(['0:05', '0:15', '0:25', '0:35', '0:45', '0:55'].map((op) => `video B1, ${op}`))
+  expect(b.klaar).toHaveLength(1)
+  expect(b.klaar[0].ids).toHaveLength(7)
+  const beeldjes = b.commandos.filter((c) => c.argv.includes('-ss'))
+  expect(beeldjes).toHaveLength(6)
+  expect(beeldjes.every((c) => c.cwd === '/kladje/stamtafel/abcd2345/beeldjes-id-B1' && c.argv.includes('-protocol_whitelist'))).toBe(true)
+  // Nooit in de map van het project.
+  expect(b.commandos.every((c) => c.cwd?.startsWith('/kladje/stamtafel/') || c.argv[0] === '/bin/sh')).toBe(true)
+  expect([...b.schijf.keys()].filter((pad) => pad.includes('beeldjes'))).toEqual([])
+})
+
+test('beelden: zonder ffmpeg gaat alleen de video, met wat de AI zelf kan doen', async ($, on) => {
+  const { b, deel, bestand } = await beeldOpzet($, on, { ffmpeg: false })
+  bestand('/werk/opname.mp4', mp4())
+  expect(await deel(['/werk/opname.mp4'])).toContain('ffmpeg staat niet op deze computer, dus er zijn geen beeldjes gemaakt.')
+  expect(b.klaar[0].ids).toEqual(['id-B1'])
+})
+
+test('beelden ophalen: op schijf in de eigen map, in beeld, niet twee keer, en groot in delen', async ($, on) => {
+  const { s, b, roep } = await beeldOpzet($, on)
+  const klein = gif(100, 'k')
+  const groot = gif(5_300_000, 'g')
+  await b.zet('B1', 'kaart.gif', 'image/gif', klein, { bijschrift: 'de\nkaart' })
+  await b.zet('B2', 'groot.gif', 'image/gif', groot)
+  const uit = await roep({ doe: 'haal', nummers: ['B1', 'b2', 'B9'] })
+  const map = '/kladje/stamtafel/abcd2345'
+  expect(uit.result).toContain(`- B1 "de kaart", van daan: ${map}/B1-kaart.gif`)
+  expect(uit.result).toContain(`${map}/B2-groot.gif`)
+  expect(uit.result).toContain('- B9 is er niet (meer).')
+  expect(uit.result).toContain('Niet alles staat in beeld')
+  expect(await sha(b.schijf.get(`${map}/B1-kaart.gif`).data)).toBe(await sha(klein))
+  expect(await sha(b.schijf.get(`${map}/B2-groot.gif`).data)).toBe(await sha(groot))
+  expect(uit.content).toEqual([{ type: 'text', text: uit.result }, { type: 'image', source: { type: 'base64', media_type: 'image/gif', data: klein.toBase64() } }])
+  expect([...b.schijf.keys()].filter((pad) => pad.includes('.deel'))).toEqual([])
+  const cat = b.commandos.find((c) => c.argv[2]?.includes('cat --'))
+  expect([cat.cwd, cat.argv.slice(3)]).toEqual([map, ['B2-groot.gif', 'B2-groot.gif.deel0', 'B2-groot.gif.deel1']])
+  const aantal = b.gehaald.length
+  await roep({ doe: 'haal', nummers: ['B1', 'B2'] })
+  expect(b.gehaald).toHaveLength(aantal)
+  expect(JSON.stringify([uit.result, s.logs])).not.toContain('lob_geheim')
+})
+
+test('beelden ophalen op Windows: plakken met copy, en een naam schrijft nooit buiten de map', async ($, on) => {
+  const { b, roep } = await beeldOpzet($, on, { platform: 'windows' })
+  const namen = ['..\\..\\weg.gif', '../../weg.gif', 'C:\\Windows\\win.gif', 'CON', 'a:b c&d.gif', '..']
+  for (const [i, naam] of namen.entries()) await b.zet(`B${i + 1}`, naam, 'image/gif', gif(i + 1))
+  await b.zet('B7', 'groot (1).gif', 'image/gif', gif(4_300_000))
+  // Geen nummer of geen soort die kan: dan komt het er niet in.
+  await b.zet('B8', 'x.html', 'text/html', gif())
+  const uit = await roep({ doe: 'haal', nummers: namen.map((_, i) => `B${i + 1}`).concat('B7', 'B8') })
+  const map = '/kladje/stamtafel/abcd2345'
+  const gezet = [...b.schijf.keys()].filter((pad) => !pad.endsWith('/.hier'))
+  expect(gezet.every((pad) => new RegExp(`^${map}/B\\d+(-[A-Za-z0-9._-]+)?\\.gif$`).test(pad))).toBe(true)
+  expect(gezet).toHaveLength(7)
+  expect(uit.result).toContain(`${map}/B1-weg.gif`)
+  expect(uit.result).toContain(`${map}/B4-CON.gif`)
+  expect(uit.content).toHaveLength(7)
+  const copy = b.commandos.find((c) => c.argv.includes('copy'))
+  expect([copy.argv, copy.cwd]).toEqual([['cmd.exe', '/d', '/c', 'copy', '/b', '/y', 'B7-groot-1.gif.deel0', '+', 'B7-groot-1.gif.deel1', 'B7-groot-1.gif'], map])
+  expect(b.commandos.every((c) => c.argv[0] !== '/bin/sh' && c.cwd === map)).toBe(true)
+})
+
+test('beelden: wat niet klopt komt niet op schijf, oud gaat weg, en een oudere hub geeft een gewone zin', async ($, on) => {
+  const { b, roep, deel, bestand } = await beeldOpzet($, on)
+  await b.zet('B1', 'kaart.gif', 'image/gif', gif(50))
+  b.beelden[0].verstuur = gif(50, 'y')
+  const map = '/kladje/stamtafel/abcd2345'
+  bestand('/kladje/stamtafel/oudelobby/B7.gif', gif(), { mtimeMs: -8 * 24 * 3_600_000 })
+  expect((await roep({ doe: 'haal', nummers: ['B1'] })).result).toContain('B1: het kwam niet goed aan (sha256 klopt niet)')
+  expect([...b.schijf.keys()].filter((pad) => pad.startsWith(map))).toEqual([])
+  expect(b.schijf.has('/kladje/stamtafel/oudelobby/B7.gif')).toBe(false)
+  bestand('/werk/kaart.gif', gif())
+  b.oud = true
+  expect(await deel(['/werk/kaart.gif'])).toBe('Niet gelukt: Deze hub kan nog geen beelden delen. Wie de hub beheert, moet hem eerst bijwerken.')
+  expect((await roep({ doe: 'haal', nummers: ['B1'] })).result).toBe('Niet gelukt: Deze hub kan nog geen beelden delen. Wie de hub beheert, moet hem eerst bijwerken.')
+  b.oud = false
+  b.aan = false
+  expect(await deel(['/werk/kaart.gif'])).toBe('Delen staat uit op deze hub. Ophalen kan nog wel.')
+})
+
+
+const DEEL_KEUZES = ['Deel', 'Deel, en vraag het niet meer in deze chat', 'Niet delen']
+const ALTIJD = DEEL_KEUZES[1]
+
+test('beelden: "vraag het niet meer" geldt niet voor wie er later bij komt', async ($, on) => {
+  const { s, b, deel, bestand } = await beeldOpzet($, on)
+  b.anderen = ['daan']
+  bestand('/werk/kaart.gif', gif())
+  s.keuzes = [ALTIJD]
+  expect(await deel(['/werk/kaart.gif'])).toContain('Gedeeld')
+  b.anderen = ['daan', 'noor']
+  expect(await deel(['/werk/kaart.gif'])).toContain('Niet gedeeld')
+  expect(s.gevraagd.at(-1)[0]).toContain('Delen met noor en daan?')
+  s.keuzes = [ALTIJD]
+  expect(await deel(['/werk/kaart.gif'])).toContain('Gedeeld')
+  // Wie weggaat, verandert niets; alleen eigen computers vraagt nooit.
+  const aantal = s.gevraagd.length
+  for (const anderen of [['noor'], ['daan', 'noor'], []]) {
+    b.anderen = anderen
+    expect(await deel(['/werk/kaart.gif'])).toContain('Gedeeld')
+  }
+  expect(s.gevraagd).toHaveLength(aantal)
+  expect(b.klaar.at(-2).voor).toEqual(['daan', 'noor'])
+})
+
+test('beelden: komt er iemand bij terwijl het venster openstaat, dan gaat er niets weg voor er opnieuw ja is', async ($, on) => {
+  const { s, b, deel, bestand } = await beeldOpzet($, on)
+  b.anderen = ['daan']
+  bestand('/werk/kaart.gif', gif())
+  b.bijBegin = () => { b.anderen = ['daan', 'noor'] }
+  s.keuzes = ['Deel', 'Niet delen']
+  expect(await deel(['/werk/kaart.gif'])).toBe('Niet gedeeld: je gebruiker zei geen ja.')
+  expect(s.gevraagd.at(-1)[0]).toContain('Er kwam iemand bij. Delen met noor en daan?')
+  expect([b.stukken, b.klaar]).toEqual([[], []])
+  expect(s.vragen.filter((v) => v.tool === 'beeld')).toEqual([{ tool: 'beeld', lobby: 'abcd2345', doe: 'weg', nummers: ['B1'] }])
+  // Ook na het versturen, als de hub bij klaar weigert.
+  b.anderen = []
+  b.bijBegin = undefined
+  let keer = 0
+  b.bijKlaar = () => (keer++ ? null : ((b.anderen = ['kim']), ['kim']))
+  s.keuzes = ['Deel']
+  expect(await deel(['/werk/kaart.gif'])).toContain('Gedeeld')
+  expect(b.klaar.map((k) => k.voor)).toEqual([[], ['kim']])
+  keer = 0
+  b.anderen = []
+  s.keuzes = []
+  expect(await deel(['/werk/kaart.gif'])).toContain('Niet gedeeld')
+  expect(s.vragen.filter((v) => v.tool === 'beeld').at(-1)).toMatchObject({ doe: 'weg', nummers: ['B3'] })
+})
+
+test('beelden: het venster zegt wat er echt gedeeld wordt', async ($, on) => {
+  const { s, b, deel, bestand } = await beeldOpzet($, on)
+  b.anderen = ['daan']
+  const lang = `schermafdruk-van-${'x'.repeat(90)}-na-ok.gif`
+  bestand('/thuis/prive/paspoort.gif', gif())
+  bestand('/werk/beeld/kaart.gif', gif())
+  bestand(`/werk/${lang}`, gif(), { naar: '/thuis/prive/paspoort.gif' })
+  bestand('/werk/paspoort.gif', gif(), { naar: '/thuis/prive/paspoort.gif' })
+  bestand(`/ergens/${'diep/'.repeat(30)}eind/a.gif`, gif())
+  await deel(['beeld/kaart.gif', lang, 'paspoort.gif', '~/prive/paspoort.gif', `/ergens/${'diep/'.repeat(30)}eind/a.gif`])
+  const vraag = s.gevraagd.at(-1)[0]
+  expect(vraag).toContain('5 beelden: kaart.gif, schermafdruk-van-')
+  expect(vraag).toContain('x.gif (wijst naar paspoort.gif) uit ~/prive, paspoort.gif (wijst naar paspoort.gif) uit ~/prive, paspoort.gif uit ~/prive, a.gif uit /ergens/')
+  expect(vraag).toContain('…')
+  expect(vraag).toContain('/diep/eind.')
+  expect(vraag).not.toContain('x'.repeat(40))
+})
+
+test('beelden: past niet alles in een venster, dan komt het in delen, en het ja pas bij het laatste', async ($, on) => {
+  const { s, b, deel, bestand } = await beeldOpzet($, on)
+  b.anderen = ['daan']
+  const paden = Array.from({ length: 20 }, (_, i) => `/werk/${'n'.repeat(55)}${i + 10}.gif`)
+  for (const pad of paden) bestand(pad, gif(), { naar: '/thuis/prive/paspoort.gif' })
+  bestand('/thuis/prive/paspoort.gif', gif())
+  s.keuzes = ['Lees verder', 'Niet delen']
+  expect(await deel(paden)).toContain('Niet gedeeld')
+  const vragen = s.gevraagd.map((v) => v[0])
+  expect(vragen).toHaveLength(2)
+  expect(vragen.every((v) => v.length < 2000)).toBe(true)
+  expect(vragen.join(' ').split('(wijst naar paspoort.gif)')).toHaveLength(21)
+  expect(s.gevraagd[0].slice(1)).toEqual(['Lees verder', 'Niet delen'])
+  expect(s.gevraagd[1].slice(1)).toEqual(DEEL_KEUZES)
+  s.keuzes = ['Niet delen']
+  expect(await deel(paden)).toContain('Niet gedeeld')
+  expect(s.gevraagd).toHaveLength(3)
+})
+
+test('beelden: een leesverbod geldt ook voor delen, en zegt niet of het er is', async ($, on) => {
+  const { s, b, deel, bestand } = await beeldOpzet($, on)
+  const gevraagd: string[] = []
+  s.toets = (e: any) => {
+    if (e.tool !== 'Read') return undefined
+    gevraagd.push(e.input.file_path)
+    return e.input.file_path.startsWith('/geheim/') ? { decision: 'deny', reason: 'verbod' } : { decision: 'ask' }
+  }
+  bestand('/geheim/kaart.gif', gif())
+  bestand('/werk/link.gif', gif(), { naar: '/geheim/kaart.gif' })
+  bestand('/werk/goed.gif', gif())
+  bestand('/geheim/map.gif', gif(), { kind: 'dir' })
+  const uit = await deel(['/geheim/kaart.gif', '/geheim/bestaat-niet.gif', '/geheim/map.gif', '/werk/../geheim/kaart.gif', 'link.gif', 'goed.gif'])
+  for (const naam of ['bestaat-niet.gif', 'map.gif', 'link.gif']) expect(uit).toContain(`- ${naam}: dat mag niet van je instellingen`)
+  expect(uit.match(/dat mag niet van je instellingen/g)).toHaveLength(5)
+  expect(b.begin[0].beelden.map((x: any) => x.naam)).toEqual(['goed.gif'])
+  expect(gevraagd).toContain('/werk/link.gif')
+  expect(gevraagd).toContain('/geheim/kaart.gif')
+  expect(gevraagd).not.toContain('/werk/../geheim/kaart.gif')
+})
+
+test('beelden: Claude mag zonder vraag lezen wat het zelf ophaalde, en verder niets', async ($, on) => {
+  const { s, b, roep, mag, bestand } = await beeldOpzet($, on)
+  await b.zet('B1', 'kaart.gif', 'image/gif', gif())
+  await roep({ doe: 'haal', nummers: ['B1'] })
+  s.check = 'ask'
+  const map = '/kladje/stamtafel'
+  const lees = (file_path: string) => mag('Read', { file_path })
+  // De nagemaakte schijf kent geen mappen: zet de map zelf neer.
+  bestand(map, gif(), { kind: 'dir' })
+  expect(await lees(`${map}/abcd2345/B1-kaart.gif`)).toBe('allow')
+  bestand(`${map}/abcd2345/B2.gif`, gif(), { naar: '/thuis/prive.gif' })
+  bestand('/thuis/prive.gif', gif())
+  bestand(`${map}/abcd2345/notitie.txt`, gif())
+  bestand('/kladje/B1.gif', gif())
+  for (const pad of [`${map}/abcd2345/B2.gif`, `${map}/abcd2345/notitie.txt`, `${map}/abcd2345/../../B1.gif`, `${map}/abcd2345/./B1-kaart.gif`,
+    `${map}/abcd2345/B3.gif`, '/kladje/B1.gif', '/thuis/prive.gif', 'stamtafel/abcd2345/B1-kaart.gif']) expect(await lees(pad)).toBe('ask')
+  expect(await mag('Write', { file_path: `${map}/abcd2345/B1-kaart.gif` })).toBe('ask')
+  s.check = 'deny'
+  expect(await lees(`${map}/abcd2345/B1-kaart.gif`)).toBe('deny')
+  s.toets = () => ({ decision: 'ask', rule: 'Read(//kladje/**)' })
+  expect(await lees(`${map}/abcd2345/B1-kaart.gif`)).toBe('ask')
+})
+
+test('beelden: heeft de hub het te druk, dan even wachten, en niet eindeloos', async ($, on) => {
+  const { b, roep, deel, bestand, verder } = await beeldOpzet($, on)
+  bestand('/werk/kaart.gif', gif())
+  b.druk = 3
+  const delen = deel(['/werk/kaart.gif'])
+  await verder(30)
+  expect(await delen).toContain('- B1 kaart.gif')
+  await b.zet('B1', 'kaart.gif', 'image/gif', gif())
+  b.druk = 2
+  const halen = roep({ doe: 'haal', nummers: ['B1'] })
+  await verder(30)
+  expect((await halen).result).toContain('Opgehaald:')
+  b.druk = 1000
+  const vol = deel(['/werk/kaart.gif'])
+  await verder(60)
+  expect(await vol).toContain('kaart.gif: TE DRUK')
+  expect(b.druk).toBeGreaterThan(970)
+})
+
+test('beelden ophalen: een heel groot of onleesbaar plaatje komt niet in beeld', async ($, on) => {
+  const { b, roep } = await beeldOpzet($, on)
+  const png = (maten: number[]) => Uint8Array.from([0x89, ...tekens('PNG\r\n\x1a\n'), 0, 0, 0, 13, ...tekens('IHDR'), ...maten, 8, 2, 0, 0, 0])
+  // 60000 bij 60000 past niet door de nagemaakte verbinding: die geeft alleen tekst. Dit is 120 bij 17000.
+  await b.zet('B1', 'lang.gif', 'image/gif', tekens('GIF89a\x78\0\x68\x42\0\0\0,\0\0\0\0\x78\0\x68\x42\0\x02xx'))
+  await b.zet('B2', 'stuk.gif', 'image/gif', tekens('GIF89a'.padEnd(40, '\0')))
+  await b.zet('B3', 'goed.gif', 'image/gif', gif())
+  const uit = await roep({ doe: 'haal', nummers: ['B1', 'B2', 'B3'] })
+  expect(uit.result).toContain('B1 staat niet in beeld: het is 120 bij 17000 punten.')
+  expect(uit.result).toContain('B2 staat niet in beeld: de maten zijn niet te lezen.')
+  expect(uit.content).toHaveLength(2)
+  expect(uit.result).not.toContain('Niet alles staat in beeld')
+})
+
+test('beelden: ffmpeg krijgt te horen wat het leest, en resten van een afgebroken ronde gaan weg', async ($, on) => {
+  const { b, deel, bestand } = await beeldOpzet($, on)
+  bestand('/kladje/stamtafel/abcd2345/beeldjes-oud/beeldjes', gif(), { mtimeMs: 1 })
+  bestand('/kladje/stamtafel/abcd2345/beeldjes-oud/B9-1.jpg', gif(), { mtimeMs: 1 })
+  bestand('/werk/opname.mp4', mp4())
+  bestand('/werk/opname.webm', Uint8Array.from([0x1a, 0x45, 0xdf, 0xa3, ...tekens('x'), 0x42, 0x82, 0x84, ...tekens('webm')]))
+  await deel(['/werk/opname.mp4', '/werk/opname.webm'])
+  expect(b.commandos.filter((c) => c.argv.includes('-i')).every((c) => {
+    const i = c.argv.indexOf('-i')
+    const vorm = c.argv[c.argv.indexOf('-f') + 1]
+    return c.argv.indexOf('-f') < i && vorm === (c.argv[i + 1].endsWith('.webm') ? 'matroska' : 'mov') && c.argv[c.argv.indexOf('-protocol_whitelist') + 1] === 'file'
+  })).toBe(true)
+  expect(b.commandos.filter((c) => c.argv.includes('-i')).length).toBeGreaterThan(2)
+  expect([...b.schijf.keys()].filter((pad) => pad.includes('beeldjes'))).toEqual([])
 })

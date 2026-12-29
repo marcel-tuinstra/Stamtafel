@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, writeFileSync } from 'node:fs';
+import { cpSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { nummer, persoon, project, startHub, tijdelijk } from './hulp.mjs';
@@ -388,3 +388,22 @@ test('de wekker in de plugin houdt zich aan zijn grenzen', { skip: !heeftClaude 
   const uit = execFileSync('claude', ['plugin', 'test', map], { encoding: 'utf8', stdio: 'pipe' });
   assert.match(uit, /\b0 fail/);
 });
+
+// De mod-tests doen het systeem na. Deze regels voor de map van beelden draaien hier echt.
+test('de shellregels voor beelden werken op deze computer', { skip: process.platform === 'win32' }, (t) => {
+  const bron = readFileSync(join(project, 'plugin', 'hooks', 'beelden.js'), 'utf8');
+  const [map, plak, slot] = [...bron.matchAll(/'\/bin\/sh', '-c', '([^']*)'/g)].map((m) => m[1]);
+  const stam = join(tijdelijk(t), 'stam tafel');
+  const lobby = join(stam, 'abcd2345');
+  const sh = (regel, args, cwd) => execFileSync('/bin/sh', ['-c', regel, ...args], { cwd });
+  sh(map, [lobby, stam]);
+  sh(map, [lobby, stam]);
+  assert.deepEqual([stam, lobby].map((pad) => statSync(pad).mode & 0o777), [0o700, 0o700]);
+  writeFileSync(join(lobby, 'B1.deel0'), 'abc');
+  writeFileSync(join(lobby, 'B1.deel1'), 'def');
+  sh(plak, ['B1', 'B1.deel0', 'B1.deel1'], lobby);
+  assert.equal(readFileSync(join(lobby, 'B1'), 'utf8'), 'abcdef');
+  sh(slot, [join(lobby, 'B1.deel0')]);
+  assert.deepEqual(['B1', 'B1.deel0'].map((naam) => statSync(join(lobby, naam)).mode & 0o777), [0o600, 0o600]);
+});
+

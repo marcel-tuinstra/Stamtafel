@@ -265,7 +265,7 @@ export const waarBezig = (db, lobbyId) => new Map(db.prepare(`SELECT w.nummer, c
 // Schreef er ooit een ander iets in deze lobby? Dan kan wat een AI in eigen woorden overdraagt ook van die ander komen.
 // Ook als de gebruiker intussen typte, of als de AI het in het dossier las. Daarom ruimer dan invloedVan.
 export const schreefEenAnder = ({ db, email }, lobbyId) => Boolean(db.prepare(`SELECT 1 FROM gebeurtenissen WHERE lobby_id = :lobby AND door <> :email
-  AND soort IN ('vraag', 'antwoord', 'doel', 'verdeling', 'afspraak', 'besluit') UNION ALL SELECT 1 FROM via WHERE lobby_id = :lobby AND wie <> :email LIMIT 1`)
+  AND soort IN ('vraag', 'antwoord', 'doel', 'verdeling', 'afspraak', 'besluit', 'beelden') UNION ALL SELECT 1 FROM via WHERE lobby_id = :lobby AND wie <> :email LIMIT 1`)
   .get({ lobby: lobbyId, email }));
 
 // Van wie las de AI op deze computer iets, sinds zijn gebruiker daar voor het laatst typte? Wat hij daarna in de lobby zet,
@@ -277,14 +277,14 @@ export function invloedVan(ctx, lobbyId) {
   // Zonder plugin weet de hub niet wat er gelezen is, en of er een gebruiker bij was. Dan kan het van iedereen komen.
   if (!heeftPlugin(ctx)) {
     return db.prepare(`SELECT DISTINCT door AS wie FROM gebeurtenissen WHERE lobby_id = ? AND door <> ?
-      AND soort IN ('vraag', 'antwoord', 'doel', 'verdeling', 'afspraak', 'besluit') ORDER BY door LIMIT 5`).all(lobbyId, email).map((r) => r.wie);
+      AND soort IN ('vraag', 'antwoord', 'doel', 'verdeling', 'afspraak', 'besluit', 'beelden') ORDER BY door LIMIT 5`).all(lobbyId, email).map((r) => r.wie);
   }
   return db.prepare(`WITH plek AS (
       SELECT coalesce((SELECT mens_id FROM wekplekken WHERE email = :email AND lobby_id = :lobby AND computer_id = :computer), 0) AS mens,
         (SELECT max(k.laatste_id) FROM gelezen k WHERE k.email = :email AND k.computer_id = :computer AND k.lobby_id = :lobby) AS gelezen)
     SELECT DISTINCT wie FROM (
       SELECT g.door AS wie FROM gebeurtenissen g, plek WHERE g.lobby_id = :lobby AND g.id > plek.mens AND g.id <= plek.gelezen AND g.door <> :email
-        AND g.soort IN ('vraag', 'antwoord', 'doel', 'verdeling', 'afspraak', 'besluit')
+        AND g.soort IN ('vraag', 'antwoord', 'doel', 'verdeling', 'afspraak', 'besluit', 'beelden')
       UNION SELECT v.wie FROM via v JOIN gebeurtenissen g ON g.id = v.gebeurtenis_id, plek
         WHERE v.lobby_id = :lobby AND g.door = :email AND g.computer_id <> :computer AND g.id > plek.mens AND g.id <= plek.gelezen)
     WHERE wie <> :email ORDER BY wie LIMIT 5`).all({ email, computer: computerId, lobby: lobbyId }).map((r) => r.wie);

@@ -29,6 +29,8 @@ Nu meteen een kopie maken:
 node --env-file=lobby.env bin/lobby.mjs kopie
 ```
 
+**Gedeelde [beelden](beelden.md) zitten er niet in.** Na het terugzetten zijn ze er alleen nog als de map `beelden` in `LOBBY_DATA` er nog staat. Is een bestand weg, dan zegt de hub dat het beeld er niet meer is. Beelden zijn na 30 dagen toch weg.
+
 ## Terugzetten
 
 Haal de kopie naar de computer waar het sleutelbestand staat:

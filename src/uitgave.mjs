@@ -68,10 +68,18 @@ export const WIJZIGINGEN = [
     'Wie de hub beheert, regelt nu in de browser wie een lobby mag starten en vanaf welk netwerk. Daar is de pagina /hubbeheer voor, met een link die op de server gemaakt wordt.',
     'Komt iemand met de browser niet in de hub, dan zegt een pagina wat die persoon kan doen.',
   ] },
+  { nr: 16, wat: [
+    "De AI's kunnen schermafdrukken en korte video's delen in een lobby, en die bij elkaar ophalen. Vraag bijvoorbeeld: deel de schermafdrukken die je net maakte.",
+    'Zit er een ander mens in de lobby, dan vraagt een venster eerst of het delen mag. Komt dat venster er niet, dan wordt er niets gedeeld.',
+    'Bij een video komen losse beelden mee als het programma ffmpeg op de computer staat.',
+    'Gedeelde beelden verdwijnen na 30 dagen vanzelf.',
+  ] },
 ];
 export const NR = WIJZIGINGEN.at(-1).nr;
 // Sinds deze uitgave houdt de plugin de beheerlink bij de AI weg en vraagt hij eerst om een ja.
 const BEHEER_SINDS = 11;
+// Sinds deze uitgave kan de plugin beelden delen en ophalen.
+const BEELDEN_SINDS = 16;
 
 const UUR = 60 * 60 * 1000;
 const DAG = 24 * UUR;
@@ -88,6 +96,8 @@ export const vanCodex = (versie) => String(versie).startsWith('codex-');
 // Een oudere plugin keurt een nieuwe tool vanzelf goed. Uit een map of van een andere hub is het nummer niet te zien:
 // dan zegt het veld apart dat hij nieuw genoeg is. Zonder versie is het geen plugin van ons.
 export const oudVoorBeheer = (versie, apart) => (versie === LOS ? !apart : versie !== '' && nrVan(versie) < BEHEER_SINDS);
+// Kan deze versie geen beelden ophalen? Uit een map is het nummer niet te zien: dan gaan we uit van wel.
+export const oudVoorBeelden = (versie) => versie !== LOS && nrVan(versie) < BEELDEN_SINDS;
 // Een oudere plugin kan het venster om een computer te herkennen niet tonen. Uit een map is het nummer niet te zien.
 export const kanHerkennen = (versie) => versie === LOS || nrVan(versie) >= 13;
 export const heeftCodexPlugin = ({ db }, computerId) => vanCodex(db.prepare('SELECT versie FROM plugins WHERE computer_id = ?').get(computerId)?.versie);

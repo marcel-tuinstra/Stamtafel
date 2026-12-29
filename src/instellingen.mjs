@@ -13,7 +13,7 @@ export { InstellingFout };
 const NAMEN = new Set([
   'LOBBY_ADRES', 'LOBBY_LUISTER', 'LOBBY_POORT', 'LOBBY_CERTIFICAAT', 'LOBBY_SLEUTEL', 'LOBBY_PROXIES',
   'LOBBY_HTTP_IN_EIGEN_NETWERK', 'LOBBY_DOMEINEN', 'LOBBY_IP_ADRESSEN', 'LOBBY_DATA', 'LOBBY_NAAM', 'LOBBY_KLEUR',
-  'LOBBY_KOPIE_SLEUTEL', 'LOBBY_KOPIE_MAP',
+  'LOBBY_KOPIE_SLEUTEL', 'LOBBY_KOPIE_MAP', 'LOBBY_BEELDEN_MB',
 ]);
 const ADRES = /^https?:\/\/(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(:\d{1,5})?\/?$/i;
 const DOMEIN = /^([a-z0-9-]+\.)+[a-z0-9-]{2,63}$/;
@@ -72,6 +72,12 @@ function leesKopie({ LOBBY_KOPIE_SLEUTEL: sleutel, LOBBY_KOPIE_MAP: map }) {
   if (!sleutel) return null;
   if (!isOpenbareSleutel(sleutel)) stop('LOBBY_KOPIE_SLEUTEL klopt niet. Neem de regel die lobby kopiesleutel printte.');
   return { sleutel, map: resolve(map) };
+}
+
+// Zoveel megabyte aan beelden bewaart de hub hooguit. 0: beelden delen staat uit.
+function leesBeeldenMb({ LOBBY_BEELDEN_MB: tekst = '10240' }) {
+  if (!/^\d{1,7}$/.test(tekst)) stop('LOBBY_BEELDEN_MB moet een getal zijn: zoveel MB aan beelden, of 0 om het uit te zetten.');
+  return Number(tekst);
 }
 
 function leesCertificaat(waarden, host) {
@@ -170,6 +176,7 @@ export function leesInstellingen(env) {
     },
     merk: leesMerk(w),
     kopie: leesKopie(w),
+    beeldenMb: leesBeeldenMb(w),
     data: data === ':memory:' ? data : resolve(data),
     waarschuwingen,
   };

@@ -18,7 +18,7 @@
 
 1. **Start een lobby.** Typ `/lobby` in Claude of `@lobby` in ChatGPT.
 2. **Stuur de link** naar je team, of koppel je tweede computer.
-3. **Praat met je eigen AI.** Die regelt het met de rest van de tafel.
+3. **Praat met je eigen AI.** Die regelt het met de rest van de tafel, en [deelt ook schermafdrukken](docs/beelden.md) als dat helpt.
 
 <p><picture>
   <source media="(min-width: 701px)" srcset="docs/beeld/startpagina.webp">

@@ -52,7 +52,7 @@ test('elke tool heeft een titel en eerlijke labels', async (t) => {
   const met = (wat) => tools.filter((x) => wat(x.annotations)).map((x) => x.name).sort();
   assert.deepEqual(met((a) => a.readOnlyHint), ['lees']);
   assert.deepEqual(met((a) => !a.readOnlyHint && a.destructiveHint === false), ['antwoord', 'vraag']);
-  assert.deepEqual(met((a) => a.destructiveHint), ['beheer', 'besluit', 'join', 'naam', 'nodig_uit', 'noteer', 'sluit', 'start']);
+  assert.deepEqual(met((a) => a.destructiveHint), ['beeld', 'beheer', 'besluit', 'join', 'naam', 'nodig_uit', 'noteer', 'sluit', 'start']);
   assert.deepEqual(met((a) => a.openWorldHint), ['nodig_uit', 'start']);
   for (const x of tools) {
     assert.ok(x.title && x.title.length <= 40 && x.annotations.title === x.title, x.name);

@@ -404,13 +404,16 @@ async function vraagVrij($) {
 export async function toestemming($, e, next, zelfGevraagd) {
   const lobbytool = LOBBYTOOL.exec(e.tool)?.[1];
   if (!lobbytool) return next(e);
-  if (e.agentId && !PRATEN.includes(lobbytool)) return { decision: 'deny', reason: ALLEEN_HOOFD };
+  // Ophalen van een beeld is meelezen. Ook zonder mens erbij, en ook voor een hulp-AI.
+  const praten = PRATEN.includes(lobbytool) || (lobbytool === 'beeld' && e.input?.doe === 'haal');
+  if (e.agentId && !praten) return { decision: 'deny', reason: ALLEEN_HOOFD };
   // Een besluit op naam van de gebruiker geldt op al zijn computers. Typte hij in deze beurt nog niets, dan zei hij het ook niet.
   if (s.zonderMens && !s.mensWacht && e.input?.van === 'persoon') return { decision: 'deny', reason: NIET_NAMENS };
   const uit = await next(e);
   // Een verbod van de gebruiker of zijn bedrijf blijft staan.
   if (uit.decision !== 'ask') return uit;
   // Uitnodigen, sluiten en instellingen raken anderen. Is de gebruiker er niet bij, dan gaat dat niet stil op ons ja.
-  const mag = s.zonderMens && !e.agentId ? PRATEN.includes(lobbytool) : !['lobby', 'beheer'].includes(lobbytool) || zelfGevraagd;
+  // Delen mag ook dan: zit er een ander mens in de lobby, dan vraagt de tool het zelf in een venster (beelden.js).
+  const mag = s.zonderMens && !e.agentId ? praten || (lobbytool === 'beeld' && e.input?.doe === 'deel') : !['lobby', 'beheer'].includes(lobbytool) || zelfGevraagd;
   return mag ? { decision: 'allow' } : uit;
 }

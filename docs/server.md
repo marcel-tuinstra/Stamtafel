@@ -55,6 +55,14 @@ Staat de klok van je server op wereldtijd (UTC)? Zet dan ook `TZ=Europe/Amsterda
 
 De pagina's gebruiken het lettertype Rethink Sans. Dat staat in `web/letter.woff2` (licentie in `web/letter.txt`) en de hub geeft het zelf uit op `/letter.woff2`. Er wordt niets van buiten geladen. Haal je het bestand weg, dan gebruikt de browser een gewone systeemletter.
 
+### Ruimte voor beelden
+
+De hub bewaart gedeelde [beelden](beelden.md) in de map `beelden` in `LOBBY_DATA`, samen hooguit 10 GB. Stel dat in met `LOBBY_BEELDEN_MB` (in megabytes). `0` zet delen uit.
+
+```ini
+LOBBY_BEELDEN_MB=10240
+```
+
 ### Achter een proxy of tunnel
 
 De proxy (of tunnel) regelt https en stuurt het verkeer door naar de hub.
@@ -78,6 +86,12 @@ In nginx ziet dat er zo uit:
 ```nginx
 proxy_set_header Host $host;
 proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+```
+
+**Beelden delen** gaat in stukken van 1.000.000 bytes. Dat past in de standaard van nginx (`client_max_body_size 1m`). Staat die bij jou lager, zet hem dan op minstens `1m`. Elk stuk moet binnen 10 seconden binnen zijn: op een lijn met minder dan ongeveer 1 Mbit per seconde omhoog lukt delen niet.
+
+```nginx
+client_max_body_size 2m;
 ```
 
 Staat de proxy op een andere computer? Zet dan zijn IP-adres in `LOBBY_PROXIES` en zet `LOBBY_LUISTER=0.0.0.0`. De hub weigert iedereen die niet via de proxy komt. Let op: tussen de proxy en de hub gaat alles dan leesbaar over dat netwerk, ook de sleutels. Doe dit alleen op een netwerk dat je vertrouwt.

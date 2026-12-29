@@ -215,6 +215,18 @@ CREATE TABLE IF NOT EXISTS afgewezen (computer_id TEXT NOT NULL, wie TEXT NOT NU
 CREATE TABLE IF NOT EXISTS herken_gemeld (
   aanvraag TEXT NOT NULL, computer_id TEXT NOT NULL, sessie TEXT NOT NULL, verteld INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (aanvraag, computer_id)
 ) STRICT;
+-- Beelden (zie beelden.mjs). Zonder verwijzing naar lobbys, om dezelfde reden als hierboven. Het bestand staat naast de database.
+CREATE TABLE IF NOT EXISTS beelden (
+  id TEXT PRIMARY KEY, lobby_id TEXT NOT NULL, nummer INTEGER NOT NULL, naam TEXT NOT NULL, soort TEXT, grootte INTEGER NOT NULL,
+  sha256 TEXT NOT NULL, bijschrift TEXT, bij INTEGER, door TEXT NOT NULL, computer_id TEXT NOT NULL,
+  gemaakt_op INTEGER NOT NULL, verloopt_op INTEGER NOT NULL,
+  stand TEXT NOT NULL CHECK (stand IN ('onderweg', 'klaar', 'weg')), ontvangen INTEGER NOT NULL DEFAULT 0
+) STRICT;
+-- Zo komt een nummer nooit terug, ook niet als de rij weg is.
+CREATE TABLE IF NOT EXISTS beeld_tellers (lobby_id TEXT PRIMARY KEY, volgend INTEGER NOT NULL) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS beelden_nummer ON beelden (lobby_id, nummer);
+CREATE INDEX IF NOT EXISTS beelden_door ON beelden (door, gemaakt_op);
+CREATE INDEX IF NOT EXISTS beelden_stand ON beelden (stand, verloopt_op);
 CREATE INDEX IF NOT EXISTS activiteit_op ON activiteit (laatst_op);
 CREATE INDEX IF NOT EXISTS gebeurtenissen_lobby ON gebeurtenissen (lobby_id, id);
 CREATE INDEX IF NOT EXISTS gebeurtenissen_door ON gebeurtenissen (door);

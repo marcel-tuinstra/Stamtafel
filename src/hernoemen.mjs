@@ -12,7 +12,7 @@ export const PLEKKEN = [
   ['regels', 'door'], ['regels', 'gemaakt_door'], ['regels', 'wie'], ['regels', 'voor'], ['voortgang', 'door'], ['overdrachten', 'door'], ['antwoorden', 'door'],
   ['gebeurtenissen', 'door'], ['gebeurtenissen', 'voor_email'], ['gelezen', 'email'], ['wekkers', 'email'], ['wekplekken', 'email'], ['via', 'wie'], ['getoond', 'email'], ['taakpost', 'email'], ['eigen_werk', 'email'],
   ['lijst', 'wie'], ['adresboek', 'eigenaar'], ['adresboek', 'wie'], ['hernoemd', 'nu'],
-  ['verdacht', 'wie'], ['eruit', 'wie'], ['terug', 'wie'], ['aanvragen', 'van'], ['aanvragen', 'wie'], ['afgewezen', 'wie'],
+  ['verdacht', 'wie'], ['eruit', 'wie'], ['terug', 'wie'], ['aanvragen', 'van'], ['aanvragen', 'wie'], ['afgewezen', 'wie'], ['beelden', 'door'],
 ];
 
 // Ook een ingetrokken sleutel houdt zijn naam bezet: een naam komt nooit terug bij een ander.

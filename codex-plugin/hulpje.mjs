@@ -5,6 +5,7 @@ import {
   bekendeHubs, COMPUTER, draaiCodex, HubWeg, instructiesVan, kenmerkUitAccount, lees, maakLogboek, meld, Melding, onveilig, roep, sleutelVoor, toolsVan,
   UITGAVE, vanMens, wijzig, wissel,
 } from './basis.mjs';
+import { beeld } from './beelden.mjs';
 import { KIJK, kijk, laatLos, mensDeedIets, nieuws, PER_UUR, vers } from './wekker.mjs';
 
 const TUSSENDOOR = 2 * 60_000;
@@ -16,6 +17,7 @@ const NIET_DOORGEVEN = ['start', 'join', 'naam', 'computers', 'nieuws'];
 
 const NIET_GETYPT = 'Niet gedaan. Je gebruiker typte dit niet: deze beurt begon door nieuws uit de lobby. Vraag het je gebruiker, en doe het als die het zelf zegt.';
 const NIET_NAMENS = 'Niet gedaan. Je gebruiker typte dit niet: deze beurt begon door nieuws uit de lobby. Zet van op "ai".';
+const ALLEEN_HOOFD = 'Alleen het hoofdgesprek kan dit.';
 const NIET_IN_LOBBY = 'Dit gesprek hoort nog niet bij een lobby. Met de tool lobby start je er een (doe "starten") of doe je mee met een link of code (doe "meedoen"). Verder in een eerdere lobby: doe "verder".';
 const NIETS = 'Er is niets veranderd.';
 const ONVEILIG = 'Deze link is niet beveiligd (http). Vraag om een link die met https begint.';
@@ -667,6 +669,17 @@ async function hubTool(g, naam, e, mens) {
   return uit.tekst;
 }
 
+// Beelden: delen en ophalen doet het hulpje zelf, weghalen gaat gewoon naar de hub. Een hulp-AI mag alleen ophalen. Ophalen is meelezen,
+// en delen mag ook zonder mens erbij: zit er een ander mens in de lobby, dan vraagt beelden.mjs het in een venster.
+async function beeldTool(g, e, mens, hulp) {
+  if (hulp && e.doe !== 'haal') return ALLEEN_HOOFD;
+  if (e.doe !== 'deel' && e.doe !== 'haal') return hubTool(g, 'beeld', e, mens);
+  const k = koppeling(g);
+  if (!k) return NIET_IN_LOBBY;
+  const onthoud = (voor) => wijzig((d) => { if (d.gesprekken[g.thread]) d.gesprekken[g.thread].delen = { hub: k.hub, lobby: k.lobby, voor }; });
+  return beeld({ k, alleen: !mens, kies, onthoud, cwd: () => g.logboek.kijk().cwd }, e);
+}
+
 // --- Werk vrijgeven voor al je computers: alleen de gebruiker zelf, in een venster.
 
 const JA = 'Ja, allemaal';
@@ -817,12 +830,14 @@ async function aanroep({ name, arguments: e = {}, _meta: meta = {} }) {
         await nieuws(g, k, { vorm: 'wek', mens: true }).catch(() => {});
       }
     }
-    const uit = name === 'lobby' ? await lobbyTool(g, e, mens) : name === 'beheer' ? await beheerTool(g, e, mens) : await hubTool(g, name, e, mens);
+    const uit = name === 'lobby' ? await lobbyTool(g, e, mens) : name === 'beheer' ? await beheerTool(g, e, mens)
+      : name === 'beeld' ? await beeldTool(g, e, mens, Boolean(beurt.subagent_kind)) : await hubTool(g, name, e, mens);
+    const { tekst, beelden = [] } = typeof uit === 'string' ? { tekst: uit } : uit;
     const meer = await erbij(g, mens, nieuweBeurt).catch((fout) => {
       if (!(fout instanceof HubWeg)) process.stderr.write(`lobby: ${fout.message}\n`);
       return [];
     });
-    return { text: [uit, ...meer].join('\n\n') };
+    return { text: [tekst, ...meer].join('\n\n'), beelden };
   } catch (fout) {
     if (fout instanceof Melding) return { text: `Niet gelukt: ${fout.message}`, isError: true };
     if (fout instanceof HubWeg) return { text: `Niet gelukt: ${fout.message || 'de lobby is nu niet bereikbaar. Probeer het over een minuut nog eens.'}`, isError: true };
@@ -866,8 +881,8 @@ const METHODES = {
   ping: () => ({}),
   'tools/list': () => ({ tools: TOOLS }),
   'tools/call': async (params) => {
-    const { text, isError } = await aanroep(params);
-    return { content: [{ type: 'text', text }], ...(isError && { isError }) };
+    const { text, beelden = [], isError } = await aanroep(params);
+    return { content: [{ type: 'text', text }, ...beelden.map((b) => ({ type: 'image', ...b }))], ...(isError && { isError }) };
   },
 };
 

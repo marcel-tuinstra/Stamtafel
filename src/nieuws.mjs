@@ -1,6 +1,6 @@
 // Tekst van anderen: schoonmaken, afbakenen en als nieuws doorgeven.
 import { randomBytes } from 'node:crypto';
-import { computersVan } from './computers.mjs';
+import { computersVan, heeftPlugin } from './computers.mjs';
 import { leesTot, onthoudPost, post, stilUitleg } from './dicht.mjs';
 import { kijker, ZICHTBAAR } from './opslag.mjs';
 import { maakNamen } from './plek.mjs';
@@ -107,8 +107,12 @@ function bedoeld(g, email, namen, lobbyId) {
   return { voor: `, voor ${naam}`, tekst: naam === g.voor_email ? g.tekst : g.tekst.replace(/ \| voor computer [^ |]+$/, '') };
 }
 
+// Hoe haal je beelden op? Een oudere plugin ziet het nieuws wel, maar kan dat nog niet.
+export const haalZin = (ctx) => (ctx.plugin?.oudVoorBeelden && heeftPlugin(ctx)
+  ? 'Ophalen kan na het bijwerken van de lobby-plugin.' : 'Halen: beeld met doe "haal" en de nummers.');
+
 // Eén bericht, zonder de naam van de lobby. Wat de hub zegt, staat vóór de vrije tekst.
-function berichtTekst(g, email, lijst, namen, lobbyId) {
+function berichtTekst(g, email, lijst, namen, lobbyId, halen) {
   const door = namen.wie(g.door, g.computer_id);
   if (g.soort === 'computer') return door === g.door ? `${g.door} doet nu ook mee op ${g.tekst}` : `${door} doet nu ook mee`;
   if (g.soort === 'meedoen') return `meedoen door ${door}${bijLijst(g.door, lijst)}`;
@@ -121,6 +125,11 @@ function berichtTekst(g, email, lijst, namen, lobbyId) {
   if (g.soort === 'gesloten') return g.tekst === 'stil' ? 'de lobby is dicht gegaan: 30 dagen gebeurde er niets' : `gesloten door ${door}`;
   const los = namen.los(g.door, g.computer_id);
   const { voor, tekst } = bedoeld(g, email, namen, lobbyId);
+  if (g.soort === 'beelden') {
+    const kop = `[beelden${g.nummer === null ? '' : ` bij #${g.nummer}`}] van ${door}${los ? ` op ${los}` : ''}${voor}${g.via ? `, na nieuws van ${g.via}` : ''}`;
+    // Van een dichte taak zie je niet wat erop staat.
+    return g.dicht ? `${kop}: ${tekst}` : `${kop}. ${halen()} ${tekst}`;
+  }
   return `${g.soort} #${g.nummer} van ${door} (${g.van})${los ? ` op ${los}` : ''}${voor}${g.via ? `, na nieuws van ${g.via}` : ''}${g.ingekort ? ' [ingekort]' : ''}: ${tekst}`;
 }
 
@@ -134,20 +143,22 @@ const HERKOMST = `CASE WHEN (SELECT count(*) FROM sleutels s WHERE s.wie = g.doo
     THEN (SELECT group_concat(v.wie, ', ') FROM via v WHERE v.gebeurtenis_id = g.id) END AS via`;
 
 // Van een dichte taak alleen dat er iets is, en van wie (zie dicht.mjs). Ook als een eigen computer hem bijwerkte: dan staat dezelfde tekst erin.
-const sluitAf = (g, { dicht, uitleg }) => (g.soort === 'verdeling' && dicht.has(g.nummer) ? { ...g, tekst: uitleg, ingekort: 0 } : g);
+const sluitAf = (g, { dicht, uitleg }) => (['verdeling', 'beelden'].includes(g.soort) && dicht.has(g.nummer) ? { ...g, tekst: uitleg, ingekort: 0, dicht: true } : g);
 
-function berichtenSinds({ db, email, computerId }, lobby, sinds, taken) {
+function berichtenSinds(ctx, lobby, sinds, taken) {
+  const { db, email, computerId } = ctx;
   const lijst = lijstBij(db, lobby, email);
   const namen = maakNamen(db);
   return db.prepare(`SELECT id AS volg, soort, nummer, tekst, van, door, computer_id, voor_email, ingekort, ${HERKOMST} FROM gebeurtenissen g
     WHERE lobby_id = :lobby AND id > :sinds AND NOT (door = :email AND computer_id = :computer) AND ${ZICHTBAAR('g')} ORDER BY id`)
-    .all({ lobby: lobby.id, sinds, email, computer: computerId, kijker: kijker(lobby) }).map((g) => alsItem(sluitAf(g, taken), lobby, email, lijst, namen));
+    .all({ lobby: lobby.id, sinds, email, computer: computerId, kijker: kijker(lobby) }).map((g) => alsItem(sluitAf(g, taken), lobby, ctx, lijst, namen));
 }
 
-function alsItem(g, lobby, email, lijst, namen) {
+function alsItem(g, lobby, ctx, lijst, namen) {
+  const { email } = ctx;
   return {
     rang: rangVan(g, email), volg: g.volg, bericht: true, taak: g.soort === 'verdeling' && g.nummer, ingekort: g.ingekort === 1, vraag: g.soort === 'vraag' && g.voor_email === email && g.nummer,
-    tekst: `"${lobby.naam}" (${lobby.id}): ${berichtTekst(g, email, lijst, namen, lobby.id)}`,
+    tekst: `"${lobby.naam}" (${lobby.id}): ${berichtTekst(g, email, lijst, namen, lobby.id, () => haalZin(ctx))}`,
   };
 }
 
@@ -163,13 +174,14 @@ function heleTaak(ctx, lobby, n) {
 function metVragen(ctx, lobby, items, vragen) {
   const lijst = lijstBij(ctx.db, lobby, ctx.email);
   const namen = maakNamen(ctx.db);
-  return [...items.filter((i) => !i.vraag), ...vragen.map((id) => alsItem(bericht(ctx, id), lobby, ctx.email, lijst, namen))].sort((a, b) => a.volg - b.volg);
+  return [...items.filter((i) => !i.vraag), ...vragen.map((id) => alsItem(bericht(ctx, id), lobby, ctx, lijst, namen))].sort((a, b) => a.volg - b.volg);
 }
 
 const INGEKORT = '[ingekort]: lees met nummer geeft de hele tekst zoals die nu is.';
 
 // Alle berichten van één lobby vanaf een volgnummer, ook je eigen. Zo is terug te lezen wat niet in het nieuws paste.
-export function berichtenVanaf({ db, email }, lobby, vanaf, taken = { dicht: new Set() }, zag = () => {}) {
+export function berichtenVanaf(ctx, lobby, vanaf, taken = { dicht: new Set() }, zag = () => {}) {
+  const { db, email } = ctx;
   const rijen = db.prepare(`SELECT *, ${HERKOMST} FROM gebeurtenissen g WHERE lobby_id = :lobby AND ${ZICHTBAAR('g')} ORDER BY id LIMIT -1 OFFSET :over`)
     .all({ lobby: lobby.id, kijker: kijker(lobby), over: vanaf - 1 }).map((g) => sluitAf(g, taken));
   const lijst = lijstBij(db, lobby, email);
@@ -177,7 +189,7 @@ export function berichtenVanaf({ db, email }, lobby, vanaf, taken = { dicht: new
   const getoond = [];
   let tekens = 0;
   for (const g of rijen) {
-    const tekst = `[${vanaf + getoond.length}] ${berichtTekst(g, email, lijst, namen, lobby.id)}`;
+    const tekst = `[${vanaf + getoond.length}] ${berichtTekst(g, email, lijst, namen, lobby.id, () => haalZin(ctx))}`;
     if (getoond.length >= MAX_BERICHTEN || tekens + tekst.length > MAX_TEKENS) break;
     tekens += tekst.length;
     getoond.push(tekst);
@@ -293,7 +305,7 @@ function haal(ctx, lobby, id, { herinneren, vragen, alleen = false }) {
   const nieuwe = tot === null ? [] : berichtenSinds(ctx, lobby, tot, taken);
   const lijst = lijstBij(db, lobby, email);
   const namen = maakNamen(db);
-  const alsnog = tot === null ? [] : taken.open.filter((n) => n.inhoud <= tot).map((n) => ({ ...alsItem(heleTaak(ctx, lobby, n), lobby, email, lijst, namen), heel: true }));
+  const alsnog = tot === null ? [] : taken.open.filter((n) => n.inhoud <= tot).map((n) => ({ ...alsItem(heleTaak(ctx, lobby, n), lobby, ctx, lijst, namen), heel: true }));
   const items = [...stand, ...alsnog, ...(vragen ? metVragen(ctx, lobby, nieuwe, vragen) : nieuwe)];
   const herinner = herinneren && moetHerinneren(ctx, lobby, vorige);
 

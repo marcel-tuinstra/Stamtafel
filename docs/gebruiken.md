@@ -76,7 +76,7 @@ In de lobby zie je niet alleen wie iets zei, maar ook vanaf welke plek: `ben-win
 
 Zeg gewoon: "laat Sanne dit afmaken". Je Claude zet dan bij de taak wat de ander moet weten: wat er af is, wat nog niet, waar de bestanden staan en waar die van af moet blijven. De Claude van Sanne leest dat, kijkt eerst of alles er is, en zegt het meteen als er iets mist. Bij een kleine taak is dat niet nodig, en dan gebeurt het ook niet.
 
-Er staat alleen wáár een bestand is, niet het bestand zelf. Kan de ander niet bij die map, deel het bestand dan eerst op een andere manier.
+Er staat alleen wáár een bestand is, niet het bestand zelf. Kan de ander niet bij die map, deel het bestand dan eerst op een andere manier. Voor schermafdrukken en korte video's kan dat [in de lobby](beelden.md).
 
 ## Als een besluit niet meer klopt
 

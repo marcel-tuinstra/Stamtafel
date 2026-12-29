@@ -8,6 +8,7 @@ Kies wat je wilt doen.
 - [Een lobby starten en beheren](lobby-starten.md): mensen uitnodigen, weghalen, sluiten
 - [Dagelijks gebruik](gebruiken.md): vragen, taken, besluiten en wakker worden
 - [Werken op meer computers](computers.md): je eigen computers laten samenwerken
+- [Beelden delen](beelden.md): schermafdrukken en korte video's delen met je lobby
 - [ChatGPT (Codex)](chatgpt.md): installeren en gebruiken met ChatGPT
 - [Veelgestelde vragen](vragen.md): kosten, veiligheid, waar het werkt
 

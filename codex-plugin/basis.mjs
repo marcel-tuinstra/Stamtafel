@@ -105,16 +105,20 @@ export const bekendeHubs = () => Object.keys(lees().sleutels ?? {});
 // Geen antwoord waar de chat iets mee kan. Zei de hub waarom, dan staat dat erin.
 export class HubWeg extends Error {}
 
+// Een andere hub deelt een andere plugin uit, en gaat dus niet over deze versie.
+function koppen(hub) {
+  const sleutel = sleutelVoor(hub);
+  return { 'X-Lobby-Versie': hub === UITGAVE.van ? UITGAVE.versie : 'los', ...(PLEK && { 'X-Lobby-Plek': PLEK }), ...(sleutel && { 'X-Lobby-Sleutel': sleutel }) };
+}
+
 async function haal(hub, pad, invoer, timeoutMs) {
   let waarom;
   try {
-    const sleutel = sleutelVoor(hub);
     const antwoord = await fetch(hub + pad, {
       method: 'POST',
       redirect: 'manual', // de sleutel gaat alleen naar de hub zelf
       signal: AbortSignal.timeout(timeoutMs),
-      // Een andere hub deelt een andere plugin uit, en gaat dus niet over deze versie.
-      headers: { 'Content-Type': 'application/json', 'X-Lobby-Versie': hub === UITGAVE.van ? UITGAVE.versie : 'los', ...(PLEK && { 'X-Lobby-Plek': PLEK }), ...(sleutel && { 'X-Lobby-Sleutel': sleutel }) },
+      headers: { 'Content-Type': 'application/json', ...koppen(hub) },
       body: JSON.stringify(invoer),
     });
     const inhoud = await antwoord.json();
@@ -143,6 +147,45 @@ export const GEEN_TOEGANG = 'Deze computer heeft geen toegang meer tot de lobby.
 
 // Je netwerk mag even niet: dat gaat over, dus het gesprek blijft bij de lobby.
 const EVEN_NIET = ['ip', 'ip_onbekend', 'proxy'];
+
+// --- De routes voor beelden, naast /mcp. Dezelfde sleutel, en ook hier volgen we niet door naar een ander adres.
+
+// null: een oudere hub kent de route niet. Een weigering komt terug zoals de hub hem zegt.
+function uitslag(status, tekst) {
+  let inhoud;
+  try {
+    inhoud = JSON.parse(tekst);
+  } catch {}
+  const onze = typeof inhoud?.ok === 'boolean';
+  if (status === 404 && !onze) return null;
+  if (status === 413) throw new HubWeg('De hub, of een server ervoor, neemt zulke stukken niet aan.');
+  if (!onze || EVEN_NIET.includes(inhoud.reden) || status >= 500) throw new HubWeg(inhoud?.tekst);
+  return inhoud;
+}
+
+async function vraagBeeld(hub, pad, init) {
+  try {
+    const antwoord = await fetch(hub + pad, { ...init, redirect: 'manual', signal: AbortSignal.timeout(120_000), headers: { ...init.headers, ...koppen(hub) } });
+    return { status: antwoord.status, bytes: Buffer.from(await antwoord.arrayBuffer()) };
+  } catch {
+    // De fout zelf niet doorgeven: daar kan de kop met de sleutel in staan.
+    throw new HubWeg();
+  }
+}
+
+// json: een gewone vraag. bytes: een stuk van een bestand.
+export async function beeldRoep(hub, pad, { json, bytes }) {
+  const uit = await vraagBeeld(hub, pad, { method: 'POST', headers: { 'Content-Type': json ? 'application/json' : 'application/octet-stream' }, body: json ? JSON.stringify(json) : bytes });
+  return uitslag(uit.status, uit.bytes.toString());
+}
+
+// Een stuk van een beeld ophalen.
+export async function beeldStuk(hub, id, van) {
+  const { status, bytes } = await vraagBeeld(hub, `/beeld?id=${encodeURIComponent(id)}&van=${van}`, {});
+  if (status === 200) return { status, bytes };
+  const uit = uitslag(status, bytes.toString());
+  return uit && { status, bytes: Buffer.alloc(0), reden: uit.reden, tekst: uit.tekst };
+}
 
 export async function roep(hub, name, args, timeoutMs) {
   const uit = await rpc(hub, 'tools/call', { name, arguments: args }, timeoutMs);
@@ -266,6 +309,7 @@ export async function kenmerkUitAccount(hub, wachtMs = 15_000) {
 }
 
 // --- Het logboek dat Codex van een gesprek bijhoudt. Alleen begin en eind van een beurt tellen, niet wat erin staat.
+// En de map waarin het gesprek werkt, voor een pad dat daar begint.
 
 const STAART = 2_000_000;
 
@@ -338,9 +382,10 @@ export function maakLogboek(thread) {
 }
 
 function verwerk(stand, regel) {
-  if (!/"(task_started|task_complete|turn_aborted|compacted)"/.test(regel)) return;
+  if (!/"(task_started|task_complete|turn_aborted|compacted|turn_context|session_meta)"/.test(regel)) return;
   try {
     const { type, payload, timestamp } = JSON.parse(regel);
+    if ((type === 'turn_context' || type === 'session_meta') && typeof payload?.cwd === 'string') stand.cwd = payload.cwd;
     if (type === 'compacted') stand.ingekort += 1;
     if (type !== 'event_msg') return;
     if (payload.type === 'task_complete' || payload.type === 'turn_aborted') stand.bezig = false;

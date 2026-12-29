@@ -45,6 +45,8 @@ Stop de hub eerst, zet dan de nieuwe versie neer en start hem opnieuw. Voer ook 
 
 **Terug naar een vorige versie** kan (gebruik je versleutelde kopieën, [haal dan eerst twee regels weg](kopieen.md#terug-naar-een-hub-van-voor-uitgave-14)): stop de hub, zet de oude versie terug en start hem weer. Tot en met uitgave 11 hoef je verder niets te doen. Je lobby's, mensen en links blijven werken. Het nummer van een uitgave staat onderaan de lijst in `src/uitgave.mjs`.
 
+**Terug naar een hub van voor uitgave 16?** Die kent geen beelden. De database blijft werken. Gedeelde beelden zijn dan niet te halen, en een oudere hub ruimt de map `beelden` in `LOBBY_DATA` niet op: gooi die zelf weg als je niet meer vooruit gaat. In het nieuws kan een oudere hub een regel tonen als `beelden #null`. Ga je later weer vooruit, dan ruimt de hub op wat intussen verlopen is.
+
 **Helemaal terug naar uitgave 10** kan ook, maar die kent het beheer niet, en zou berichten die alleen voor de host zijn aan iedereen tonen. Stop daarom eerst de hub en draai dit in de map van het project (met jouw map als `LOBBY_DATA` anders is):
 
 ```sh
